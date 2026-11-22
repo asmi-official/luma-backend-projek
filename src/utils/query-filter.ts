@@ -17,7 +17,7 @@ export interface SortCondition {
 const OPERATOR_MAP: Record<FilterOperator, symbol> = {
   equal: Op.eq,
   notEqual: Op.ne,
-  like: Op.like,
+  like: Op.iLike, // tidak membedakan huruf besar/kecil, supaya pencarian "kas" tetap menemukan "Kasir"
   in: Op.in,
   gt: Op.gt,
   gte: Op.gte,
@@ -113,4 +113,64 @@ export const buildOrderFromSort = (sort: SortCondition | null, allowedKeys: read
 
   assertAllowedKey(sort.key, allowedKeys);
   return [[sort.key, sort.order.toUpperCase()] as OrderItem];
+};
+
+// batas rentang tanggal untuk start_date/end_date, supaya export/list tidak menarik data terlalu besar
+export const MAX_DATE_RANGE_DAYS = 90;
+
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// ?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD → kondisi rentang untuk 1 kolom tanggal (default created_at).
+// dibuat terpisah dari `filter`, karena buildWhereFromFilters hanya menyimpan 1 kondisi per kolom
+// (gte + lte di kolom yang sama akan saling menimpa).
+// tanggal dibaca dalam zona waktu server: start_date mulai 00:00:00, end_date sampai 23:59:59.999
+// dateOnly = true untuk kolom DATEONLY (mis. purchase_date): dibandingkan sebagai teks 'YYYY-MM-DD',
+// supaya tidak bergeser 1 hari saat Date lokal dikonversi ke UTC
+export const buildDateRangeWhere = (
+  startDate: unknown,
+  endDate: unknown,
+  column = 'created_at',
+  dateOnly = false
+): Record<string, unknown> => {
+  const hasStart = startDate !== undefined && startDate !== '';
+  const hasEnd = endDate !== undefined && endDate !== '';
+  if (!hasStart && !hasEnd) return {};
+
+  if (!hasStart || !hasEnd) {
+    throw new BadRequestError('start_date dan end_date wajib diisi bersamaan', [
+      { field: hasStart ? 'end_date' : 'start_date', message: 'Tanggal wajib diisi' },
+    ]);
+  }
+
+  const parse = (value: unknown, field: string, time: string): Date => {
+    const date = typeof value === 'string' && DATE_ONLY_PATTERN.test(value) ? new Date(`${value}T${time}`) : null;
+    if (!date || Number.isNaN(date.getTime())) {
+      throw new BadRequestError('Format tanggal tidak valid', [
+        { field, message: 'Format tanggal harus YYYY-MM-DD' },
+      ]);
+    }
+    return date;
+  };
+
+  const start = parse(startDate, 'start_date', '00:00:00');
+  const end = parse(endDate, 'end_date', '23:59:59.999');
+
+  if (start > end) {
+    throw new BadRequestError('Rentang tanggal tidak valid', [
+      { field: 'end_date', message: 'Tanggal akhir tidak boleh sebelum tanggal awal' },
+    ]);
+  }
+
+  const rangeDays = Math.floor((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+  if (rangeDays > MAX_DATE_RANGE_DAYS) {
+    throw new BadRequestError('Rentang tanggal terlalu panjang', [
+      { field: 'end_date', message: `Rentang tanggal maksimal ${MAX_DATE_RANGE_DAYS} hari` },
+    ]);
+  }
+
+  if (dateOnly) {
+    return { [column]: { [Op.gte]: startDate as string, [Op.lte]: endDate as string } };
+  }
+
+  return { [column]: { [Op.gte]: start, [Op.lte]: end } };
 };

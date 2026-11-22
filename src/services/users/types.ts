@@ -6,6 +6,7 @@ export interface RegisterInput {
   password: string;
   role: string;
   company_name?: string;
+  address?: string;      // alamat perusahaan, ikut tersimpan ke companies saat role Owner
   agree: boolean;
 }
 

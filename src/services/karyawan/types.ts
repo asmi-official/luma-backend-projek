@@ -5,6 +5,7 @@ export interface CreateKaryawanInput {
   idKaryawan?: string;
   cabangId: string;
   role: string;
+  flexParamsRoleId?: string | null;   // id role di flex_params (type_param = ROLE_OWNER)
   loginAccess: boolean;
   username?: string;
   password?: string;
@@ -17,6 +18,7 @@ export interface UpdateKaryawanInput {
   idKaryawan?: string;
   cabangId?: string;
   role?: string;
+  flexParamsRoleId?: string | null;
   loginAccess?: boolean;
   username?: string;
   password?: string;

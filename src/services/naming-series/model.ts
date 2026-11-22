@@ -3,7 +3,7 @@ import sequelize from "../../databases";
 
 // modul asal penomoran, contoh: PRODUCT, INVOICE.
 // dipakai supaya tiap modul punya counter sendiri walau prefix/tahun/company-nya sama
-export type TypeNamingSeries = "PRODUCT" | "INVOICE";
+export type TypeNamingSeries = "PRODUCT" | "INVOICE" | "KARYAWAN" | "PURCHASE";
 
 export interface NamingSeriesAttributes {
   id: string;

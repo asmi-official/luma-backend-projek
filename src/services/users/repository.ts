@@ -20,6 +20,16 @@ export const findUserById = async (id: string, t?: Transaction) => {
   });
 };
 
+// pengelola cabang: user dengan type_user = 'pengelola_cabang' yang
+// company_id-nya menunjuk ke cabang tersebut. 1 cabang = 1 pengelola
+export const findCabangManager = async (company_id: string, t?: Transaction) => {
+  return User.findOne({
+    where: { company_id, type_user: 'pengelola_cabang' },
+    attributes: { exclude: ['password'] },
+    transaction: t,
+  });
+};
+
 export const createUser = async (data: UserCreationAttributes, t?: Transaction) => {
   return User.create(data, { transaction: t });
 };

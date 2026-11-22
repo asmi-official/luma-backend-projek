@@ -1,11 +1,12 @@
 import { col, fn, Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
-import Cabang from '../cabang/model';
+import Company from '../company/model';
 import Karyawan, { KaryawanCreationAttributes } from './model';
 
+// cabang disimpan di tabel companies (company_cabang = true)
 const includeBranch = {
-  model: Cabang,
+  model: Company,
   as: 'branch',
-  attributes: ['id', 'name'],
+  attributes: ['id', 'company_name', 'company_code'],
   required: false,
 };
 

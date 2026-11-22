@@ -72,17 +72,22 @@ export const registerService = async (input: RegisterInput, t: Transaction) => {
     phone: input.phone,
     password: hashedPassword,
     role: input.role,
+    // pendaftar lewat register: Owner → 'owner', selain itu dianggap karyawan
+    type_user: input.role === OWNER_ROLE ? 'owner' : 'karyawan',
     username: input.username,
     photo_id: null,
     photo_url: null,
     agree: input.agree,
   }, t);
 
-  // owner otomatis dapat company utama (cabang pusat) saat register
+  // owner otomatis dapat company utama saat register.
+  // company_cabang = false karena ini PUSAT, bukan cabang —
+  // cabang dibuat belakangan lewat /api/cabangs dengan header_id menunjuk ke sini
   if (input.role === OWNER_ROLE) {
     await createCompanyService({
       company_name: input.company_name!,
-      company_cabang: true,
+      company_cabang: false,
+      address: input.address?.trim() || null,
       user_id: user.id,
       created_by: user.email,
       updated_by: user.email,
@@ -146,6 +151,8 @@ export const createEmployeeService = async (
     phone: input.phone,
     password: hashedPassword,
     role: input.role,
+    // dibuat owner dari menu karyawan
+    type_user: 'karyawan',
     username: input.username,
     photo_id: null,
     photo_url: null,

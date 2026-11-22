@@ -10,7 +10,8 @@ export interface KaryawanAttributes {
   email: string;
   phone: string;
   employee_id: string;
-  role: string;
+  role: string;                        // nama role, disimpan untuk tampilan
+  flex_params_role_id?: string | null; // FK ke flex_params (type_param = ROLE_OWNER)
   active: boolean;
   last_login?: Date | null;
   created_at?: Date;
@@ -26,6 +27,7 @@ export interface KaryawanCreationAttributes
     KaryawanAttributes,
     | 'id'
     | 'user_id'
+    | 'flex_params_role_id'
     | 'active'
     | 'last_login'
     | 'deleted_at'
@@ -45,6 +47,7 @@ class Karyawan
   declare phone: string;
   declare employee_id: string;
   declare role: string;
+  declare flex_params_role_id: string | null;
   declare active: boolean;
   declare last_login: Date | null;
   declare created_at: Date;
@@ -55,7 +58,8 @@ class Karyawan
   declare deleted_by: string | null;
 
   static associate(models: Record<string, any>): void {
-    Karyawan.belongsTo(models['Cabang'], {
+    // cabang disimpan di tabel companies (company_cabang = true)
+    Karyawan.belongsTo(models['Company'], {
       foreignKey: 'branch_id',
       targetKey: 'id',
       as: 'branch',
@@ -124,6 +128,16 @@ Karyawan.init(
       validate: {
         notNull: { msg: 'Role wajib diisi' },
         notEmpty: { msg: 'Role tidak boleh kosong' },
+      },
+    },
+    // FK ke flex_params bertipe ROLE_OWNER. nullable karena data lama
+    // hanya menyimpan nama role sebagai string di kolom `role`
+    flex_params_role_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+      validate: {
+        isUUID: { args: 4, msg: 'Flex params role ID harus berupa UUID valid' },
       },
     },
     active: {

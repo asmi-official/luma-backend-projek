@@ -8,8 +8,10 @@ import paymentMethodRoute from "../services/payment-methods/router";
 import productRoute from "../services/products/route";
 import paymentGatewayRoute from "../services/payment-gateway/route";
 import promoRoute from "../services/promos/route";
-import cabangRoute from "../services/cabang/router";
+import cabangRoute from "../services/company/router-cabang";
 import karyawanRoute from "../services/karyawan/router";
+import inventoryRoute from "../services/inventory/router";
+import purchaseRoute from "../services/purchases/router";
 
 const router = Router();
 
@@ -24,5 +26,7 @@ router.use("/payment-gateway", paymentGatewayRoute);
 router.use("/promos", promoRoute);
 router.use("/cabangs", cabangRoute);
 router.use("/karyawan", karyawanRoute);
+router.use("/inventories", inventoryRoute);
+router.use("/purchases", purchaseRoute);
 
 export default router;

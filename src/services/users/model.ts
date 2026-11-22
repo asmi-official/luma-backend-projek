@@ -4,6 +4,14 @@ import sequelize from '../../databases';
 // nilai role khusus/reserved untuk pemilik grup usaha, wajib persis 'Owner' (kapital)
 export const OWNER_ROLE = 'Owner';
 
+// asal-usul user, berbeda dari `role` (yang mengatur hak akses menu):
+// - owner            : pendaftar utama lewat register
+// - pengelola_cabang : dibuat otomatis dari form Tambah Cabang
+// - karyawan         : dibuat dari menu Karyawan
+export type TypeUser = 'owner' | 'pengelola_cabang' | 'karyawan';
+
+export const TYPE_USERS: TypeUser[] = ['owner', 'pengelola_cabang', 'karyawan'];
+
 export interface UserAttributes {
   id: string;
   username: string;
@@ -11,6 +19,7 @@ export interface UserAttributes {
   phone: string;
   password: string;
   role: string; // FK ke flex_params
+  type_user: TypeUser;
   full_name: string;
   photo_id: string | null;
   photo_url: string | null;
@@ -23,7 +32,10 @@ export interface UserAttributes {
 }
 
 export interface UserCreationAttributes
-  extends Optional<UserAttributes, 'id' | 'photo_id' | 'photo_url' | 'company_id' | 'header_id' | 'deleted_at'> {}
+  extends Optional<
+    UserAttributes,
+    'id' | 'type_user' | 'photo_id' | 'photo_url' | 'company_id' | 'header_id' | 'deleted_at'
+  > {}
 
 class User extends Model<UserAttributes, UserCreationAttributes> implements UserAttributes {
   declare id: string;
@@ -32,6 +44,7 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   declare phone: string;
   declare password: string;
   declare role: string;
+  declare type_user: TypeUser;
   declare full_name: string;
   declare photo_id: string | null;
   declare photo_url: string | null;
@@ -97,6 +110,20 @@ User.init(
       validate: {
         notNull: { msg: 'Role wajib diisi' },
         notEmpty: { msg: 'Role tidak boleh kosong' },
+      },
+    },
+    // pakai STRING + isIn, bukan ENUM: menambah nilai ENUM baru lewat
+    // sync({ alter: true }) sering gagal di postgres
+    type_user: {
+      type: DataTypes.STRING(30),
+      allowNull: false,
+      defaultValue: 'karyawan',
+      validate: {
+        notNull: { msg: 'Type user wajib diisi' },
+        isIn: {
+          args: [TYPE_USERS],
+          msg: `Type user harus salah satu dari: ${TYPE_USERS.join(', ')}`,
+        },
       },
     },
     full_name: {

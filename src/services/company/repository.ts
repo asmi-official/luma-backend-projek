@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem } from 'sequelize';
+import { Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
 import Company, { CompanyCreationAttributes } from './model';
 
 export const createCompany = async (data: CompanyCreationAttributes, t?: Transaction) => {
@@ -29,6 +29,57 @@ export const findCompanyByCode = async (company_code: string, t?: Transaction) =
     paranoid: false,
     transaction: t,
   });
+};
+
+// company pusat milik owner: company_cabang = false.
+// dipakai sebagai header_id saat membuat cabang baru
+export const findPusatByOwner = async (owner_id: string, t?: Transaction) => {
+  return Company.findOne({
+    where: { owner_id, company_cabang: false },
+    order: [['created_at', 'ASC']],
+    transaction: t,
+  });
+};
+
+// listing cabang (company_cabang = true) milik 1 owner, dengan pagination
+export const findAllCabangs = async (
+  where: WhereOptions,
+  order: OrderItem[],
+  page: number,
+  limit: number,
+  t?: Transaction
+) => {
+  return Company.findAndCountAll({
+    where,
+    order: order.length ? order : [['created_at', 'DESC']],
+    limit,
+    offset: (page - 1) * limit,
+    transaction: t,
+  });
+};
+
+// hitung jumlah cabang per status cabang/pusat dalam 1 query
+export const countCompaniesByCabang = async (
+  where: WhereOptions,
+  t?: Transaction
+): Promise<{ total_cabang: number; total_pusat: number }> => {
+  const rows = (await Company.findAll({
+    where,
+    attributes: ['company_cabang', [fn('COUNT', col('id')), 'total']],
+    group: ['company_cabang'],
+    raw: true,
+    transaction: t,
+  })) as unknown as { company_cabang: boolean; total: string }[];
+
+  let total_cabang = 0;
+  let total_pusat = 0;
+
+  for (const row of rows) {
+    if (row.company_cabang) total_cabang = Number(row.total);
+    else total_pusat = Number(row.total);
+  }
+
+  return { total_cabang, total_pusat };
 };
 
 export const updateCompany = async (id: string, data: Partial<CompanyCreationAttributes>, t?: Transaction) => {

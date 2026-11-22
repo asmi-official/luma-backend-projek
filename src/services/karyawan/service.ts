@@ -2,12 +2,15 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/bcrypt';
 import { resolveOwnerId } from '../products/service';
-import { findCabangById } from '../cabang/repository';
+import { generateSerialNumber } from '../naming-series/service';
+import { findCompanyById } from '../company/repository';
+import { findFlexParamById } from '../flex-params/repository';
 import {
   createUser,
   deleteUser,
   findUserByEmail,
   findUserByUsername,
+  findUserByPhone,
   updateUser,
 } from '../users/repository';
 import type { UserCreationAttributes } from '../users/model';
@@ -31,7 +34,8 @@ import type {
 
 type Requester = { user_id: string; role: string; email: string };
 type KaryawanWithBranch = KaryawanAttributes & {
-  branch?: { id: string; name: string } | null;
+  // cabang di-include dari tabel companies
+  branch?: { id: string; company_name: string; company_code?: string } | null;
 };
 
 const emailPattern = /^\S+@\S+\.\S+$/;
@@ -74,10 +78,12 @@ const toEmployeeResponse = (source: Karyawan): Record<string, unknown> => {
     idKaryawan: item.employee_id,
     employeeId: item.employee_id,
     role: item.role,
+    flexParamsRoleId: item.flex_params_role_id,
     cabangId: item.branch_id,
     branchId: item.branch_id,
-    cabang: item.branch?.name ?? null,
-    branch: item.branch?.name ?? null,
+    // cabang kini baris companies, namanya di kolom company_name
+    cabang: item.branch?.company_name ?? null,
+    branch: item.branch?.company_name ?? null,
     loginAccess: item.active,
     active: item.active,
     lastLogin: item.last_login,
@@ -86,8 +92,26 @@ const toEmployeeResponse = (source: Karyawan): Record<string, unknown> => {
   };
 };
 
+// role karyawan boleh merujuk ke flex_params (type_param = ROLE_OWNER) milik owner yang sama.
+// dikembalikan agar nama role di kolom `role` ikut tersinkron dengan value_param-nya
+const ensureOwnedRole = async (
+  flexParamsRoleId: string,
+  ownerId: string,
+  t: Transaction,
+) => {
+  const roleParam = await findFlexParamById(flexParamsRoleId, t);
+
+  if (!roleParam || roleParam.type_param !== 'ROLE_OWNER' || roleParam.owner_id !== ownerId) {
+    throw new NotFoundError('Role tidak ditemukan');
+  }
+
+  return roleParam;
+};
+
+// tempat kerja karyawan = baris companies milik owner.
+// pusat (company_cabang = false) ikut valid, karena karyawan bisa ditempatkan di pusat
 const ensureOwnedBranch = async (branchId: string, ownerId: string, t: Transaction) => {
-  const branch = await findCabangById(branchId, t);
+  const branch = await findCompanyById(branchId, t);
   if (!branch || branch.owner_id !== ownerId) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
@@ -118,14 +142,17 @@ const ensureUniqueKaryawan = async (
   }
 };
 
-const createEmployeeId = async (ownerId: string, t: Transaction): Promise<string> => {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const employeeId = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
-    const existing = await findKaryawanByEmployeeId(ownerId, employeeId, t);
-    if (!existing) return employeeId;
-  }
+// ID karyawan memakai naming-series seperti SKU produk, bukan angka acak.
+// counter-nya per owner + tahun + company_code, jadi nomornya urut dan tidak tabrakan.
+// format: EMP/2026/HNUQ/0000001
+const createEmployeeId = async (
+  ownerId: string,
+  companyCode: string,
+  t: Transaction,
+): Promise<string> => {
+  const currentYear = new Date().getFullYear();
 
-  throw new BadRequestError('Gagal membuat ID karyawan, silakan coba lagi');
+  return generateSerialNumber('KARYAWAN', ownerId, 'EMP', currentYear, companyCode, t);
 };
 
 const assertAccountIdentifiersAvailable = async (
@@ -133,6 +160,7 @@ const assertAccountIdentifiersAvailable = async (
   username: string | undefined,
   t: Transaction,
   currentUserId?: string | null,
+  phone?: string,
 ) => {
   const existingEmail = await findUserByEmail(email, t);
   if (existingEmail && existingEmail.id !== currentUserId) {
@@ -146,6 +174,17 @@ const assertAccountIdentifiersAvailable = async (
     if (existingUsername && existingUsername.id !== currentUserId) {
       throw new ConflictError('Username sudah digunakan', [
         { field: 'username', message: 'Username sudah digunakan' },
+      ]);
+    }
+  }
+
+  // users.phone unik — dicek di sini supaya pesannya jelas,
+  // bukan bocoran mentah 'phone must be unique' dari sequelize
+  if (phone) {
+    const existingPhone = await findUserByPhone(phone, t);
+    if (existingPhone && existingPhone.id !== currentUserId) {
+      throw new ConflictError('Nomor HP sudah terdaftar', [
+        { field: 'nomorHp', message: 'Nomor HP sudah dipakai akun lain' },
       ]);
     }
   }
@@ -163,13 +202,15 @@ const createLoginAccount = async (
   ownerId: string,
   t: Transaction,
 ) => {
-  await assertAccountIdentifiersAvailable(input.email, input.username, t);
+  await assertAccountIdentifiersAvailable(input.email, input.username, t, null, input.phone);
   return createUser(
     {
       full_name: input.name,
       email: input.email,
       phone: input.phone,
       role: input.role,
+      // dibuat dari menu Karyawan
+      type_user: 'karyawan',
       username: input.username,
       password: await hashPassword(input.password),
       agree: true,
@@ -189,6 +230,7 @@ export const createKaryawanService = async (
   const phone = asText(rawInput.nomorHp);
   const branchId = asText(rawInput.cabangId);
   const role = asText(rawInput.role);
+  const flexParamsRoleId = asOptionalText(rawInput.flexParamsRoleId);
   const loginAccess = asBoolean(rawInput.loginAccess);
   const username = asOptionalText(rawInput.username);
   const password = asOptionalText(rawInput.password);
@@ -204,14 +246,22 @@ export const createKaryawanService = async (
   if (loginAccess && !password) throwValidation('password', 'Password wajib diisi saat akses login aktif');
   if (password) assertPassword(password);
 
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const { owner_id, company_code } = await resolveOwnerId(requester, t);
   await ensureOwnedBranch(branchId, owner_id, t);
-  const employeeId = asText(rawInput.idKaryawan) || await createEmployeeId(owner_id, t);
+
+  // kalau flexParamsRoleId dikirim, nama role diambil dari value_param-nya
+  // supaya kolom `role` tidak melenceng dari master role
+  const roleParam = flexParamsRoleId
+    ? await ensureOwnedRole(flexParamsRoleId, owner_id, t)
+    : null;
+  const effectiveRole = roleParam?.value_param ?? role;
+
+  const employeeId = asText(rawInput.idKaryawan) || await createEmployeeId(owner_id, company_code, t);
   await ensureUniqueKaryawan(owner_id, { employeeId, email }, t);
 
   const user = loginAccess
     ? await createLoginAccount(
-        { name, email, phone, role, username: username!, password: password! },
+        { name, email, phone, role: effectiveRole, username: username!, password: password! },
         owner_id,
         t,
       )
@@ -227,7 +277,8 @@ export const createKaryawanService = async (
       email,
       phone,
       employee_id: employeeId,
-      role,
+      role: effectiveRole,
+      flex_params_role_id: flexParamsRoleId ?? null,
       active: loginAccess,
       created_by: requester.email,
       updated_by: requester.email,
@@ -306,6 +357,9 @@ export const updateKaryawanService = async (
   const phone = rawInput.nomorHp !== undefined ? asText(rawInput.nomorHp) : karyawan.phone;
   const branchId = rawInput.cabangId !== undefined ? asText(rawInput.cabangId) : karyawan.branch_id;
   const role = rawInput.role !== undefined ? asText(rawInput.role) : karyawan.role;
+  const flexParamsRoleId = rawInput.flexParamsRoleId !== undefined
+    ? asOptionalText(rawInput.flexParamsRoleId)
+    : karyawan.flex_params_role_id;
   const employeeId = rawInput.idKaryawan !== undefined ? asText(rawInput.idKaryawan) : karyawan.employee_id;
   const loginAccess = rawInput.loginAccess !== undefined ? asBoolean(rawInput.loginAccess) : karyawan.active;
   const username = asOptionalText(rawInput.username);
@@ -323,6 +377,12 @@ export const updateKaryawanService = async (
   await ensureOwnedBranch(branchId, owner_id, t);
   await ensureUniqueKaryawan(owner_id, { employeeId, email }, t, id);
 
+  // role divalidasi ulang hanya kalau id-nya berubah, nama role ikut disinkronkan
+  const roleParam = flexParamsRoleId && flexParamsRoleId !== karyawan.flex_params_role_id
+    ? await ensureOwnedRole(flexParamsRoleId, owner_id, t)
+    : null;
+  const effectiveRole = roleParam?.value_param ?? role;
+
   if (loginAccess && !karyawan.user_id && !username) {
     throwValidation('username', 'Username wajib diisi saat akses login diaktifkan');
   }
@@ -333,14 +393,14 @@ export const updateKaryawanService = async (
   let userId = karyawan.user_id;
   if (karyawan.user_id) {
     if (username === '') throwValidation('username', 'Username tidak boleh kosong');
-    await assertAccountIdentifiersAvailable(email, username, t, karyawan.user_id);
+    await assertAccountIdentifiersAvailable(email, username, t, karyawan.user_id, phone);
     await updateUser(
       karyawan.user_id,
       {
         full_name: name,
         email,
         phone,
-        role,
+        role: effectiveRole,
         ...(username && { username }),
         ...(password && { password: await hashPassword(password) }),
       },
@@ -348,7 +408,7 @@ export const updateKaryawanService = async (
     );
   } else if (loginAccess) {
     const user = await createLoginAccount(
-      { name, email, phone, role, username: username!, password: password! },
+      { name, email, phone, role: effectiveRole, username: username!, password: password! },
       owner_id,
       t,
     );
@@ -364,7 +424,8 @@ export const updateKaryawanService = async (
       email,
       phone,
       employee_id: employeeId,
-      role,
+      role: effectiveRole,
+      flex_params_role_id: flexParamsRoleId ?? null,
       active: loginAccess,
       updated_by: requester.email,
     },

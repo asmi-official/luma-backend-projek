@@ -6,6 +6,10 @@ export interface CompanyAttributes {
   company_name: string;
   company_code: string;
   company_cabang: boolean;
+  address?: string | null;
+  phone?: string | null;
+  open_time?: string | null;   // TIME → 'HH:mm:ss', jam operasional buka
+  close_time?: string | null;  // jam operasional tutup
   user_id: string;
   owner_id?: string | null;
   header_id?: string | null;
@@ -18,13 +22,29 @@ export interface CompanyAttributes {
 }
 
 export interface CompanyCreationAttributes
-  extends Optional<CompanyAttributes, 'id' | 'company_cabang' | 'owner_id' | 'header_id' | 'deleted_at' | 'deleted_by'> {}
+  extends Optional<
+    CompanyAttributes,
+    | 'id'
+    | 'company_cabang'
+    | 'address'
+    | 'phone'
+    | 'open_time'
+    | 'close_time'
+    | 'owner_id'
+    | 'header_id'
+    | 'deleted_at'
+    | 'deleted_by'
+  > {}
 
 class Company extends Model<CompanyAttributes, CompanyCreationAttributes> implements CompanyAttributes {
   declare id: string;
   declare company_name: string;
   declare company_code: string;
   declare company_cabang: boolean;
+  declare address: string | null;
+  declare phone: string | null;
+  declare open_time: string | null;
+  declare close_time: string | null;
   declare user_id: string;
   declare owner_id: string | null;
   declare header_id: string | null;
@@ -65,10 +85,33 @@ Company.init(
         },
       },
     },
+    // true = baris ini adalah cabang, header_id menunjuk ke company pusatnya
     company_cabang: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
       defaultValue: false,
+    },
+    // detail lokasi & jam operasional. dipakai terutama oleh cabang,
+    // tapi pusat juga boleh mengisinya
+    address: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      defaultValue: null,
+    },
+    phone: {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+      defaultValue: null,
+    },
+    open_time: {
+      type: DataTypes.TIME,
+      allowNull: true,
+      defaultValue: null,
+    },
+    close_time: {
+      type: DataTypes.TIME,
+      allowNull: true,
+      defaultValue: null,
     },
     user_id: {
       type: DataTypes.UUID,

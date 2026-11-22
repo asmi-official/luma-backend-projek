@@ -12,7 +12,7 @@ import {
 
 const router = Router();
 
-router.get("/", getAllKaryawans);
+router.get("/", authenticate, getAllKaryawans);
 router.post("/", authenticate, createKaryawan);
 router.get("/:id", authenticate, getKaryawanById);
 router.put("/:id", authenticate, updateKaryawan);
