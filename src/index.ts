@@ -6,6 +6,7 @@ import { startServer } from './databases';
 import { startWorkers } from './worker';
 import httpLogger from './middlewares/http-logger';
 import router from './router/indext';
+import { attachAILoginScreenProxy } from './services/ai-connector/vnc-proxy';
 
 dotenv.config();
 
@@ -30,7 +31,10 @@ app.get('/', (_req, res) => {
 
 app.use('/api', router);
 
-// worker dinyalakan setelah database & server siap
-startServer(app, PORT, startWorkers);
+// worker & proxy layar login AI (WebSocket) dinyalakan setelah database & server siap
+startServer(app, PORT, (server) => {
+  startWorkers();
+  attachAILoginScreenProxy(server);
+});
 
 export default app;

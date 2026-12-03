@@ -12,6 +12,8 @@ import cabangRoute from "../services/company/router-cabang";
 import karyawanRoute from "../services/karyawan/router";
 import inventoryRoute from "../services/inventory/router";
 import purchaseRoute from "../services/purchases/router";
+import aiConnectorRoute from "../services/ai-connector/route";
+import marketingSocialAccountRoute from "../services/marketing-social-accounts/router";
 
 const router = Router();
 
@@ -28,5 +30,7 @@ router.use("/cabangs", cabangRoute);
 router.use("/karyawan", karyawanRoute);
 router.use("/inventories", inventoryRoute);
 router.use("/purchases", purchaseRoute);
+router.use("/ai-connector", aiConnectorRoute);
+router.use("/marketing-social-accounts", marketingSocialAccountRoute);
 
 export default router;

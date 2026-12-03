@@ -38,7 +38,11 @@ luma-backend-projek/
 │   │   ├── migrator.ts                 # Konfigurasi Umzug
 │   │   └── migrate.ts                  # CLI migration (up/down/status)
 │   ├── clients/
-│   │   └── midtrans.ts                 # HTTP client verifikasi credential Midtrans
+│   │   ├── midtrans.ts                 # HTTP client verifikasi credential Midtrans
+│   │   ├── middleware-ai.ts            # HTTP client ke Middleware AI (akun Gemini, login, dll)
+│   │   ├── social-media.ts             # kontrak client sosial media + registri platform
+│   │   ├── meta.ts                     # Facebook Page & Instagram: tes token, perpanjang token
+│   │   └── tiktok.ts                   # TikTok: tes token, perpanjang token
 │   ├── config/
 │   │   ├── logger.ts                   # Winston logger
 │   │   └── multer.ts                   # Konfigurasi upload (max 10MB)
@@ -65,7 +69,9 @@ luma-backend-projek/
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── promos/                     # Promo + produk yang dikenai promo
-│       └── naming-series/              # Generator nomor dokumen / SKU
+│       ├── naming-series/              # Generator nomor dokumen / SKU
+│       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
+│       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
 ├── files/                              # File upload (dibuat otomatis)
 ├── .env / .env.example
@@ -118,6 +124,13 @@ ENCRYPTION_KEY=
 # sandbox    : https://api.sandbox.midtrans.com
 # production : https://api.midtrans.com
 MIDTRANS_BASE_URL=https://api.sandbox.midtrans.com
+
+# Luma AI (Middleware AI)
+MIDDLEWARE_BASE_URL=http://localhost:4100   # tanpa /v1 atau /api
+NINEROUTER_URL=                             # alamat 9Router untuk chat, mis. https://host/v1
+NINEROUTER_KEY=
+NINEROUTER_MODEL=
+MIDDLEWARE_TIMEOUT_MS=180000
 ```
 
 Catatan penting:
@@ -424,3 +437,138 @@ const sku = await generateSerialNumber('PRODUCT', owner_id, 'PROD', 2026, compan
 - Tiap modul (`PRODUCT`, `INVOICE`) dan tiap owner punya urutan sendiri
 - Ganti tahun → counter mulai dari `0000001` lagi
 - Aman untuk request bersamaan (row-level lock)
+
+## AI Connect (`/api/ai-connector`)
+
+Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middleware AI, bukan di database Luma**, dan **setiap bisnis punya akun middleware sendiri**, dipakai lewat secret key (`msk_...`) yang disimpan terenkripsi per bisnis di `ai_connector_credentials`. Tidak ada key middleware di `.env`; yang umum untuk semua bisnis hanya `MIDDLEWARE_BASE_URL` dan 9Router (`NINEROUTER_*`). Semua endpoint hanya untuk role **Owner**.
+
+- **Akun otomatis (bawaan):** saat Owner pertama kali membuka AI Connect, Luma mendaftarkan akun middleware untuk bisnis itu dengan **email asli Owner** (password acak, terenkripsi), membuat secret key-nya, dan menyimpannya. Owner langsung bisa login Gemini tanpa mendaftar di web middleware; bila ingin membuka web middleware, dia memakai "lupa password" di sana. Bila key-nya suatu saat ditolak, Luma login ulang & membuat key baru sendiri.
+- **Email Owner sudah punya akun middleware:** akun otomatis tidak bisa dibuat (`existing_account_email` di status), jadi AI Connect meminta secret key dari akun itu.
+- **Akun milik Owner (opsional):** Owner menempel secret key dari halaman Profil web middleware ("Pakai Secret Key"). Key dites dulu (ditolak = rollback). Login Gemini di web middleware & di Luma lalu saling berlaku. "Kembali ke Akun Luma" memakai lagi akun otomatisnya, beserta akun AI yang dulu dihubungkan lewat Luma.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/ai-connector` | Status: `configured`, `middleware` (`source` own/automatic, awal key, masih diterima atau tidak), `login_available`, dan `connections` (provider + akunnya). Akun otomatis dibuat di sini bila bisnis belum punya |
+| PUT | `/api/ai-connector/middleware-key` | Pakai akun web middleware milik Owner `{ "api_key": "msk_..." }`, dites dulu ke middleware |
+| DELETE | `/api/ai-connector/middleware-key` | Berhenti memakai akun milik Owner, kembali ke akun otomatis bisnis (akun web middleware tidak dihapus) |
+| POST | `/api/ai-connector/login` | Mulai login lewat browser di server middleware. Body `{ "provider_id" }` (akun baru) atau `{ "account_id" }` (login ulang). Respons berisi `vnc_path` |
+| GET | `/api/ai-connector/login/:id` | Pantau login sampai `state` = `saved` (akun tersimpan otomatis) atau `failed` |
+| DELETE | `/api/ai-connector/login/:id` | Batalkan login |
+| POST | `/api/ai-connector/accounts/:id/check` | Cek ulang sesi akun |
+| PATCH | `/api/ai-connector/accounts/:id` | `{ "enabled": true/false }` |
+| DELETE | `/api/ai-connector/accounts/:id` | Putuskan akun (ikut terhapus di middleware) |
+| WebSocket | `/api/ai-connector/login/vnc?ticket=...` | Layar login (noVNC), diteruskan ke middleware. Akses lewat tiket dari `POST /login`, tanpa header Authorization |
+
+Error 401 dari middleware (key salah) dikembalikan sebagai **502**, supaya FE tidak mengira sesi login Luma habis.
+
+## Akun Sosial Media (`/api/marketing-social-accounts`)
+
+Akun Instagram, Facebook (Halaman), dan TikTok tempat konten pemasaran ditayangkan. Satu bisnis boleh punya banyak akun per platform. Platform-nya dari `flex_params` (`type_param = SOCIAL_PLATFORMS`), jadi platform baru cukup ditambah sebagai data; yang belum punya client di `src/clients/social-media.ts` hanya bisa memakai cara tayang manual.
+
+- **Tanpa password:** yang disimpan token dari login resmi (OAuth), terenkripsi dengan `ENCRYPTION_KEY`, dan tidak pernah ikut di response.
+- **Create & update mengetes koneksi** ke platform di dalam transaksi. Token ditolak atau tanpa akses = **rollback**, tidak ada yang tersimpan. Akun manual dan akun nonaktif tidak dites.
+- **`is_active = false`** = akun diabaikan saat posting otomatis (lihat `findPostableSocialAccounts`).
+- **Auto-refresh token:** worker `social-token-refresh` (tiap 15 menit) memperpanjang token sebelum habis: TikTok 2 jam sebelumnya, Instagram & Facebook 7 hari sebelumnya. Gagal = status `expired` dan alasannya di `last_error`. Butuh `TIKTOK_CLIENT_KEY/SECRET` (TikTok) dan `META_APP_ID/SECRET` (Facebook); Instagram tanpa secret.
+- Create, update, delete, dan cek koneksi hanya untuk **Owner**; karyawan bisa melihat daftar.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/marketing-social-accounts` | Daftar (filter, sort, `search`, pagination) + `count_by_platform`, `count_needs_attention` |
+| GET | `/api/marketing-social-accounts/:id` | Detail |
+| POST | `/api/marketing-social-accounts` | `{ platform_id, access_token, refresh_token?, token_expires_at?, is_active? }` (otomatis) atau `{ platform_id, publish_mode: "manual", account_name, username? }` |
+| PUT | `/api/marketing-social-accounts/:id` | Ubah `is_active`, `publish_mode`, token, atau nama (akun manual) |
+| DELETE | `/api/marketing-social-accounts/:id` | Putuskan (hapus lunak, `deleted_by` terisi) |
+| POST | `/api/marketing-social-accounts/:id/check` | Tes ulang koneksi; hasilnya (berhasil/gagal) disimpan ke `status` & `last_error` |
+| GET | `/api/marketing-social-accounts/platforms` | Platform aktif + `can_connect` (tombol Hubungkan/OAuth siap) & `can_auto_post` |
+| GET | `/api/marketing-social-accounts/oauth/:platform_id/start` | Link halaman login resmi platform (dibuka FE di popup) |
+| GET | `/api/marketing-social-accounts/oauth/:platform/callback` | Tujuan redirect platform (tanpa token Luma, siapa yang menghubungkan dibaca dari `state` bertanda tangan 10 menit). Menukar code jadi token 60 hari, tes koneksi, simpan (atau perbarui akun yang sama), lalu mengirim hasil ke FE dan menutup popup |
+
+**Tombol "Hubungkan" (login resmi):** pengguna login dengan username & password di halaman platform sendiri (popup di browser pengguna, bukan browser di server), klik "Izinkan", dan akun tersimpan otomatis. Isi `OAUTH_REDIRECT_BASE_URL` (alamat publik HTTPS backend) dan `FRONTEND_URL`, lalu per platform:
+
+| Platform | Isi di `.env` | Daftarkan redirect URI ini di aplikasinya | Catatan |
+|---|---|---|---|
+| Instagram | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` (produk Instagram > API setup with Instagram login) | `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/instagram/callback` | Satu login = satu akun profesional |
+| Facebook | `META_APP_ID`, `META_APP_SECRET` | `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/facebook/callback` (Facebook Login > Valid OAuth Redirect URIs) | Pengguna mencentang Halaman di dialog Facebook; **setiap Halaman yang dicentang jadi satu akun**. Token Halaman tidak pernah habis |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/tiktok/callback` (Login Kit > Redirect URI) | Aktifkan scope `user.info.basic`, `video.upload`, `video.publish`. Sebelum lolos audit, posting hanya private |
+
+Semua akun hasil satu kali login dites dan disimpan dalam satu transaksi: satu gagal = semuanya di-rollback. Selama aplikasi dalam mode development, hanya akun tester/developer yang bisa login.
+
+## Panduan setup akun developer (Meta & TikTok)
+
+Supaya tombol **Hubungkan** di Pemasaran → Akun Sosial Media bisa login langsung ke Instagram, Facebook, dan TikTok, **Luma** (bukan tiap toko) harus punya **satu aplikasi Meta** dan **satu aplikasi TikTok**. Didaftarkan sekali oleh pemilik Luma; setiap toko cukup klik Hubungkan dan login dengan akunnya sendiri. Nilai di bawah diisi di `.env` backend Luma (jangan di-commit), lalu restart backend (`npm run dev`).
+
+> Menu di portal Meta & TikTok sering berganti nama. Bila tampilannya berbeda, ikuti halaman resmi di tautan.
+
+### Facebook + Instagram (satu aplikasi Meta)
+
+| Langkah | Tautan |
+|---|---|
+| Daftar sebagai developer Meta | https://developers.facebook.com/ |
+| Daftar aplikasi & **Create App** (pilih tipe **Business**) | https://developers.facebook.com/apps/ |
+| Business Portfolio (tempat aplikasi & verifikasi bisnis Luma) | https://business.facebook.com/settings |
+| Panduan Facebook Login for Business (Halaman FB) | https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/ |
+| Panduan Instagram API with Instagram Login (IG) | https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/ |
+
+Langkah di dashboard aplikasi Meta:
+
+1. **Pengaturan aplikasi → Dasar**
+   - **ID Aplikasi** → `META_APP_ID`
+   - **Kunci Rahasia Aplikasi** (klik Tampilkan) → `META_APP_SECRET`
+   - Isi juga **Kategori** (Bisnis dan Halaman), **URL kebijakan privasi**, **Penghapusan data pengguna**, dan **App icon** (1024×1024): wajib sebelum aplikasi diterbitkan. ID/rahasia aplikasi **Threads** tidak dipakai.
+2. **Instagram** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola pesan & konten di Instagram** → **API setup with Instagram login**
+   - **Instagram app ID** → `INSTAGRAM_APP_ID` (berbeda dari Meta App ID)
+   - **Instagram app secret** → `INSTAGRAM_APP_SECRET`
+   - Izin: `instagram_business_basic`, `instagram_business_content_publish`
+   - Redirect URL: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/instagram/callback`
+3. **Facebook (Halaman)** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola semua hal di Halaman Anda**
+   - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`
+   - **Facebook Login for Business → Pengaturan → URI Pengalihan OAuth yang Valid**: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/facebook/callback`
+4. **Peran aplikasi → Peran**: akun Facebook pembuat aplikasi otomatis Admin. Tambahkan akun IG yang diuji sebagai **Penguji Instagram**, lalu terima undangannya di aplikasi Instagram (Pengaturan → Aplikasi dan situs web → Undangan penguji). Akun IG harus **akun profesional** (Bisnis/Kreator).
+5. Use case lain yang ikut terpilih (iklan, WhatsApp, Threads, Audience Network, dll.) tidak dipakai Luma: biarkan saja.
+
+### TikTok
+
+| Langkah | Tautan |
+|---|---|
+| Daftar developer TikTok | https://developers.tiktok.com/ |
+| Kelola aplikasi (**Manage apps → Connect an app**) | https://developers.tiktok.com/apps/ |
+| Panduan Login Kit (web) | https://developers.tiktok.com/doc/login-kit-web |
+| Panduan Content Posting API | https://developers.tiktok.com/doc/content-posting-api-get-started |
+
+Langkah di aplikasi TikTok:
+
+1. Isi nama, ikon, deskripsi, kategori, URL website, kebijakan privasi, dan syarat layanan Luma.
+2. Tambahkan produk **Login Kit** dan **Content Posting API** (aktifkan Direct Post); scope: `user.info.basic`, `video.upload`, `video.publish`.
+3. **Login Kit → Redirect URI**: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/tiktok/callback`
+4. **Client key** → `TIKTOK_CLIENT_KEY`, **Client secret** → `TIKTOK_CLIENT_SECRET`
+5. Untuk uji sebelum disetujui: pakai **Sandbox** dan tambahkan akun TikTok penguji sebagai target user. Sebelum lolos audit, posting dari API hanya bisa **private**.
+
+### `OAUTH_REDIRECT_BASE_URL`: alamat HTTPS backend Luma
+
+Alamat publik backend Luma yang bisa dibuka platform setelah pengguna login (tanpa `/` di akhir). Kosong = `BASE_URL`.
+
+- **Luma sudah online:** isi domain backend, mis. `https://api.luma.co.id`.
+- **Masih di laptop (uji coba):** pasang tunnel lalu jalankan di terminal terpisah:
+  ```bash
+  curl -L -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+  sudo dpkg -i /tmp/cloudflared.deb
+  cloudflared tunnel --url http://localhost:4000
+  ```
+  Isi `OAUTH_REDIRECT_BASE_URL` dengan alamat `https://….trycloudflare.com` yang muncul, lalu daftarkan ulang ketiga redirect URI di atas. Alamat ini **berubah setiap tunnel dijalankan ulang**, dan selama berjalan backend Luma di laptop terbuka ke internet (matikan dengan Ctrl+C setelah selesai).
+
+**Uji di lokal tanpa tunnel:**
+
+| Platform | Cara |
+|---|---|
+| Facebook | Biarkan `OAUTH_REDIRECT_BASE_URL` kosong dan daftarkan `http://localhost:4000/api/marketing-social-accounts/oauth/facebook/callback`; Meta umumnya mengizinkan `localhost` selama aplikasi dalam mode development |
+| Instagram | Login langsung butuh HTTPS. Sementara: di *API setup with Instagram login* → **Generate access tokens** untuk akun penguji, lalu di Luma pilih Instagram → **Hubungkan dengan access token (lanjutan)** |
+| TikTok | Butuh redirect HTTPS terdaftar: tunggu tunnel/server |
+
+### Membuka untuk semua toko (produksi)
+
+Selama mode development, hanya akun admin/penguji yang bisa login. Supaya setiap toko Luma bisa menghubungkan akunnya:
+
+- **Meta:** **Verifikasi Bisnis** (Business Portfolio; usaha perorangan bisa memakai NIB dari OSS — nama portofolio harus sama dengan dokumen) lalu **App Review** untuk izin di atas (beserta video demo alurnya), kemudian terbitkan aplikasi.
+- **TikTok:** ajukan **review aplikasi**, lalu **audit** Content Posting API agar posting tidak lagi private.
+
+Proses ini bisa berminggu-minggu, jadi ajukan sedini mungkin.

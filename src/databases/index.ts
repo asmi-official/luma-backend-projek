@@ -83,18 +83,18 @@ export const connectDB = async (): Promise<void> => {
 };
 
 // jalankan connectDB lalu start express server, jika gagal proses dihentikan.
-// onReady dipanggil setelah server siap — dipakai untuk menyalakan worker,
-// lewat callback supaya layer database tidak perlu tahu soal worker
+// onReady dipanggil setelah server siap — dipakai untuk menyalakan worker dan
+// memasang proxy WebSocket, lewat callback supaya layer database tidak perlu tahu soal keduanya
 export const startServer = (
   app: import("express").Application,
   port: string | number,
-  onReady?: () => void,
+  onReady?: (server: import("http").Server) => void,
 ): void => {
   connectDB()
     .then(() => {
-      app.listen(port, () => {
+      const server = app.listen(port, () => {
         logger.info(`Server running on http://localhost:${port}`);
-        onReady?.();
+        onReady?.(server);
       });
     })
     .catch((err: unknown) => {

@@ -1,5 +1,6 @@
 import logger from '../config/logger';
 import { promoStatusWorker } from './promos/worker';
+import { socialTokenRefreshWorker } from './marketing-social-accounts/worker';
 
 export interface WorkerDefinition {
   name: string;
@@ -11,6 +12,7 @@ export interface WorkerDefinition {
 // pola yang sama seperti router/indext.ts
 const workers: WorkerDefinition[] = [
   promoStatusWorker,
+  socialTokenRefreshWorker,
 ];
 
 const timers: NodeJS.Timeout[] = [];
