@@ -11,6 +11,9 @@ export interface SocialTokens {
   refresh_token: string | null;
   expires_at: Date | null;
   scopes: string | null;
+  // akun di platform yang dipakai token ini, bila token-nya tidak menunjuk satu akun saja
+  // (Instagram lewat Login Terpadu Meta: id akun Instagram Bisnis)
+  account_id?: string | null;
 }
 
 export interface SocialProfile {

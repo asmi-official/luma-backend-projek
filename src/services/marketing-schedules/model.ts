@@ -1,0 +1,193 @@
+import { DataTypes, Model, Optional } from 'sequelize';
+import sequelize from '../../databases';
+import type { ContentMediaType } from '../marketing-contents/model';
+
+// once → sekali di start_date, daily → setiap hari, weekly → di days_of_week. Jam tayang dalam WIB
+export type ScheduleRepeatType = 'once' | 'daily' | 'weekly';
+export const SCHEDULE_REPEAT_TYPES: ScheduleRepeatType[] = ['once', 'daily', 'weekly'];
+
+export interface MarketingScheduleAttributes {
+  id: string;
+  name: string;
+  brief_id: string;
+  category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), mengarahkan caption
+  theme: string | null; // arahan isi konten; kosong = AI menentukan ide sendiri setiap tayang
+  media_type: ContentMediaType; // gambar atau video untuk setiap konten jadwal ini
+  duration_sec: number | null; // video: 8, 16, atau 24 detik
+  repeat_type: ScheduleRepeatType;
+  days_of_week: number[]; // 0 = Minggu ... 6 = Sabtu (hanya weekly)
+  publish_times: string[]; // "HH:MM" WIB, urut
+  start_date: string; // YYYY-MM-DD
+  end_date: string | null; // kosong = tanpa batas (once: tidak dipakai)
+  require_approval: boolean; // tidak dipakai lagi (selalu false): persetujuan kini mengikuti cara tayang akun (manual = disetujui dulu)
+  is_active: boolean;
+  user_id: string;
+  owner_id: string;
+  created_at?: Date;
+  created_by: string;
+  updated_at?: Date;
+  updated_by: string;
+  deleted_at?: Date | null;
+  deleted_by?: string | null;
+}
+
+export interface MarketingScheduleCreationAttributes
+  extends Optional<
+    MarketingScheduleAttributes,
+    'id' | 'theme' | 'media_type' | 'duration_sec' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
+  > {}
+
+class MarketingSchedule
+  extends Model<MarketingScheduleAttributes, MarketingScheduleCreationAttributes>
+  implements MarketingScheduleAttributes
+{
+  declare id: string;
+  declare name: string;
+  declare brief_id: string;
+  declare category_id: string;
+  declare theme: string | null;
+  declare media_type: ContentMediaType;
+  declare duration_sec: number | null;
+  declare repeat_type: ScheduleRepeatType;
+  declare days_of_week: number[];
+  declare publish_times: string[];
+  declare start_date: string;
+  declare end_date: string | null;
+  declare require_approval: boolean;
+  declare is_active: boolean;
+  declare user_id: string;
+  declare owner_id: string;
+  declare created_at: Date;
+  declare created_by: string;
+  declare updated_at: Date;
+  declare updated_by: string;
+  declare deleted_at: Date | null;
+  declare deleted_by: string | null;
+
+  static associate(models: Record<string, any>): void {
+    // constraints: false → asosiasi hanya untuk include/query, foreign key dikelola lewat migration
+    MarketingSchedule.belongsTo(models['MarketingBrief'], { foreignKey: 'brief_id', targetKey: 'id', as: 'brief', constraints: false });
+    MarketingSchedule.belongsTo(models['FlexParam'], { foreignKey: 'category_id', targetKey: 'id', as: 'category', constraints: false });
+    MarketingSchedule.hasMany(models['MarketingScheduleAccount'], {
+      foreignKey: 'schedule_id',
+      sourceKey: 'id',
+      as: 'accounts',
+      constraints: false,
+    });
+    MarketingSchedule.hasMany(models['MarketingScheduleReference'], {
+      foreignKey: 'schedule_id',
+      sourceKey: 'id',
+      as: 'references',
+      constraints: false,
+    });
+  }
+}
+
+MarketingSchedule.init(
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true,
+    },
+    name: {
+      type: DataTypes.STRING(150),
+      allowNull: false,
+      validate: {
+        notNull: { msg: 'Nama jadwal wajib diisi' },
+        notEmpty: { msg: 'Nama jadwal tidak boleh kosong' },
+      },
+    },
+    brief_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
+    },
+    category_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
+    },
+    theme: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      defaultValue: null,
+    },
+    media_type: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      defaultValue: 'image',
+    },
+    duration_sec: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    repeat_type: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      validate: {
+        isIn: { args: [SCHEDULE_REPEAT_TYPES], msg: `Pengulangan harus salah satu dari: ${SCHEDULE_REPEAT_TYPES.join(', ')}` },
+      },
+    },
+    days_of_week: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [],
+    },
+    publish_times: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [],
+    },
+    start_date: {
+      type: DataTypes.DATEONLY,
+      allowNull: false,
+    },
+    end_date: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+      defaultValue: null,
+    },
+    require_approval: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    is_active: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
+    user_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
+    },
+    owner_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
+    },
+    created_by: {
+      type: DataTypes.STRING(255),
+      allowNull: false,
+    },
+    updated_by: {
+      type: DataTypes.STRING(255),
+      allowNull: false,
+    },
+    deleted_by: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      defaultValue: null,
+    },
+  },
+  {
+    sequelize,
+    tableName: 'marketing_schedules',
+    underscored: true,
+    paranoid: true,
+    createdAt: 'created_at',
+    updatedAt: 'updated_at',
+    deletedAt: 'deleted_at',
+  }
+);
+
+export default MarketingSchedule;

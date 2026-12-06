@@ -204,3 +204,239 @@ export const aiLoginScreenUrl = (ticket: string): URL => {
   url.searchParams.set('ticket', ticket);
   return url;
 };
+
+// ---------- konten AI: /v1 lewat middleware (skill, memori, Galeri Gambar) ke 9Router ----------
+
+/**
+ * /v1/* memakai 9Router yang sama untuk semua bisnis (NINEROUTER_URL/KEY/MODEL), tetapi tetap dipanggil
+ * dengan secret key bisnis, jadi pemakaian & log tercatat per bisnis di middleware.
+ * Respons /v1 berformat OpenAI (bukan amplop /api), dan error-nya { error: { message } }.
+ */
+const routerConfig = () => {
+  const url = process.env.NINEROUTER_URL?.trim().replace(/\/+$/, '');
+  const key = process.env.NINEROUTER_KEY?.trim();
+  const model = process.env.NINEROUTER_MODEL?.trim();
+  if (!url || !key || !model) {
+    throw new InternalServerError('Luma AI belum disambungkan ke 9Router: isi NINEROUTER_URL, NINEROUTER_KEY, dan NINEROUTER_MODEL di .env');
+  }
+  return { url, key, model };
+};
+
+// pembuatan gambar & analisis referensi bisa beberapa menit
+const generationTimeout = () => Number(process.env.MIDDLEWARE_TIMEOUT_MS) || 180000;
+
+interface OpenAIErrorBody {
+  error?: { message?: string } | string;
+  message?: string;
+}
+
+const toGenerationError = (err: AxiosError<OpenAIErrorBody>): AppError => {
+  if (err.response) {
+    const { status, data } = err.response;
+    if (status === 401) return toAppError(err as unknown as AxiosError<MiddlewareResponse<unknown>>);
+    const body = data && typeof data === 'object' ? data : {};
+    const message = (typeof body.error === 'string' ? body.error : body.error?.message) ?? body.message ?? `AI menolak permintaan (HTTP ${status})`;
+    return new AppError(`AI: ${message}`, status >= 500 ? 502 : 400);
+  }
+  if (err.code === 'ECONNABORTED') return new AppError('AI tidak merespons dalam batas waktu, silakan coba lagi', 504);
+  return new AppError('Tidak dapat terhubung ke middleware AI, pastikan servernya berjalan', 502);
+};
+
+const generationRequest = async <T>(auth: { apiKey: string }, method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>) => {
+  const router = routerConfig();
+  try {
+    const { data } = await axios.request<T>({
+      method,
+      url: `${getMiddlewareBaseUrl()}${path}`,
+      data: body,
+      timeout: generationTimeout(),
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      headers: {
+        'X-API-Key': auth.apiKey,
+        'X-Router-URL': router.url,
+        'X-Router-Key': router.key,
+        Accept: 'application/json',
+        ...extraHeaders,
+      },
+    });
+    return data;
+  } catch (err) {
+    throw toGenerationError(err as AxiosError<OpenAIErrorBody>);
+  }
+};
+
+/** Bagian pesan chat: teks, atau gambar (URL / data URI base64) untuk model yang bisa melihat gambar */
+export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string | ChatContentPart[];
+}
+
+/**
+ * Chat lewat middleware. Middleware memilih skill, context pack, dan catatan memori dari teks pesan user
+ * terakhir, jadi teks user sebaiknya berisi permintaan yang sebenarnya. tools: false (tool_choice "none")
+ * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori.
+ */
+export const chatCompletion = async (
+  auth: { apiKey: string },
+  messages: ChatMessage[],
+  options: { conversationId?: string; maxTokens?: number; tools?: boolean } = {}
+): Promise<string> => {
+  const { model } = routerConfig();
+  const data = await generationRequest<{ choices?: { message?: { content?: string | null } }[] }>(
+    auth,
+    'POST',
+    '/v1/chat/completions',
+    {
+      model,
+      messages,
+      stream: false,
+      ...(options.maxTokens && { max_tokens: options.maxTokens }),
+      ...(options.tools === false && { tool_choice: 'none' }),
+    },
+    options.conversationId ? { 'X-Conversation-Id': options.conversationId } : undefined
+  );
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new AppError('AI tidak mengembalikan jawaban', 502);
+  return text;
+};
+
+export interface GeneratedImageResult {
+  buffer: Buffer;
+  mimeType: string;
+  /** model yang benar-benar membuat gambar */
+  model: string;
+}
+
+const IMAGE_SIGNATURES: [string, number[]][] = [
+  ['image/png', [0x89, 0x50, 0x4e, 0x47]],
+  ['image/jpeg', [0xff, 0xd8, 0xff]],
+  ['image/webp', [0x52, 0x49, 0x46, 0x46]],
+  ['image/gif', [0x47, 0x49, 0x46]],
+];
+
+const detectImageType = (buffer: Buffer): string | null =>
+  IMAGE_SIGNATURES.find(([, bytes]) => bytes.every((byte, index) => buffer[index] === byte))?.[0] ?? null;
+
+type ImagesResponse = { model?: string; data?: { b64_json?: string; url?: string }[] };
+
+// gambar dari respons /v1/images/* (base64 atau URL) menjadi buffer
+const readGeneratedImage = async (data: ImagesResponse, requestedModel: string): Promise<GeneratedImageResult> => {
+  const image = data.data?.[0];
+  let buffer: Buffer;
+  if (image?.b64_json) {
+    buffer = Buffer.from(image.b64_json, 'base64');
+  } else if (image?.url) {
+    try {
+      const response = await axios.get<ArrayBuffer>(image.url, { responseType: 'arraybuffer', timeout: generationTimeout() });
+      buffer = Buffer.from(response.data);
+    } catch {
+      throw new AppError('Gambar hasil AI gagal diunduh', 502);
+    }
+  } else {
+    throw new AppError('AI tidak mengembalikan gambar', 502);
+  }
+
+  const mimeType = detectImageType(buffer);
+  if (!mimeType) throw new AppError('Data dari layanan gambar bukan gambar', 502);
+  return { buffer, mimeType, model: data.model || requestedModel };
+};
+
+/**
+ * Buat satu gambar (POST /v1/images/generations). Middleware memilih model gambar akun bisnis bila model
+ * "auto" (model yang menolak dilewati sementara), lalu menyimpan gambarnya ke Galeri Gambar middleware
+ * dengan keterangan alt.
+ */
+export const generateImage = async (
+  auth: { apiKey: string },
+  input: { prompt: string; size: string; alt: string; model?: string }
+): Promise<GeneratedImageResult> => {
+  const requestedModel = input.model || 'auto';
+  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/generations', {
+    model: requestedModel,
+    prompt: input.prompt,
+    n: 1,
+    size: input.size,
+    alt: input.alt,
+  });
+  return readGeneratedImage(data, requestedModel);
+};
+
+/** Gambar bahan untuk editImage, mis. foto produk asli */
+export interface InputImage {
+  buffer: Buffer;
+  mimeType: string;
+}
+
+/**
+ * Buat satu gambar dari prompt + gambar bahan (POST /v1/images/edits), mis. foto produk & logo asli yang
+ * harus tampil apa adanya. Middleware mendahulukan akun Gemini bisnis (foto diunggah ke Gemini), lalu model
+ * 9Router yang bisa memakai gambar; hasilnya juga tersimpan di Galeri Gambar middleware.
+ */
+export const editImage = async (
+  auth: { apiKey: string },
+  input: { prompt: string; size: string; alt: string; images: InputImage[]; model?: string }
+): Promise<GeneratedImageResult> => {
+  const requestedModel = input.model || 'auto';
+  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/edits', {
+    model: requestedModel,
+    prompt: input.prompt,
+    size: input.size,
+    alt: input.alt,
+    images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
+  });
+  return readGeneratedImage(data, requestedModel);
+};
+
+// satu klip Veo bisa beberapa menit; middleware sendiri menunggu sampai 10 menit
+const VIDEO_TIMEOUT_MS = 11 * 60 * 1000;
+// middleware hanya membuat satu video sekaligus per akun: yang bentrok ditunggu lalu dicoba lagi
+const VIDEO_BUSY_RETRIES = 4;
+const VIDEO_BUSY_WAIT_MS = 30000;
+
+/**
+ * Buat satu klip video pendek (±8 detik) lewat POST /v1/videos/generations: middleware memakai akun Gemini (Veo)
+ * bisnis, melampirkan gambar bahan (mis. foto produk) bila ada, dan menyimpan hasilnya ke Galeri Video. File MP4
+ * diunduh dari GET /videos/<file_name> di middleware.
+ */
+export const generateVideoClip = async (
+  auth: { apiKey: string },
+  input: { prompt: string; images: InputImage[] }
+): Promise<{ buffer: Buffer; model: string }> => {
+  const router = routerConfig();
+  const body = {
+    prompt: input.prompt,
+    images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
+  };
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const { data } = await axios.post<{ model?: string; data?: { file_name?: string }[] }>(
+        `${getMiddlewareBaseUrl()}/v1/videos/generations`,
+        body,
+        {
+          timeout: VIDEO_TIMEOUT_MS,
+          maxBodyLength: Infinity,
+          headers: { 'X-API-Key': auth.apiKey, 'X-Router-URL': router.url, 'X-Router-Key': router.key, Accept: 'application/json' },
+        }
+      );
+      const fileName = data.data?.[0]?.file_name;
+      if (!fileName) throw new AppError('AI tidak mengembalikan video', 502);
+      const video = await axios.get<ArrayBuffer>(`${getMiddlewareBaseUrl()}/videos/${encodeURIComponent(fileName)}`, {
+        responseType: 'arraybuffer',
+        timeout: 120000,
+        maxContentLength: Infinity,
+      });
+      return { buffer: Buffer.from(video.data), model: data.model ?? 'video' };
+    } catch (err) {
+      const axiosErr = err as AxiosError<OpenAIErrorBody>;
+      if (axiosErr.response?.status === 409 && attempt < VIDEO_BUSY_RETRIES) {
+        await new Promise((resolve) => setTimeout(resolve, VIDEO_BUSY_WAIT_MS));
+        continue;
+      }
+      if (err instanceof AppError) throw err;
+      throw toGenerationError(axiosErr);
+    }
+  }
+};

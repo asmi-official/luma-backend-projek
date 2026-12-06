@@ -14,6 +14,13 @@ import inventoryRoute from "../services/inventory/router";
 import purchaseRoute from "../services/purchases/router";
 import aiConnectorRoute from "../services/ai-connector/route";
 import marketingSocialAccountRoute from "../services/marketing-social-accounts/router";
+import marketingBriefRoute from "../services/marketing-briefs/router";
+import marketingAssetFolderRoute from "../services/marketing-assets/router-folder";
+import marketingAssetRoute from "../services/marketing-assets/router";
+import marketingContentCategoryRoute from "../services/marketing-content-categories/router";
+import marketingContentRoute from "../services/marketing-contents/router";
+import marketingScheduleRoute from "../services/marketing-schedules/router";
+import marketingPublicationRoute from "../services/marketing-publications/router";
 
 const router = Router();
 
@@ -32,5 +39,12 @@ router.use("/inventories", inventoryRoute);
 router.use("/purchases", purchaseRoute);
 router.use("/ai-connector", aiConnectorRoute);
 router.use("/marketing-social-accounts", marketingSocialAccountRoute);
+router.use("/marketing-briefs", marketingBriefRoute);
+router.use("/marketing-asset-folders", marketingAssetFolderRoute);
+router.use("/marketing-assets", marketingAssetRoute);
+router.use("/marketing-content-categories", marketingContentCategoryRoute);
+router.use("/marketing-contents", marketingContentRoute);
+router.use("/marketing-schedules", marketingScheduleRoute);
+router.use("/marketing-publications", marketingPublicationRoute);
 
 export default router;

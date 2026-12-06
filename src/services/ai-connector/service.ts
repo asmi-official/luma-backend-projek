@@ -136,6 +136,14 @@ const middlewareKeyOf = async (requester: Requester): Promise<{ apiKey: string; 
  */
 const withMiddleware = async <T>(requester: Requester, call: (auth: { apiKey: string }) => Promise<T>): Promise<T> => {
   const { apiKey, credential } = await middlewareKeyOf(requester);
+  return callWithRenewal(apiKey, credential, call);
+};
+
+const callWithRenewal = async <T>(
+  apiKey: string,
+  credential: AIConnectorCredential | null,
+  call: (auth: { apiKey: string }) => Promise<T>
+): Promise<T> => {
   try {
     return await call({ apiKey });
   } catch (err) {
@@ -153,6 +161,25 @@ const withMiddleware = async <T>(requester: Requester, call: (auth: { apiKey: st
     });
     return call({ apiKey: renewed });
   }
+};
+
+/**
+ * Panggilan middleware atas nama sebuah bisnis (dipakai fitur AI, mis. worker konten), tanpa mewajibkan
+ * peminta adalah Owner. Bisnis yang belum punya key: Owner dibuatkan akun otomatis seperti di AI Connect,
+ * selain Owner diminta menunggu Owner menyambungkannya.
+ */
+export const withBusinessMiddleware = async <T>(
+  owner_id: string,
+  requester: Requester | null,
+  call: (auth: { apiKey: string }) => Promise<T>
+): Promise<T> => {
+  const credential = await findCredentialWithKey(owner_id);
+  if (credential) return callWithRenewal(decrypt(credential.api_key), credential, call);
+
+  if (requester?.role === OWNER_ROLE && requester.user_id === owner_id) return withMiddleware(requester, call);
+  throw new BadRequestError('AI belum terhubung', [
+    { field: 'ai_connector', message: 'Luma AI bisnis ini belum tersambung. Minta Owner membuka menu AI Connect sekali.' },
+  ]);
 };
 
 // ---------- secret key milik Owner ----------

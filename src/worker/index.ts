@@ -1,6 +1,8 @@
 import logger from '../config/logger';
 import { promoStatusWorker } from './promos/worker';
 import { socialTokenRefreshWorker } from './marketing-social-accounts/worker';
+import { marketingContentGenerationWorker } from './marketing-contents/worker';
+import { marketingSchedulePlannerWorker, marketingPublisherWorker } from './marketing-schedules/worker';
 
 export interface WorkerDefinition {
   name: string;
@@ -13,6 +15,9 @@ export interface WorkerDefinition {
 const workers: WorkerDefinition[] = [
   promoStatusWorker,
   socialTokenRefreshWorker,
+  marketingContentGenerationWorker,
+  marketingSchedulePlannerWorker,
+  marketingPublisherWorker,
 ];
 
 const timers: NodeJS.Timeout[] = [];

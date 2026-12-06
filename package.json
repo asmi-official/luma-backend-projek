@@ -10,6 +10,7 @@
     "migrate": "ts-node src/databases/migrate.ts up",
     "migrate:down": "ts-node src/databases/migrate.ts down",
     "migrate:status": "ts-node src/databases/migrate.ts status",
+    "tunnel": "bash scripts/tunnel.sh",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

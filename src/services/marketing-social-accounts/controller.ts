@@ -194,7 +194,29 @@ const escapeHtml = (value: string) =>
  * yang membuka popup (postMessage ke FRONTEND_URL), lalu popup menutup sendiri. Bila dibuka di tab
  * biasa (mis. di HP), halaman ini menampilkan hasilnya dan tombol kembali ke Luma.
  */
-const oauthResultPage = (result: { ok: boolean; title: string; message: string; account_name?: string }) => {
+/**
+ * Cara menambah akun lain bila login barusan hanya memakai akun yang masih login di browser.
+ * Dialog Facebook (juga untuk Instagram) punya tautan ganti akun sendiri; TikTok tidak, jadi harus keluar dulu
+ */
+const addAnotherAccountHint = (platformName: string): string => {
+  switch (platformName.toLowerCase()) {
+    case 'facebook':
+      return 'Untuk menambah Halaman lain, klik Hubungkan lalu pilih "Edit pengaturan" dan centang Halamannya. Untuk akun Facebook lain, klik "Login ke akun lain" di jendela Facebook.';
+    case 'instagram':
+      return 'Untuk menambah akun Instagram lain, klik Hubungkan lalu pilih "Edit pengaturan" dan centang akunnya. Bila akunnya dikelola akun Facebook lain, klik "Login ke akun lain" di jendela Facebook.';
+    default:
+      return `Untuk menambah akun lain, keluar dulu dari akun ini di situs ${platformName} pada browser ini, lalu klik Hubungkan lagi.`;
+  }
+};
+
+const oauthResultPage = (result: {
+  ok: boolean;
+  title: string;
+  message: string;
+  account_name?: string;
+  /** login ini hanya memperbarui akun yang sudah ada */
+  reconnected?: boolean;
+}) => {
   const frontendUrl = process.env.FRONTEND_URL?.trim().replace(/\/+$/, '') || '';
   const payload = JSON.stringify({ source: 'luma-social-oauth', ...result }).replace(/</g, '\\u003c');
   const target = JSON.stringify(frontendUrl || '*');
@@ -251,18 +273,34 @@ export const socialOAuthCallback = async (req: Request, res: Response): Promise<
       return;
     }
 
-    const accounts = await completeSocialOAuthService(req.params['platform'] as string, code, state, t);
+    const { platformName, accounts, allReconnected } = await completeSocialOAuthService(
+      req.params['platform'] as string,
+      code,
+      state,
+      t
+    );
 
     await t.commit();
     // Facebook bisa menghubungkan beberapa Halaman sekaligus
     const names = accounts.map((account) => account.account_name).join(', ');
     res.status(200).type('html').send(
-      oauthResultPage({
-        ok: true,
-        title: accounts.length > 1 ? `${accounts.length} akun terhubung` : 'Akun terhubung',
-        message: `${names || 'Akun'} sudah terhubung ke Luma. Jendela ini akan menutup sendiri.`,
-        account_name: names,
-      })
+      oauthResultPage(
+        allReconnected
+          ? {
+              // platform langsung memakai akun yang masih login di browser ini
+              ok: true,
+              title: 'Akun ini sudah terhubung',
+              reconnected: true,
+              message: `${names || 'Akun'} sudah ada di Luma, izinnya diperbarui. ${addAnotherAccountHint(platformName)}`,
+              account_name: names,
+            }
+          : {
+              ok: true,
+              title: accounts.length > 1 ? `${accounts.length} akun terhubung` : 'Akun terhubung',
+              message: `${names || 'Akun'} sudah terhubung ke Luma. Jendela ini akan menutup sendiri.`,
+              account_name: names,
+            }
+      )
     );
   } catch (err) {
     await t.rollback();

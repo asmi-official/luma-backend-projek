@@ -297,3 +297,26 @@ export const deleteRoleMenuPermissionService = async (
   await deleteRoleMenuPermissionsByRoleId(owner_id, flex_param_role_id, deletedBy, t);
   await deleteFlexParamService(flex_param_role_id, deletedBy, t);
 };
+
+/**
+ * Apakah peminta boleh memakai sebuah menu (value_param MENU_APP_LUMA, mis. "Kategori Konten").
+ * Owner selalu boleh; role lain hanya bila menu itu diberikan ke role-nya di bisnis ini.
+ * Dipakai untuk izin aksi yang melekat ke menu, bukan hanya untuk menampilkan menu.
+ */
+export const hasMenuAccess = async (
+  requester: { user_id: string; role: string },
+  owner_id: string,
+  menu_name: string,
+  t?: Transaction
+): Promise<boolean> => {
+  if (requester.role === OWNER_ROLE) return true;
+
+  const [role, menu] = await Promise.all([
+    findDuplicateFlexParam(ROLE_TYPE_PARAM, requester.role, owner_id, t),
+    findDuplicateFlexParam(MENU_TYPE_PARAM, menu_name, null, t),
+  ]);
+  if (!role || !menu) return false;
+
+  const permissions = await findRoleMenuPermissionsByMenuIds(owner_id, role.id, [menu.id], t);
+  return permissions.length > 0;
+};

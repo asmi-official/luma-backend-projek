@@ -39,6 +39,17 @@ export const findSocialAccountById = async (id: string, t?: Transaction) => {
   return MarketingSocialAccount.findByPk(id, { include: includePlatform, transaction: t });
 };
 
+// id akun (dari daftar ini) yang punya refresh token; hanya id yang dibaca, token-nya tidak ikut
+export const findIdsWithRefreshToken = async (ids: string[], t?: Transaction) => {
+  if (ids.length === 0) return new Set<string>();
+  const rows = await MarketingSocialAccount.unscoped().findAll({
+    attributes: ['id'],
+    where: { id: { [Op.in]: ids }, refresh_token: { [Op.ne]: null } },
+    transaction: t,
+  });
+  return new Set(rows.map((row) => row.id));
+};
+
 // dengan token terenkripsi: hanya untuk tes koneksi, refresh, dan posting — jangan dikirim ke client
 export const findSocialAccountWithTokens = async (id: string, t?: Transaction) => {
   return MarketingSocialAccount.scope('withTokens').findByPk(id, {

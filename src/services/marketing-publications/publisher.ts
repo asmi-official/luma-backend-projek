@@ -1,0 +1,191 @@
+import sequelize from '../../databases';
+import logger from '../../config/logger';
+import {
+  publishFacebookPhoto,
+  publishFacebookVideo,
+  publishInstagramImage,
+  publishInstagramReel,
+  type PublishedPost,
+} from '../../clients/meta';
+import { publishTikTokVideo } from '../../clients/tiktok';
+import { imageToVideo } from './video';
+import { NOT_APPROVED_REASON, postsAutomatically } from './channels';
+import { findPublicationById, updatePublication } from './repository';
+import { findContentById } from '../marketing-contents/repository';
+import { getUsableAccessTokenService } from '../marketing-social-accounts/service';
+import { readDocumentFile } from '../documents/service';
+import { AppError } from '../../utils/app-error';
+import type MarketingContent from '../marketing-contents/model';
+
+/**
+ * Memposting satu tayang yang jatuh tempo (dipanggil worker marketing-publisher). Akun otomatis langsung
+ * diposting begitu kontennya jadi (tanpa persetujuan). Akun manual (atau platform yang belum didukung API)
+ * menunggu kontennya disetujui, lalu ditandai "manual": pemilik mengunggah sendiri dari menu Jadwal Tayang.
+ * Konten gambar: Facebook foto, Instagram foto, TikTok video pendek dari gambarnya. Konten video: Facebook video
+ * Halaman, Instagram Reels, TikTok video apa adanya.
+ */
+
+// privasi post TikTok: aplikasi yang belum diaudit TikTok (sandbox) hanya boleh SELF_ONLY (post privat)
+const tiktokPrivacy = () => process.env.TIKTOK_POST_PRIVACY?.trim() || 'SELF_ONLY';
+
+// server yang mati lama tidak memposting konten basi: tayang otomatis yang terlambat lebih dari ini dilewati
+const LATE_LIMIT_MS = 6 * 60 * 60 * 1000;
+
+type AccountLike = {
+  id: string;
+  external_id?: string | null;
+  publish_mode: string;
+  platform?: { value_param: string } | null;
+};
+
+interface PublishInput {
+  account: AccountLike;
+  externalId: string;
+  accessToken: string;
+  content: MarketingContent;
+  media: Buffer; // file gambar, atau MP4 untuk konten video
+  mimeType: string;
+}
+
+const detectMime = (buffer: Buffer, mediaType: string): string => {
+  if (mediaType === 'video') return 'video/mp4';
+  return buffer[0] === 0xff && buffer[1] === 0xd8 ? 'image/jpeg' : buffer[0] === 0x89 && buffer[1] === 0x50 ? 'image/png' : 'image/webp';
+};
+
+/**
+ * Alamat publik file Luma: Instagram mengambil gambar sendiri dari internet. PUBLIC_BASE_URL, lalu
+ * OAUTH_REDIRECT_BASE_URL (tunnel), lalu BASE_URL; alamat lokal ditolak dengan pesan yang jelas.
+ */
+const publicFileUrl = (fileUrl: string): string => {
+  const base = [process.env.PUBLIC_BASE_URL, process.env.OAUTH_REDIRECT_BASE_URL, process.env.BASE_URL]
+    .map((value) => value?.trim().replace(/\/+$/, ''))
+    .find(Boolean);
+  if (!base) throw new AppError('Isi PUBLIC_BASE_URL di .env dengan alamat publik backend Luma', 500);
+  const url = new URL(new URL(fileUrl).pathname, `${base}/`);
+  if (url.protocol !== 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname)) {
+    throw new AppError('Instagram mengambil file dari alamat publik HTTPS: isi PUBLIC_BASE_URL di .env (atau jalankan tunnel)', 400);
+  }
+  return url.toString();
+};
+
+// posting per platform (value_param SOCIAL_PLATFORMS, huruf kecil). Platform lain = unggah manual
+const PUBLISHERS: Record<string, (input: PublishInput) => Promise<PublishedPost>> = {
+  facebook: ({ externalId, accessToken, content, media, mimeType }) =>
+    content.media_type === 'video'
+      ? publishFacebookVideo({ pageId: externalId, accessToken, video: media, description: content.caption ?? '' })
+      : publishFacebookPhoto({ pageId: externalId, accessToken, image: media, mimeType, caption: content.caption ?? '' }),
+  instagram: ({ externalId, accessToken, content, mimeType }) => {
+    if (content.media_type === 'video') {
+      return publishInstagramReel({ igUserId: externalId, accessToken, videoUrl: publicFileUrl(content.result_url ?? ''), caption: content.caption ?? '' });
+    }
+    if (mimeType !== 'image/jpeg') throw new AppError('Instagram hanya menerima gambar JPEG; buat ulang kontennya', 400);
+    return publishInstagramImage({
+      igUserId: externalId,
+      accessToken,
+      imageUrl: publicFileUrl(content.result_url ?? ''),
+      caption: content.caption ?? '',
+    });
+  },
+  tiktok: async ({ accessToken, content, media }) =>
+    publishTikTokVideo({
+      accessToken,
+      // konten gambar diubah jadi video pendek; konten video diunggah apa adanya
+      video: content.media_type === 'video' ? media : await imageToVideo(media),
+      caption: content.caption ?? '',
+      privacyLevel: tiktokPrivacy(),
+    }),
+};
+
+/**
+ * Alasan konten belum bisa ditayangkan saat jam tayang tiba. Akun otomatis tidak menunggu persetujuan
+ * (konten "draft" tetap diposting, mis. konten yang dipakai bersama akun manual); akun manual menunggu.
+ */
+const notReadyReason = (content: MarketingContent | null, auto: boolean): string | null => {
+  if (!content) return 'Konten tayang ini sudah dihapus';
+  switch (content.status) {
+    case 'approved':
+      return content.result_url ? null : 'Gambar konten tidak ditemukan';
+    case 'draft':
+      return auto ? (content.result_url ? null : 'Gambar konten tidak ditemukan') : NOT_APPROVED_REASON;
+    case 'rejected':
+      return 'Konten ditolak dan belum dibuat ulang sampai jam tayang';
+    case 'failed':
+      return `Konten gagal dibuat AI${content.error ? `: ${content.error}` : ''}`;
+    default:
+      return 'Konten belum selesai dibuat AI sampai jam tayang';
+  }
+};
+
+const errorMessage = (err: unknown): string => {
+  if (err instanceof AppError) return err.errors?.[0]?.message ?? err.message;
+  return err instanceof Error ? err.message : 'Posting gagal';
+};
+
+export const publishPublication = async (id: string): Promise<void> => {
+  const publication = await findPublicationById(id);
+  if (!publication) return;
+  const fail = (status: 'skipped' | 'failed', error: string) => updatePublication(id, { status, error, updated_by: 'system' });
+
+  try {
+    const account = publication.get('account') as AccountLike | null;
+    if (!account) {
+      await fail('skipped', 'Akun sosial media sudah dihapus');
+      return;
+    }
+    const publish = PUBLISHERS[account.platform?.value_param.trim().toLowerCase() ?? ''];
+    const auto = postsAutomatically(account) && publish !== undefined;
+
+    const content = publication.content_id ? await findContentById(publication.content_id) : null;
+    const reason = notReadyReason(content, auto);
+    if (reason || !content) {
+      await fail('skipped', reason ?? 'Konten tidak ditemukan');
+      return;
+    }
+
+    // akun manual: konten sudah disetujui, pemilik mengunggah sendiri (kapan pun, tidak ada batas terlambat)
+    if (!auto) {
+      await updatePublication(id, { status: 'manual', error: null, updated_by: 'system' });
+      return;
+    }
+    if (Date.now() - publication.scheduled_at.getTime() > LATE_LIMIT_MS) {
+      await fail('skipped', 'Terlewat: server tidak berjalan saat jam tayang');
+      return;
+    }
+
+    const media = readDocumentFile(content.result_url ?? '');
+    if (!media) throw new AppError(`File ${content.media_type === 'video' ? 'video' : 'gambar'} konten tidak ditemukan di server`, 400);
+
+    // token dibaca (dan diperpanjang bila hampir habis) dalam transaksi singkat, sebelum memanggil platform
+    const t = await sequelize.transaction();
+    let accessToken: string;
+    try {
+      accessToken = await getUsableAccessTokenService(account.id, t);
+      await t.commit();
+    } catch (err) {
+      await t.rollback();
+      throw err;
+    }
+
+    const post = await publish({
+      account,
+      externalId: account.external_id ?? '',
+      accessToken,
+      content,
+      media,
+      mimeType: detectMime(media, content.media_type),
+    });
+    await updatePublication(id, {
+      status: 'published',
+      external_post_id: post.id,
+      permalink: post.permalink,
+      error: null,
+      published_at: new Date(),
+      updated_by: 'system',
+    });
+    logger.info(`[publisher] tayang ${id} terposting (${post.id})`);
+  } catch (err) {
+    const message = errorMessage(err);
+    logger.error(`[publisher] tayang ${id} gagal: ${message}`);
+    await fail('failed', message);
+  }
+};

@@ -36,6 +36,12 @@ const deleteFileFromDisk = (fileUrl: string): void => {
   }
 };
 
+// isi file hasil upload dari disk berdasarkan file_url-nya (null bila file sudah tidak ada)
+export const readDocumentFile = (fileUrl: string): Buffer | null => {
+  const filePath = path.join(getUploadDir(), path.basename(fileUrl.split('?')[0] ?? ''));
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath) : null;
+};
+
 export const uploadDocumentService = async (
   file: Express.Multer.File,
   input: UploadDocumentInput,

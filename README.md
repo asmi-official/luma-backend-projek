@@ -493,11 +493,33 @@ Akun Instagram, Facebook (Halaman), dan TikTok tempat konten pemasaran ditayangk
 
 Semua akun hasil satu kali login dites dan disimpan dalam satu transaksi: satu gagal = semuanya di-rollback. Selama aplikasi dalam mode development, hanya akun tester/developer yang bisa login.
 
+## Brief & Aset (`/api/marketing-briefs`)
+
+Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.
+
+- **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per bisnis), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
+- **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `foto_lainnya`), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/marketing-briefs` | Daftar brief + asetnya (`search`, `filter`, `sort`, `page`, `limit`); ringkasan `count_total`, `count_active` |
+| GET | `/marketing-briefs/:id` | Detail brief + aset |
+| POST | `/marketing-briefs` | Buat brief |
+| PUT | `/marketing-briefs/:id` | Ubah brief (field yang tidak dikirim tidak berubah) |
+| DELETE | `/marketing-briefs/:id` | Hapus brief beserta aset & file-nya |
+| POST | `/marketing-briefs/:id/assets` | Tambah aset |
+| PUT | `/marketing-briefs/:id/assets/:assetId` | Ganti gambar, nama, jenis, urutan (`position`), `is_active`, atau produk (`product_id` kosong = lepas) |
+| DELETE | `/marketing-briefs/:id/assets/:assetId` | Hapus aset |
+
 ## Panduan setup akun developer (Meta & TikTok)
 
 Supaya tombol **Hubungkan** di Pemasaran → Akun Sosial Media bisa login langsung ke Instagram, Facebook, dan TikTok, **Luma** (bukan tiap toko) harus punya **satu aplikasi Meta** dan **satu aplikasi TikTok**. Didaftarkan sekali oleh pemilik Luma; setiap toko cukup klik Hubungkan dan login dengan akunnya sendiri. Nilai di bawah diisi di `.env` backend Luma (jangan di-commit), lalu restart backend (`npm run dev`).
 
 > Menu di portal Meta & TikTok sering berganti nama. Bila tampilannya berbeda, ikuti halaman resmi di tautan.
+
+**Alamat API & login** tidak ditulis di kode, semuanya dari `.env` (nilai resmi sudah ada di `.env.example`): `META_GRAPH_VERSION`, `META_GRAPH_URL` (Graph API Facebook), `META_DIALOG_URL` (dialog login Facebook / Login Terpadu), `INSTAGRAM_GRAPH_URL`, `INSTAGRAM_OAUTH_URL` dan `INSTAGRAM_TOKEN_URL` (hanya Instagram Login cara lama), serta `TIKTOK_API_URL` (API TikTok) dan `TIKTOK_AUTH_URL` (halaman login TikTok). Bila kosong, request gagal dengan pesan `<NAMA> belum diisi di .env`.
+
+**Instagram lewat Login Terpadu (dashboard Meta versi baru):** use case Instagram → *API setup with Unified login* tidak memberi secret khusus Instagram. Isi `META_INSTAGRAM_CONFIG_ID` dengan **ID Konfigurasi** "Instagram API (Login Terpadu)"; login memakai `META_APP_ID`/`META_APP_SECRET`. Tambahkan izin `pages_show_list` di konfigurasi itu, isi **Domain Aplikasi** (Pengaturan aplikasi → Dasar) dengan domain `OAUTH_REDIRECT_BASE_URL`, dan daftarkan redirect `…/oauth/instagram/callback` di bagian *URL Pengalihan*. `INSTAGRAM_APP_ID`/`INSTAGRAM_APP_SECRET` hanya untuk Instagram Login cara lama dan boleh kosong; bila keduanya diisi, Instagram Login yang dipakai. Saat login, pengguna sebaiknya masuk dengan **akun Facebook** yang mengelola Halaman/akun Instagram-nya: bila memilih masuk dengan Instagram, Meta bisa berhenti di Business Suite dan tidak kembali ke Luma.
 
 ### Facebook + Instagram (satu aplikasi Meta)
 
@@ -523,6 +545,7 @@ Langkah di dashboard aplikasi Meta:
 3. **Facebook (Halaman)** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola semua hal di Halaman Anda**
    - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`
    - **Facebook Login for Business → Pengaturan → URI Pengalihan OAuth yang Valid**: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/facebook/callback`
+   - Bila Facebook menolak login karena izin/scope tidak valid: **Facebook Login for Business → Konfigurasi → Buat konfigurasi** (jenis *Token akses pengguna*, izin di atas), lalu isi ID-nya ke `META_LOGIN_CONFIG_ID`
 4. **Peran aplikasi → Peran**: akun Facebook pembuat aplikasi otomatis Admin. Tambahkan akun IG yang diuji sebagai **Penguji Instagram**, lalu terima undangannya di aplikasi Instagram (Pengaturan → Aplikasi dan situs web → Undangan penguji). Akun IG harus **akun profesional** (Bisnis/Kreator).
 5. Use case lain yang ikut terpilih (iklan, WhatsApp, Threads, Audience Network, dll.) tidak dipakai Luma: biarkan saja.
 

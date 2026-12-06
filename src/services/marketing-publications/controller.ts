@@ -1,0 +1,68 @@
+import type { Request, Response } from 'express';
+import sequelize from '../../databases';
+import { getPublicationsService, retryPublicationService, cancelPublicationService, markPublishedService } from './service';
+import { sendSuccess } from '../../utils/api-response';
+import { handleError } from '../../utils/app-error';
+import type { PublicationListQuery } from './types';
+
+// kalender tayang: tanpa paginasi, dibatasi rentang tanggal (from/to)
+export const getPublications = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { user_id, role } = req.user!;
+    const { from, to, schedule_id, status } = req.query as PublicationListQuery;
+
+    const result = await getPublicationsService({ user_id, role }, { from, to, schedule_id, status }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Berhasil mengambil jadwal tayang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const retryPublication = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await retryPublicationService(req.params['id'] as string, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Tayang dijadwalkan ulang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const cancelPublication = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await cancelPublicationService(req.params['id'] as string, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Tayang dibatalkan');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const markPublished = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await markPublishedService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Tayang ditandai sudah tayang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};

@@ -10,6 +10,7 @@ import {
   deleteSocialAccount,
   countSocialAccountSummary,
   findSocialPlatforms,
+  findIdsWithRefreshToken,
 } from './repository';
 import { findFlexParamById } from '../flex-params/repository';
 import { resolveOwnerId } from '../products/service';
@@ -90,6 +91,7 @@ const decryptTokens = (account: MarketingSocialAccount): SocialTokens | null => 
     refresh_token: account.refresh_token ? decrypt(account.refresh_token) : null,
     expires_at: account.token_expires_at,
     scopes: account.scopes,
+    account_id: account.external_id,
   };
 };
 
@@ -140,6 +142,21 @@ const testConnection = async (
   }
 
   return { profile: verified.profile, tokens: finalTokens };
+};
+
+/**
+ * auto_renew = token diperpanjang Luma sendiri sebelum habis (punya refresh token & platformnya bisa),
+ * jadi pengguna tidak perlu memperhatikan tanggal habisnya. Ditambahkan ke data response, token tidak ikut
+ */
+const withAutoRenew = async <T extends MarketingSocialAccount>(accounts: T[], t: Transaction): Promise<T[]> => {
+  const refreshable = await findIdsWithRefreshToken(accounts.map((account) => account.id), t);
+  for (const account of accounts) {
+    const platformName = (account.get('platform') as { value_param?: string } | null)?.value_param ?? '';
+    const autoRenew = refreshable.has(account.id) && Boolean(getSocialConnection(platformName)?.canRefresh());
+    // bukan kolom tabel: ditempel ke dataValues supaya ikut terkirim di JSON response
+    Object.assign(account.dataValues, { auto_renew: autoRenew });
+  }
+  return accounts;
 };
 
 const getOwnedAccount = async (id: string, owner_id: string, t: Transaction, withTokens = false) => {
@@ -254,6 +271,7 @@ export const getAllSocialAccountsService = async (
   };
 
   const { rows, count } = await findAllSocialAccounts(effectiveWhere, order, page, limit, t);
+  await withAutoRenew(rows, t);
   // ringkasan dihitung untuk seluruh akun bisnis, tidak ikut filter, supaya kartu di atas tabel tetap utuh
   const summary = await countSocialAccountSummary({ owner_id }, t);
 
@@ -262,7 +280,8 @@ export const getAllSocialAccountsService = async (
 
 export const getSocialAccountByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
   const { owner_id } = await resolveOwnerId(requester, t);
-  return getOwnedAccount(id, owner_id, t);
+  const [account] = await withAutoRenew([await getOwnedAccount(id, owner_id, t)], t);
+  return account;
 };
 
 export const updateSocialAccountService = async (
@@ -563,6 +582,8 @@ export const completeSocialOAuthService = async (
   const grants = await oauth.exchangeCode(code, socialOAuthRedirectUri(platform.value_param));
 
   const accountIds: string[] = [];
+  // akun yang sudah ada sebelumnya: platform memakai akun yang masih login di browser, bukan akun baru
+  let reconnected = 0;
   for (const tokens of grants) {
     const { profile, tokens: verifiedTokens } = await connection.verify(tokens);
     const columns = {
@@ -579,6 +600,7 @@ export const completeSocialOAuthService = async (
     if (existing) {
       await updateSocialAccount(existing.id, columns, t);
       accountIds.push(existing.id);
+      reconnected += 1;
     } else {
       const created = await createSocialAccount(
         { platform_id: platform.id, ...columns, is_active: true, user_id: requester.user_id, owner_id, created_by: requester.email },
@@ -589,5 +611,10 @@ export const completeSocialOAuthService = async (
   }
 
   const accounts = await Promise.all(accountIds.map((id) => findSocialAccountById(id, t)));
-  return accounts.filter((account): account is NonNullable<typeof account> => account !== null);
+  return {
+    platformName: platform.value_param,
+    accounts: accounts.filter((account): account is NonNullable<typeof account> => account !== null),
+    /** true = semua akun dari login ini sudah terhubung sebelumnya, tidak ada yang baru */
+    allReconnected: reconnected === accountIds.length,
+  };
 };

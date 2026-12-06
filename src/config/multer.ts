@@ -40,4 +40,23 @@ const upload = multer({
   },
 });
 
+// Pustaka Aset pemasaran: gambar & video (video lebih besar dari dokumen biasa).
+// SVG tidak diterima karena tidak bisa dibaca AI sebagai gambar referensi
+export const MEDIA_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+export const MEDIA_VIDEO_MIME_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
+
+export const mediaUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (_req, file, cb) => {
+    if ([...MEDIA_IMAGE_MIME_TYPES, ...MEDIA_VIDEO_MIME_TYPES].includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Tipe file tidak didukung: ${file.mimetype}. Gunakan JPG, PNG, WEBP, GIF, MP4, MOV, atau WEBM`));
+    }
+  },
+  limits: {
+    fileSize: 100 * 1024 * 1024, // max 100MB (video)
+  },
+});
+
 export default upload;
