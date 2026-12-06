@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import sequelize from '../../databases';
-import { getPublicationsService, retryPublicationService, cancelPublicationService, markPublishedService } from './service';
+import { getPublicationsService, retryPublicationService, cancelPublicationService, markPublishedService, deletePublicationsService } from './service';
 import { sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import type { PublicationListQuery } from './types';
@@ -61,6 +61,23 @@ export const markPublished = async (req: Request, res: Response): Promise<void> 
 
     await t.commit();
     sendSuccess(res, result, 'Tayang ditandai sudah tayang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+// hapus satu tayang (DELETE /:id) atau beberapa sekaligus (POST /delete { ids })
+export const deletePublications = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+    const ids = req.params['id'] ? [req.params['id']] : (req.body ?? {}).ids;
+
+    const deleted = await deletePublicationsService(ids, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, { deleted }, `${deleted} tayang dihapus`);
   } catch (err) {
     await t.rollback();
     handleError(err, res);

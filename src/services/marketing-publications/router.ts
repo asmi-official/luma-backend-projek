@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getPublications, retryPublication, cancelPublication, markPublished } from './controller';
+import { getPublications, retryPublication, cancelPublication, markPublished, deletePublications } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
 
 const router = Router();
@@ -11,5 +11,7 @@ router.get('/', getPublications);
 router.post('/:id/retry', retryPublication);
 router.post('/:id/cancel', cancelPublication);
 router.post('/:id/mark-published', markPublished);
+router.post('/delete', deletePublications);
+router.delete('/:id', deletePublications);
 
 export default router;

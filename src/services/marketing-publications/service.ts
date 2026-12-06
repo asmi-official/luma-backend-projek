@@ -143,3 +143,30 @@ export const skipPendingPublicationsOfContent = async (content_id: string, reaso
     { where: { content_id, status: 'pending' }, transaction: t }
   );
 };
+
+// tayang yang sudah tidak berjalan boleh dihapus dari daftar; yang masih menunggu dibatalkan dulu.
+// Postingan yang sudah tayang di platform tidak ikut terhapus, hanya catatannya di Luma
+const DELETABLE_STATUSES: PublicationStatus[] = ['published', 'failed', 'skipped', 'cancelled', 'manual'];
+const MAX_DELETE = 200;
+
+/** Hapus (soft delete) satu atau beberapa tayang milik bisnis ini; mengembalikan jumlah yang terhapus */
+export const deletePublicationsService = async (ids: unknown, requester: Requester, t: Transaction): Promise<number> => {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== 'string')) {
+    throw invalid('ids', 'Pilih minimal satu tayang yang akan dihapus');
+  }
+  const unique = [...new Set(ids as string[])];
+  if (unique.length > MAX_DELETE) throw invalid('ids', `Maksimal ${MAX_DELETE} tayang sekali hapus`);
+
+  const { owner_id } = await resolveOwnerId(requester, t);
+  const rows = await MarketingPublication.findAll({ where: { id: { [Op.in]: unique }, owner_id }, attributes: ['id', 'status'], transaction: t });
+  if (rows.length !== unique.length) throw new NotFoundError('Sebagian tayang tidak ditemukan');
+  const running = rows.find((row) => !DELETABLE_STATUSES.includes(row.status));
+  if (running) {
+    throw new ConflictError('Tayang masih berjalan', [
+      { field: 'ids', message: 'Tayang yang masih terjadwal atau sedang diposting tidak bisa dihapus. Batalkan dulu.' },
+    ]);
+  }
+
+  await MarketingPublication.update({ deleted_by: requester.email, updated_by: requester.email }, { where: { id: unique }, transaction: t });
+  return MarketingPublication.destroy({ where: { id: unique }, transaction: t });
+};
