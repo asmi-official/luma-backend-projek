@@ -24,3 +24,6 @@ Thumbs.db
 
 # claude
 .claude/
+
+# konfigurasi container di VPS (lihat .env.docker.example)
+.env.docker

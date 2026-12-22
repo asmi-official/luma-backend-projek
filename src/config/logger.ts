@@ -31,7 +31,8 @@ const logger = winston.createLogger({
   ],
 });
 
-// tampilkan ke terminal saat development
+// tampilkan ke terminal: berwarna saat development, polos di server (container Docker: dibaca lewat
+// docker logs / Dozzle, yang tidak menampilkan kode warna)
 if (process.env.NODE_ENV !== 'production') {
   logger.add(
     new winston.transports.Console({
@@ -43,6 +44,8 @@ if (process.env.NODE_ENV !== 'production') {
       ),
     })
   );
+} else {
+  logger.add(new winston.transports.Console());
 }
 
 export default logger;

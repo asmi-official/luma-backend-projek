@@ -1,0 +1,20 @@
+# rahasia tidak boleh masuk image; konfigurasi diberikan lewat .env.docker di VPS (lihat .env.docker.example)
+.env
+.env.*
+
+# hasil build, data runtime, dan file yang tidak dibutuhkan untuk build
+.git
+.github
+.vscode
+.idea
+.claude
+node_modules
+dist
+files
+logs
+postment
+scripts
+docker-compose.yml
+*.md
+Dockerfile
+.dockerignore

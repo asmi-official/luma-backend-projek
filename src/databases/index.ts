@@ -25,7 +25,10 @@ interface ModelWithAssociate {
 }
 
 // auto scan semua folder di src/services/, jika ada file model.ts maka langsung di-import
-// sehingga tidak perlu daftar model secara manual setiap kali ada model baru
+// sehingga tidak perlu daftar model secara manual setiap kali ada model baru.
+// hasil build (dist/, dijalankan node di server) berisi model.js, bukan model.ts
+const MODEL_FILE = path.extname(__filename) === ".js" ? "model.js" : "model.ts";
+
 const importModels = async (): Promise<void> => {
   const servicesDir = path.join(__dirname, "..", "services");
   const folders = fs.readdirSync(servicesDir);
@@ -33,7 +36,7 @@ const importModels = async (): Promise<void> => {
   const models: Record<string, ModelWithAssociate> = {};
 
   for (const folder of folders) {
-    const modelPath = path.join(servicesDir, folder, "model.ts");
+    const modelPath = path.join(servicesDir, folder, MODEL_FILE);
     if (fs.existsSync(modelPath)) {
       const imported = (await import(modelPath)) as {
         default?: ModelWithAssociate;
@@ -93,7 +96,7 @@ export const startServer = (
   connectDB()
     .then(() => {
       const server = app.listen(port, () => {
-        logger.info(`Server running on http://localhost:${port}`);
+        logger.info(`Server running on http://localhost:${port}${process.env.APP_VERSION ? ` (versi ${process.env.APP_VERSION})` : ""}`);
         onReady?.(server);
       });
     })

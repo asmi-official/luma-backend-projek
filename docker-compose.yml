@@ -1,0 +1,79 @@
+# Backend Luma (Express + Sequelize) di Docker.
+#
+#   cp .env.docker.example .env.docker      # isi password & secret
+#
+# VPS (Postgres & Redis SUDAH ADA sebagai container lain, tersambung ke network `data-net`):
+#   docker compose up -d                    # dijalankan CI/CD (lihat .github/workflows)
+#   .env.docker: DB_HOST = nama container Postgres (bukan localhost)
+#
+# Laptop (build dari kode di folder ini):
+#   docker network create proxy-net && docker network create data-net   # sekali saja
+#   docker compose up -d --build
+#
+# Dev & prod jalan berdampingan di 1 VPS (folder berbeda). Pembedanya di file `.env` (bukan
+# `.env.docker`) di folder yang sama, ditulis otomatis oleh CI/CD saat deploy:
+#   IMAGE_TAG        tag image GHCR yang dijalankan (dev: sha-xxxxxxx, prod: v1.2.3)
+#   CONTAINER_PREFIX awalan nama container (dev: luma, prod: luma-prod)
+#   BACKEND_PORT     port di 127.0.0.1 VPS (dev: 4011, prod: 4010; 4000 dipakai middleware)
+#
+# Migration database dijalankan CI/CD sebelum container baru dinyalakan:
+#   docker compose run --rm --no-deps backend npm run migrate:prod
+
+# Batas log per container: maks 3 file × 10 MB, yang lama otomatis terhapus — disk tidak penuh.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    # Lokal: `docker compose up -d --build` membangun dari Dockerfile.
+    # VPS: CI/CD menarik image jadi dari GHCR tanpa build.
+    build: .
+    image: ghcr.io/asmi-official/luma-backend-projek:${IMAGE_TAG:-dev}
+    container_name: ${CONTAINER_PREFIX:-luma}-backend
+    restart: unless-stopped
+    env_file: .env.docker
+    # Nilai ini selalu menang atas .env.docker: di server struktur tabel hanya berubah lewat migration.
+    environment:
+      NODE_ENV: production
+      DB_SYNC_ALTER: "false"
+      PORT: "4000"
+      PATH_FILE_UPLOAD: files
+    # `host.docker.internal` = mesin host (VPS) — untuk service yang port-nya dibuka di host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Hanya bisa diakses dari VPS itu sendiri (Nginx Proxy Manager yang meneruskan ke sini).
+    # Port tidak terbuka ke internet.
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-4011}:4000"
+    volumes:
+      # Foto produk, gambar & video konten AI — harus tetap ada walau container dibuat ulang.
+      - uploads:/app/files
+      - logs:/app/logs
+    # Worker (pembuat konten, publisher) diberi waktu berhenti sebelum dihentikan paksa.
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          # VPS hanya 1,6 GB RAM (+2 GB swap) untuk semua aplikasi; ffmpeg menyambung klip video 1080x1920
+          # (transisi + backsound) ikut dihitung di batas ini
+          memory: 1g
+    logging: *default-logging
+    # proxy-net: dijangkau Nginx Proxy Manager. data-net: menjangkau Postgres & Redis.
+    networks: [proxy-net, data-net]
+
+volumes:
+  uploads:
+  logs:
+
+# Network dipakai bersama aplikasi lain di VPS — dibuat sekali (CI/CD membuatnya otomatis):
+#   docker network create proxy-net && docker network create data-net
+networks:
+  proxy-net:
+    name: proxy-net
+    external: true
+  data-net:
+    name: data-net
+    external: true
