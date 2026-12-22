@@ -6,9 +6,9 @@ import type { WorkerDefinition } from '../index';
 // antrean dicek tiap 5 detik. Satu konten bisa beberapa menit (analisis referensi + gambar + caption),
 // jadi putaran berikutnya dilewati selama putaran sebelumnya masih mengerjakan antrean
 const INTERVAL_MS = 5 * 1000;
-// lebih lama dari proses terpanjang (video 3 klip Veo @ ±10 menit + sambung): konten "generating" selama ini
-// dianggap terputus (server mati)
-const STALE_AFTER_MS = 45 * 60 * 1000;
+// lebih lama dari proses terpanjang (video 60 detik = 8 klip Veo @ ±10 menit + sambung): konten "generating"
+// selama ini dianggap terputus (server mati); adegan yang sudah jadi tetap tersimpan
+const STALE_AFTER_MS = 150 * 60 * 1000;
 
 let running = false;
 

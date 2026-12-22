@@ -440,3 +440,32 @@ export const generateVideoClip = async (
     }
   }
 };
+
+// musik Lyria biasanya selesai dalam 1-2 menit; middleware menunggu sampai 5 menit
+const MUSIC_TIMEOUT_MS = 6 * 60 * 1000;
+
+/**
+ * Buat satu musik instrumental (backsound video) lewat POST /v1/music/generations: middleware memakai akun Gemini
+ * (Lyria) bisnis. Hasilnya file audio, atau video MP4 bila Gemini memberi musiknya gambar sampul (ffmpeg hanya
+ * memakai suaranya).
+ */
+export const generateMusic = async (auth: { apiKey: string }, prompt: string): Promise<{ buffer: Buffer; mimeType: string; model: string }> => {
+  const router = routerConfig();
+  try {
+    const { data } = await axios.post<{ model?: string; data?: { b64_json?: string; mime_type?: string }[] }>(
+      `${getMiddlewareBaseUrl()}/v1/music/generations`,
+      { prompt },
+      {
+        timeout: MUSIC_TIMEOUT_MS,
+        maxContentLength: Infinity,
+        headers: { 'X-API-Key': auth.apiKey, 'X-Router-URL': router.url, 'X-Router-Key': router.key, Accept: 'application/json' },
+      }
+    );
+    const music = data.data?.[0];
+    if (!music?.b64_json) throw new AppError('AI tidak mengembalikan musik', 502);
+    return { buffer: Buffer.from(music.b64_json, 'base64'), mimeType: music.mime_type ?? 'audio/mpeg', model: data.model ?? 'music' };
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw toGenerationError(err as AxiosError<OpenAIErrorBody>);
+  }
+};

@@ -8,6 +8,7 @@ import FlexParam from '../flex-params/model';
 import MarketingSchedule from '../marketing-schedules/model';
 import MarketingPublication from '../marketing-publications/model';
 import MarketingSocialAccount from '../marketing-social-accounts/model';
+import MarketingContentScene from '../marketing-content-scenes/model';
 
 const PARAM_ATTRIBUTES = ['id', 'value_param', 'description'];
 
@@ -35,6 +36,17 @@ const includeDetail = [
     ],
   },
   { model: MarketingSchedule, as: 'schedule', attributes: ['id', 'name', 'require_approval'], required: false, paranoid: false },
+  {
+    model: MarketingContentScene,
+    as: 'scenes',
+    attributes: [
+      'id', 'position', 'title', 'duration_sec', 'visual', 'dialog', 'speaker', 'on_screen_text',
+      'uses_product', 'music_level', 'status', 'attempts', 'clip_url', 'error', 'finished_at',
+    ],
+    required: false,
+    separate: true,
+    order: [['position', 'ASC']] as OrderItem[],
+  },
   {
     model: MarketingPublication,
     as: 'publications',

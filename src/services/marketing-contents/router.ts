@@ -7,6 +7,9 @@ import {
   approveContent,
   rejectContent,
   regenerateContent,
+  resumeContent,
+  updateScene,
+  regenerateScene,
   deleteContent,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
@@ -23,6 +26,9 @@ router.put('/:id', updateContent);
 router.post('/:id/approve', approveContent);
 router.post('/:id/reject', rejectContent);
 router.post('/:id/regenerate', regenerateContent);
+router.post('/:id/resume', resumeContent);
+router.put('/:id/scenes/:sceneId', updateScene);
+router.post('/:id/scenes/:sceneId/regenerate', regenerateScene);
 router.delete('/:id', deleteContent);
 
 export default router;

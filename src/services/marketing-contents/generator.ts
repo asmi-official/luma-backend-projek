@@ -6,18 +6,21 @@ import {
   chatCompletion,
   editImage,
   generateImage,
+  generateMusic,
   generateVideoClip,
   type ChatContentPart,
   type InputImage,
 } from '../../clients/middleware-ai';
-import { joinVideoClips, videoThumbnail } from '../marketing-publications/video';
+import { assembleVideo, videoThumbnail } from '../marketing-publications/video';
+import { createScenes, findScenesByContent, updateScene } from '../marketing-content-scenes/repository';
+import { CONTENT_SCENE_FILE_REF_TYPE, SCENE_MUSIC_LEVELS, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { withBusinessMiddleware } from '../ai-connector/service';
 import { findBriefById } from '../marketing-briefs/repository';
 import { findAssetsByBriefId } from '../marketing-brief-assets/repository';
 import { readDocumentFile, uploadDocumentService, deleteDocumentService } from '../documents/service';
 import { findContentById, updateContent } from './repository';
 import { contentNeedsApproval, countActivePublicationsForContent } from '../marketing-publications/repository';
-import MarketingContent, { MARKETING_CONTENT_FILE_REF_TYPE, VIDEO_CLIP_SEC } from './model';
+import MarketingContent, { MARKETING_CONTENT_FILE_REF_TYPE, VIDEO_CLIP_SEC, type ConsistencyGuide, type StoryTemplate } from './model';
 import type MarketingBrief from '../marketing-briefs/model';
 import { OWNER_ROLE } from '../users/model';
 import { AppError } from '../../utils/app-error';
@@ -32,8 +35,9 @@ import { AppError } from '../../utils/app-error';
  *      akun middleware bisnis itu. Bila brief punya foto produk/logo, keduanya dikirim sebagai bahan
  *      (/v1/images/edits, diteruskan ke Gemini) supaya produk & logo tampil apa adanya, bukan digambar ulang;
  *      tanpa itu /v1/images/generations dari teks saja
- *      Video: AI menyusun adegan (satu per ±8 detik), tiap adegan dibuat Veo lewat /v1/videos/generations dengan
- *      foto produk terlampir, lalu klipnya disambung menjadi satu video vertikal + frame pratinjau
+ *      Video: AI menyusun storyboard sekali (panduan konsistensi tokoh & gaya + adegan sesuai template cerita &
+ *      durasi), tiap adegan dibuat Veo lewat /v1/videos/generations (foto produk hanya di adegan produk) dan disimpan
+ *      per adegan, lalu klipnya dipotong, disambung, & diberi teks layar menjadi satu video vertikal + pratinjau
  *   3. caption ditulis terpisah dari brief + kategori (kategori tidak ikut ke gambar)
  *   4. semua tujuan tayangnya akun otomatis: hasilnya langsung "approved" (diposting saat jam tayang);
  *      ada akun manual: "draft", menunggu disetujui pemilik
@@ -295,42 +299,129 @@ const proposeIdea = async (
   return cleaned;
 };
 
-interface VideoPlan {
-  style_notes: string | null;
-  scenes: string[];
+// alur cerita per template; jumlah adegan menyesuaikan durasi, adegan terakhir selalu ajakan beli
+const STORY_ARCS: Record<StoryTemplate, { arc: string[]; guidance: string }> = {
+  drama_dialog: {
+    arc: ['Hook', 'Masalah', 'Pengenalan produk', 'Produk', 'Reaksi', 'Respons orang lain', 'Pemakaian sehari-hari', 'Ajakan beli'],
+    guidance:
+      'A short relatable drama with 1-3 recurring characters who talk to each other or to the camera in natural, casual Indonesian. The product appears in the middle of the story and solves the problem shown at the start. Scenes that show the product (introduction, product close-up, daily use, call to action) use the real product photo.',
+  },
+  product_showcase: {
+    arc: ['Pembuka', 'Detail produk', 'Suasana pemakaian', 'Keunggulan', 'Ajakan beli'],
+    guidance:
+      'A cinematic product showcase without recurring people (hands only when needed). A calm off-screen narrator speaks short Indonesian lines. Every scene shows the real product.',
+  },
+};
+
+// ucapan yang muat di satu adegan dan selesai ±1 detik sebelum adegan berakhir: ±1,8 kata per detik
+const maxDialogWords = (seconds: number) => Math.max(5, Math.round((seconds - 1) * 1.8));
+
+/** durasi tiap adegan: klip 10 detik, adegan terakhir sisanya (30 = 3 × 10, 45 = 4 × 10 + 5, 60 = 6 × 10) */
+const sceneDurations = (total: number): number[] => {
+  const count = Math.max(1, Math.ceil(total / VIDEO_CLIP_SEC));
+  return Array.from({ length: count }, (_, i) => (i < count - 1 ? VIDEO_CLIP_SEC : total - VIDEO_CLIP_SEC * (count - 1)));
+};
+
+interface PlannedScene {
+  title: string;
+  duration_sec: number;
+  visual: string | null;
+  speaker: string | null;
+  dialog: string | null;
+  on_screen_text: string | null;
+  uses_product: boolean;
+  music_level: SceneMusicLevel;
+  prompt: string;
 }
 
-/** Rencana video: satu prompt Veo per adegan ±8 detik, gaya dari referensi, warna dari brand, produk asli dari foto */
-const planVideo = async (
+interface Storyboard {
+  style_notes: string | null;
+  guide: ConsistencyGuide;
+  music_prompt: string | null;
+  scenes: PlannedScene[];
+}
+
+const textOrNull = (value: unknown, max?: number): string | null => {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const text = value.trim();
+  return max ? text.slice(0, max) : text;
+};
+
+/**
+ * Prompt Veo lengkap satu adegan: tanda tokoh ({KARAKTER}, ...) & gaya ({GAYA}) diganti deskripsinya supaya tampilan
+ * sama di semua klip, foto produk asli diingatkan bila dilampirkan, ucapan dipastikan ada dalam tanda kutip, lalu aturan
+ * warna & format. Dipakai saat rencana dibuat dan saat dialog adegan diubah.
+ */
+export const composeScenePrompt = (
+  base: string,
+  scene: { dialog: string | null; uses_product: boolean },
+  guide: ConsistencyGuide,
+  palette: string,
+  hasProductPhotos: boolean
+): string => {
+  let prompt = base.replace(/\{GAYA\}/g, guide.style);
+  for (const [tag, description] of Object.entries(guide.characters)) prompt = prompt.split(`{${tag}}`).join(description);
+  if (!prompt.includes(guide.style)) prompt = `${guide.style} ${prompt}`;
+  if (scene.dialog && !prompt.includes(`"${scene.dialog}"`)) prompt += ` Dialogue in Indonesian: "${scene.dialog}"`;
+  return [
+    scene.uses_product && hasProductPhotos && 'Use the reference photo of the product exactly as shown: same shape, colors, label text and logo; do not redraw or alter it.',
+    prompt,
+    `Where natural, use these brand colors in the set, props and accents: ${palette}.`,
+    scene.dialog && 'The spoken line starts within the first second and is finished before the last second of the clip.',
+    // satu backsound untuk seluruh video ditambahkan backend; musik per klip akan berganti-ganti di setiap sambungan
+    'Natural ambient sound only: no background music, no singing.',
+    'Vertical 9:16 video. No on-screen text, subtitles or watermarks.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+};
+
+/** Storyboard video: panduan konsistensi (tokoh & gaya) + adegan sesuai template cerita & durasi */
+const planStoryboard = async (
   auth: { apiKey: string },
   content: MarketingContent,
   brief: MarketingBrief,
   platform: string,
   references: InputImage[],
   product: ProductAssets
-): Promise<VideoPlan> => {
+): Promise<Storyboard> => {
   const palette = content.brand_colors.join(', ');
-  const sceneCount = Math.max(1, Math.round((content.duration_sec ?? VIDEO_CLIP_SEC) / VIDEO_CLIP_SEC));
+  const template = STORY_ARCS[content.story_template ?? 'product_showcase'];
+  const durations = sceneDurations(content.duration_sec ?? VIDEO_CLIP_SEC);
   const hasProduct = product.photos.length > 0;
+  const isDrama = content.story_template === 'drama_dialog';
+
   const system = [
-    `You are a creative director planning a short vertical (9:16) ${platform} promo video made by an AI video generator (Veo). It has ${sceneCount} scene(s) of about ${VIDEO_CLIP_SEC} seconds each, joined in order into one ${sceneCount * VIDEO_CLIP_SEC}-second video, so the scenes must flow as one story (e.g. hook, product detail, closing).`,
+    `You are a creative director writing a storyboard for a ${durations.reduce((a, b) => a + b, 0)}-second vertical (9:16) ${platform} promo video. Each scene is generated separately by an AI video generator (Veo) and the clips are joined in order, so the look must stay consistent between scenes.`,
+    template.guidance,
+    `Use this story arc in order, compressed or selected to EXACTLY ${durations.length} scene(s); the last scene is always the call to action: ${template.arc.join(' → ')}.`,
+    `Scene durations in seconds, in order: ${durations.join(', ')}. A spoken line must be short enough to be FINISHED at least 1 second before its scene ends; never split one sentence across two scenes, each line is a complete thought on its own (${durations.map((seconds) => `max ${maxDialogWords(seconds)} words for ${seconds} s`).join(', ')}).`,
+    isDrama
+      ? 'Define each recurring character ONCE in "characters" (tag in capitals, e.g. KARAKTER, TEMAN, REKAN) with a precise English description of age, ethnicity, hair, outfit and makeup, matching the target audience below. Scene prompts refer to them only by tag in curly braces, e.g. {KARAKTER}.'
+      : 'Use no recurring characters: "characters" is an empty object and the speaker is NARATOR (off-screen voiceover).',
+    'Define "style" ONCE: lighting, camera look and mood in English, ending with "vertical 9:16 framing, no on-screen text, no subtitles, no watermark". Scene prompts include it only as {GAYA}.',
     references.length > 0
-      ? 'The attached STYLE REFERENCES show the wanted visual style: study only their composition, lighting, camera feel, effects and mood. Do NOT reuse their colors, brand names, logos, products or wording.'
-      : 'There are no style references: choose a clean, premium promotional look that suits the brand.',
-    `COLORS: the set, background, props and lighting accents use ONLY this brand palette: ${palette}. Neutral white/black/grey may support it.`,
+      ? 'The attached STYLE REFERENCES show the wanted visual style: use only their composition, lighting, camera feel and mood. Do NOT reuse their colors, brand names, logos, products or wording.'
+      : null,
     hasProduct
-      ? 'The video generator receives the REAL PRODUCT PHOTOS. Every scene must show the product exactly as photographed (same shape, colors, label text, logo and packaging); describe only the camera movement, setting, lighting and action around it. The product keeps its own real colors.'
-      : 'The product/brand is described below. The video generator cannot see any photo, so describe the product visually from the description.',
-    'Never ask for on-screen text, subtitles, captions or extra logos: text is added in the post caption instead.',
+      ? 'The real product photo is attached and will be given to the video generator in scenes with "uses_product": true; in those scenes describe only how the product is held, placed, sprayed or used, never its design.'
+      : 'There is no product photo: when the product appears, describe it from the brand description, and keep logos or text on it vague.',
+    'Make the video feel alive and comfortable to watch, never stiff: vary the shot size between consecutive scenes (wide, medium, close-up, macro), give every scene a gentle camera movement (slow push-in, handheld follow, pan, orbit, rack focus), show natural acting with small gestures, glances and real interaction instead of posing, and keep continuity of light, time of day and wardrobe so each scene flows into the next.',
+    'Each scene "prompt" is ONE English paragraph for Veo: start with the tags of the characters in the scene and {GAYA}, then setting, action, camera movement and ambient sound (no music: one backsound is added over the whole video later); if someone speaks, write who speaks and the exact Indonesian line in double quotes ("says in Indonesian: \"...\""). Never ask for on-screen text or logos.',
+    content.with_music
+      ? 'One instrumental backsound plays under the whole video and must fit the story and the brand (e.g. romance: warm acoustic guitar and soft piano, slow; promo or event: upbeat and energetic; education: light and calm). Describe it ONCE in "music" in English: genre, instruments, tempo and mood, instrumental only. For each scene set "music": "full" when nobody speaks and music lifts the moment (opening, product close-up, call to action), "soft" when someone speaks, "none" only when silence makes the moment stronger (a sad or surprising beat, a dramatic pause before the product appears); use "none" sparingly.'
+      : null,
+    '"on_screen_text" is a short Indonesian caption (max 40 characters) that the backend overlays on the scene; "visual" is a one-sentence Indonesian description of the scene for the business owner.',
     briefSummary(brief),
+    brief.target_audience && `Target audience: ${brief.target_audience}`,
     brief.notes && `Brand notes for the AI (apply only what concerns the video): ${brief.notes}`,
     `Request from the business: ${content.prompt}`,
-    `Respond with JSON only, no other text: {"style_notes": "<the reference visual style in 2-4 short sentences, without colors; null if no references>", "scenes": [${Array.from({ length: sceneCount }, (_, i) => `"<scene ${i + 1}: one detailed English paragraph for Veo: subject, setting, camera movement, lighting, mood, ambient sound>"`).join(', ')}]}`,
+    `Respond with JSON only, no other text: {"style_notes": "<reference visual style in 1-3 sentences without colors, or null>", "characters": {"TAG": "<English description>"}, "style": "<English style>", "call_to_action": "<short Indonesian call to action>", "music": "<English backsound description>", "scenes": [{"title": "<role in the arc, Indonesian>", "visual": "<Indonesian>", "speaker": "<TAG or NARATOR or null>", "dialog": "<Indonesian line or null>", "on_screen_text": "<Indonesian or null>", "uses_product": true, "music": "full | soft | none", "prompt": "<English Veo prompt>"}]}`,
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const parts: ChatContentPart[] = [{ type: 'text', text: `Rancang video ${requestSummary(content, brief, platform)}` }];
+  const parts: ChatContentPart[] = [{ type: 'text', text: `Rancang storyboard video ${requestSummary(content, brief, platform)}` }];
   if (references.length > 0) parts.push({ type: 'text', text: 'Referensi gaya:' }, ...references.map(toImagePart));
   if (hasProduct) parts.push({ type: 'text', text: 'Foto produk asli:' }, ...product.photos.map(toImagePart));
 
@@ -341,28 +432,140 @@ const planVideo = async (
       { role: 'user', content: parts },
     ],
     // videonya dibuat di langkah berikut: tool middleware tidak ditawarkan di sini
-    { conversationId: `marketing-content-${content.id}`, tools: false }
+    { conversationId: `marketing-content-${content.id}`, tools: false, maxTokens: 4000 }
   );
 
   const plan = parseJsonObject(answer);
-  const scenes = (Array.isArray(plan?.['scenes']) ? plan['scenes'] : [])
-    .filter((scene): scene is string => typeof scene === 'string' && scene.trim() !== '')
-    .slice(0, sceneCount);
-  if (scenes.length === 0) {
-    logger.warn(`[content-generation] rancangan video tidak terbaca: ${answer.slice(0, 500)}`);
-    throw new AppError('AI tidak berhasil menyusun rancangan video, silakan buat ulang', 502);
+  const rawScenes = (Array.isArray(plan?.['scenes']) ? plan['scenes'] : []).filter(
+    (scene): scene is Record<string, unknown> => typeof scene === 'object' && scene !== null && typeof (scene as Record<string, unknown>)['prompt'] === 'string'
+  );
+  if (rawScenes.length === 0) {
+    logger.warn(`[content-generation] storyboard video tidak terbaca: ${answer.slice(0, 500)}`);
+    throw new AppError('AI tidak berhasil menyusun storyboard video, silakan buat ulang', 502);
   }
-  const styleNotes = typeof plan?.['style_notes'] === 'string' ? plan['style_notes'].trim() || null : null;
 
-  // keaslian produk, warna, dan format ditegaskan lagi di setiap adegan
-  const rules = [
-    hasProduct && 'Use the product from the attached photo exactly as it is: same shape, colors, label text and logo; do not redraw or alter it.',
-    `Use only these brand colors for the set and accents: ${palette}.`,
-    'Vertical 9:16 video. No on-screen text, subtitles or watermarks.',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  return { style_notes: references.length > 0 ? styleNotes : null, scenes: scenes.map((scene) => `${scene.trim()}\n\n${rules}`) };
+  const rawCharacters = plan?.['characters'];
+  const characters: Record<string, string> = {};
+  if (isDrama && rawCharacters && typeof rawCharacters === 'object' && !Array.isArray(rawCharacters)) {
+    for (const [tag, description] of Object.entries(rawCharacters as Record<string, unknown>)) {
+      if (typeof description === 'string' && description.trim()) characters[tag.replace(/[{}]/g, '').toUpperCase()] = description.trim();
+    }
+  }
+  const guide: ConsistencyGuide = {
+    characters,
+    style:
+      textOrNull(plan?.['style']) ?? 'Natural soft light, smooth cinematic camera, shallow depth of field, vertical 9:16 framing, no on-screen text, no subtitles, no watermark.',
+    call_to_action: textOrNull(plan?.['call_to_action'], 150),
+  };
+
+  const scenes = durations.map((duration_sec, index): PlannedScene | null => {
+    const raw = rawScenes[index];
+    if (!raw) return null;
+    const dialog = textOrNull(raw['dialog'], 300);
+    const uses_product = raw['uses_product'] === true || !isDrama;
+    // tingkat backsound tidak terbaca: pelan bila ada ucapan, penuh bila tidak
+    const music = String(raw['music'] ?? '').trim().toLowerCase() as SceneMusicLevel;
+    const music_level = SCENE_MUSIC_LEVELS.includes(music) ? music : dialog ? 'soft' : 'full';
+    return {
+      title: textOrNull(raw['title'], 100) ?? template.arc[Math.min(index, template.arc.length - 1)]!,
+      duration_sec,
+      visual: textOrNull(raw['visual']),
+      speaker: textOrNull(raw['speaker'], 50)?.replace(/[{}]/g, '').toUpperCase() ?? null,
+      dialog,
+      on_screen_text: textOrNull(raw['on_screen_text'], 150),
+      uses_product,
+      music_level,
+      prompt: composeScenePrompt(String(raw['prompt']).trim(), { dialog, uses_product }, guide, palette, hasProduct),
+    };
+  });
+  const planned = scenes.filter((scene): scene is PlannedScene => scene !== null);
+  // AI memberi lebih sedikit adegan: adegan terakhir tetap memakai sisa durasi
+  if (planned.length < durations.length) {
+    logger.warn(`[content-generation] storyboard hanya ${planned.length} dari ${durations.length} adegan`);
+  }
+  const styleNotes = textOrNull(plan?.['style_notes']);
+  return { style_notes: references.length > 0 ? styleNotes : null, guide, music_prompt: textOrNull(plan?.['music'], 500), scenes: planned };
+};
+
+const MUSIC_EXTENSIONS: Record<string, string> = { 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/wav': '.wav', 'audio/ogg': '.ogg', 'video/mp4': '.mp4' };
+
+/**
+ * Backsound video: dibuat AI sekali per konten lalu disimpan, jadi menyambung ulang (ubah teks layar, tingkat musik,
+ * buat ulang adegan) memakai file yang sama. Gagal dibuat (mis. limit musik habis) tidak menggagalkan video: video jadi
+ * tanpa backsound, dan musiknya dicoba lagi saat video disambung ulang.
+ */
+const backsoundFor = async (auth: { apiKey: string }, content: MarketingContent, brief: MarketingBrief): Promise<Buffer | null> => {
+  if (!content.with_music) return null;
+  const saved = content.music_url ? readDocumentFile(content.music_url) : null;
+  if (saved) return saved;
+  // storyboard lama belum punya suasana musik: diturunkan dari brand & permintaan
+  const mood = content.music_prompt ?? `Instrumental music that fits the brand "${brief.brand_name}" and this video idea: ${content.prompt.slice(0, 400)}`;
+  try {
+    const music = await generateMusic(auth, `Background music for a short vertical promo video, about 60 seconds, smooth enough to loop. ${mood}`);
+    const t = await sequelize.transaction();
+    try {
+      const document = await uploadDocumentService(
+        {
+          originalname: `backsound-${content.id}${MUSIC_EXTENSIONS[music.mimeType] ?? '.mp3'}`,
+          mimetype: music.mimeType,
+          buffer: music.buffer,
+          size: music.buffer.length,
+        } as Express.Multer.File,
+        { user_id: content.user_id, created_by: 'system', updated_by: 'system', ref_id: content.id, ref_type: MARKETING_CONTENT_FILE_REF_TYPE },
+        t
+      );
+      if (content.music_file_id) await deleteDocumentService(content.music_file_id, 'system', t);
+      await updateContent(content.id, { music_file_id: document.id, music_url: document.file_url, updated_by: 'system' }, t);
+      await t.commit();
+    } catch (err) {
+      await t.rollback();
+      throw err;
+    }
+    return music.buffer;
+  } catch (err) {
+    logger.warn(`[content-generation] backsound konten ${content.id} gagal dibuat, video disambung tanpa backsound: ${errorMessage(err)}`);
+    return null;
+  }
+};
+
+/**
+ * Klip setiap adegan yang belum jadi dibuat berurutan (middleware hanya membuat satu video sekaligus), lalu disimpan,
+ * supaya adegan yang sudah jadi tidak hilang bila kuota video habis di tengah jalan. Mengembalikan adegan terbaru.
+ */
+const generateSceneClips = async (auth: { apiKey: string }, content: MarketingContent, product: ProductAssets) => {
+  for (const scene of await findScenesByContent(content.id)) {
+    if (scene.status === 'done' && scene.clip_url && readDocumentFile(scene.clip_url)) continue;
+    await updateScene(scene.id, { status: 'generating', attempts: scene.attempts + 1, error: null, started_at: new Date(), updated_by: 'system' });
+    try {
+      const clip = await generateVideoClip(auth, { prompt: scene.prompt, images: scene.uses_product ? product.photos : [] });
+      const t = await sequelize.transaction();
+      try {
+        const document = await uploadDocumentService(
+          { originalname: `adegan-${scene.id}.mp4`, mimetype: 'video/mp4', buffer: clip.buffer, size: clip.buffer.length } as Express.Multer.File,
+          { user_id: content.user_id, created_by: 'system', updated_by: 'system', ref_id: scene.id, ref_type: CONTENT_SCENE_FILE_REF_TYPE },
+          t
+        );
+        if (scene.clip_file_id) await deleteDocumentService(scene.clip_file_id, 'system', t);
+        await updateScene(
+          scene.id,
+          { status: 'done', clip_file_id: document.id, clip_url: document.file_url, model: clip.model, finished_at: new Date(), updated_by: 'system' },
+          t
+        );
+        await t.commit();
+      } catch (err) {
+        await t.rollback();
+        throw err;
+      }
+    } catch (err) {
+      const message = errorMessage(err);
+      await updateScene(scene.id, { status: 'failed', error: message, finished_at: new Date(), updated_by: 'system' });
+      throw new AppError(
+        `Adegan ${scene.position} (${scene.title}) gagal dibuat: ${message}. Adegan yang sudah jadi tetap tersimpan; klik Lanjutkan untuk membuat sisanya.`,
+        502
+      );
+    }
+  }
+  return findScenesByContent(content.id);
 };
 
 const writeCaption = async (
@@ -436,22 +639,47 @@ export const processContent = async (id: string): Promise<void> => {
       const caption = () => writeCaption(auth, content, brief, platform, category);
 
       if (content.media_type === 'video') {
-        const plan = await planVideo(auth, content, brief, platform, references, product);
-        // adegan dibuat berurutan (middleware hanya membuat satu video sekaligus), lalu disambung
-        const clips: Buffer[] = [];
-        let model = 'video';
-        for (const scene of plan.scenes) {
-          const clip = await generateVideoClip(auth, { prompt: scene, images: product.photos });
-          clips.push(clip.buffer);
-          model = clip.model;
+        // storyboard dibuat sekali; buat ulang adegan / lanjutkan memakai storyboard yang sama
+        if ((await findScenesByContent(id)).length === 0) {
+          const board = await planStoryboard(auth, content, brief, platform, references, product);
+          const t = await sequelize.transaction();
+          try {
+            await updateContent(
+              id,
+              { consistency_guide: board.guide, style_notes: board.style_notes, music_prompt: board.music_prompt, updated_by: 'system' },
+              t
+            );
+            await createScenes(
+              board.scenes.map((scene, index) => ({ ...scene, content_id: id, position: index + 1, created_by: 'system', updated_by: 'system' })),
+              t
+            );
+            await t.commit();
+          } catch (err) {
+            await t.rollback();
+            throw err;
+          }
+          content.style_notes = board.style_notes;
+          content.music_prompt = board.music_prompt;
         }
-        const video = await joinVideoClips(clips);
+        const scenes = await generateSceneClips(auth, content, product);
+        const music = await backsoundFor(auth, content, brief);
+        const video = await assembleVideo(
+          scenes.map((scene) => ({
+            clip: readDocumentFile(scene.clip_url ?? '') ?? Buffer.alloc(0),
+            duration: scene.duration_sec,
+            text: scene.on_screen_text,
+            music: scene.music_level,
+          })),
+          content.with_text_overlay,
+          music
+        );
         return {
-          style_notes: plan.style_notes,
-          prompt: plan.scenes.map((scene, index) => `Adegan ${index + 1}: ${scene}`).join('\n\n'),
-          media: { buffer: video, mimeType: 'video/mp4', model, extension: '.mp4' },
+          style_notes: content.style_notes,
+          prompt: scenes.map((scene) => `Adegan ${scene.position} – ${scene.title} (${scene.duration_sec} dtk): ${scene.visual ?? ''}`).join('\n'),
+          media: { buffer: video, mimeType: 'video/mp4', model: scenes[scenes.length - 1]?.model ?? 'video', extension: '.mp4' },
           thumbnail: await videoThumbnail(video),
-          caption: await caption(),
+          // menyambung ulang setelah adegan diubah tidak menulis ulang caption yang sudah ada
+          caption: content.caption ?? (await caption()),
         };
       }
 

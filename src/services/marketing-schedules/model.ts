@@ -1,6 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
-import type { ContentMediaType } from '../marketing-contents/model';
+import type { ContentMediaType, StoryTemplate } from '../marketing-contents/model';
 
 // once → sekali di start_date, daily → setiap hari, weekly → di days_of_week. Jam tayang dalam WIB
 export type ScheduleRepeatType = 'once' | 'daily' | 'weekly';
@@ -13,7 +13,10 @@ export interface MarketingScheduleAttributes {
   category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), mengarahkan caption
   theme: string | null; // arahan isi konten; kosong = AI menentukan ide sendiri setiap tayang
   media_type: ContentMediaType; // gambar atau video untuk setiap konten jadwal ini
-  duration_sec: number | null; // video: 8, 16, atau 24 detik
+  duration_sec: number | null; // video: 30, 45, atau 60 detik
+  story_template: StoryTemplate | null; // video: drama_dialog atau product_showcase
+  with_text_overlay: boolean; // video: teks layar tiap adegan ditempel ke video akhir
+  with_music: boolean; // video: backsound instrumental di bawah seluruh video
   repeat_type: ScheduleRepeatType;
   days_of_week: number[]; // 0 = Minggu ... 6 = Sabtu (hanya weekly)
   publish_times: string[]; // "HH:MM" WIB, urut
@@ -34,7 +37,7 @@ export interface MarketingScheduleAttributes {
 export interface MarketingScheduleCreationAttributes
   extends Optional<
     MarketingScheduleAttributes,
-    'id' | 'theme' | 'media_type' | 'duration_sec' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
+    'id' | 'theme' | 'media_type' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
   > {}
 
 class MarketingSchedule
@@ -48,6 +51,9 @@ class MarketingSchedule
   declare theme: string | null;
   declare media_type: ContentMediaType;
   declare duration_sec: number | null;
+  declare story_template: StoryTemplate | null;
+  declare with_text_overlay: boolean;
+  declare with_music: boolean;
   declare repeat_type: ScheduleRepeatType;
   declare days_of_week: number[];
   declare publish_times: string[];
@@ -120,6 +126,21 @@ MarketingSchedule.init(
       type: DataTypes.INTEGER,
       allowNull: true,
       defaultValue: null,
+    },
+    story_template: {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+      defaultValue: null,
+    },
+    with_text_overlay: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
+    with_music: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
     },
     repeat_type: {
       type: DataTypes.STRING(10),

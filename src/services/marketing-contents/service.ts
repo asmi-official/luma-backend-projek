@@ -15,6 +15,8 @@ import { createContentReferences } from '../marketing-content-references/reposit
 import { findBriefById } from '../marketing-briefs/repository';
 import { resolveContentCategory } from '../marketing-content-categories/service';
 import { formatIdFor, parseMediaChoice } from './formats';
+import { deleteScenesByContent, findSceneById, findScenesByContent, updateScene } from '../marketing-content-scenes/repository';
+import { SCENE_MUSIC_LEVELS, type MarketingContentSceneCreationAttributes, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { resumePublicationsAwaitingApproval } from '../marketing-publications/repository';
 import { deleteDocumentService } from '../documents/service';
 import { resolveOwnerId } from '../products/service';
@@ -22,7 +24,7 @@ import { OWNER_ROLE } from '../users/model';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { MARKETING_CONTENT_STATUSES, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
 import type MarketingContent from './model';
-import type { ContentListQuery, GenerateContentInput, RegenerateContentInput, Requester, UpdateContentInput } from './types';
+import type { ContentListQuery, GenerateContentInput, RegenerateContentInput, Requester, UpdateContentInput, UpdateSceneInput } from './types';
 
 // gambar referensi dikirim ke AI sebagai base64, jadi jumlahnya dibatasi
 export const MAX_REFERENCES = 3;
@@ -131,8 +133,7 @@ export const generateContentService = async (input: GenerateContentInput, reques
         format_id: await formatIdFor(platformName, media.media_type),
         category_id: category.id,
         prompt,
-        media_type: media.media_type,
-        duration_sec: media.duration_sec,
+        ...media,
         brand_colors: brief.brand_colors,
         status: 'queued',
         scheduled_at: publishAt,
@@ -232,16 +233,107 @@ export const reviewContentService = async (id: string, decision: 'approved' | 'r
 };
 
 // masuk antrean lagi; gambar lama diganti worker setelah gambar baru berhasil dibuat
+// klip adegan beserta filenya dibuang: video dibuat dari storyboard baru
+const removeScenes = async (content_id: string, deleted_by: string, t: Transaction) => {
+  for (const scene of await findScenesByContent(content_id, t)) {
+    if (scene.clip_file_id) await deleteDocumentService(scene.clip_file_id, deleted_by, t);
+  }
+  await deleteScenesByContent(content_id, t);
+};
+
+// konten masuk antrean lagi tanpa membuang adegan yang sudah jadi (lanjutkan / sambung ulang)
+const requeueContent = (id: string, updated_by: string, t: Transaction) =>
+  updateContent(
+    id,
+    { status: 'queued', error: null, started_at: null, finished_at: null, reviewed_at: null, reviewed_by: null, updated_by },
+    t
+  );
+
+const getOwnedVideoScene = async (id: string, sceneId: string, requester: Requester, t: Transaction) => {
+  const { owner_id } = await resolveOwnerId(requester, t);
+  const content = await getOwnedContent(id, owner_id, t);
+  assertNotRunning(content);
+  if (content.media_type !== 'video') throw invalid('media_type', 'Hanya konten video yang punya adegan');
+  const scene = await findSceneById(sceneId, t);
+  if (!scene || scene.content_id !== id) throw new NotFoundError('Adegan tidak ditemukan');
+  return { content, scene, owner_id };
+};
+
+/** Lanjutkan video: hanya adegan yang gagal / belum jadi yang dibuat, lalu klipnya disambung ulang */
+export const resumeContentService = async (id: string, requester: Requester, t: Transaction) => {
+  const { owner_id } = await resolveOwnerId(requester, t);
+  const content = await getOwnedContent(id, owner_id, t);
+  assertNotRunning(content);
+  if (content.media_type !== 'video') throw invalid('media_type', 'Hanya konten video yang bisa dilanjutkan');
+  await assertAIReady(owner_id, requester);
+  await requeueContent(id, requester.email, t);
+  return findContentById(id, t);
+};
+
+const MAX_SCENE_TEXT = 150;
+const MAX_SCENE_DIALOG = 300;
+
+/**
+ * Ubah teks layar, dialog, dan/atau tingkat backsound satu adegan. Dialog baru = klip adegan itu dibuat ulang (prompt-nya
+ * ikut diganti); teks layar / tingkat backsound saja = video cukup disambung ulang tanpa memakai kuota video maupun musik.
+ */
+export const updateSceneService = async (id: string, sceneId: string, input: UpdateSceneInput, requester: Requester, t: Transaction) => {
+  const { content, scene, owner_id } = await getOwnedVideoScene(id, sceneId, requester, t);
+  const changes: Partial<MarketingContentSceneCreationAttributes> = { updated_by: requester.email };
+
+  if (input.on_screen_text !== undefined) {
+    const text = typeof input.on_screen_text === 'string' ? input.on_screen_text.trim() : '';
+    if (text.length > MAX_SCENE_TEXT) throw invalid('on_screen_text', `Maksimal ${MAX_SCENE_TEXT} karakter`);
+    changes.on_screen_text = text || null;
+  }
+  if (input.music_level !== undefined) {
+    if (!SCENE_MUSIC_LEVELS.includes(input.music_level as SceneMusicLevel)) throw invalid('music_level', 'Tingkat backsound harus penuh, pelan, atau tanpa musik');
+    changes.music_level = input.music_level as SceneMusicLevel;
+  }
+  if (input.dialog !== undefined) {
+    const dialog = typeof input.dialog === 'string' ? input.dialog.trim() : '';
+    if (dialog.length > MAX_SCENE_DIALOG) throw invalid('dialog', `Maksimal ${MAX_SCENE_DIALOG} karakter`);
+    if ((dialog || null) !== scene.dialog) {
+      // ucapan lama di prompt diganti yang baru; adegan dibuat ulang supaya suaranya ikut berubah
+      const base = scene.dialog ? scene.prompt.split(`"${scene.dialog}"`).join(dialog ? `"${dialog}"` : '') : scene.prompt;
+      changes.dialog = dialog || null;
+      changes.prompt = dialog && !base.includes(`"${dialog}"`) ? `${base} Dialogue in Indonesian: "${dialog}"` : base;
+      changes.status = 'pending';
+      await assertAIReady(owner_id, requester);
+    }
+  }
+
+  await updateScene(sceneId, changes, t);
+  await requeueContent(content.id, requester.email, t);
+  return findContentById(id, t);
+};
+
+/** Buat ulang klip satu adegan (mis. hasilnya kurang bagus), lalu video disambung ulang */
+export const regenerateSceneService = async (id: string, sceneId: string, requester: Requester, t: Transaction) => {
+  const { content, owner_id } = await getOwnedVideoScene(id, sceneId, requester, t);
+  await assertAIReady(owner_id, requester);
+  await updateScene(sceneId, { status: 'pending', error: null, updated_by: requester.email }, t);
+  await requeueContent(content.id, requester.email, t);
+  return findContentById(id, t);
+};
+
 export const regenerateContentService = async (id: string, input: RegenerateContentInput, requester: Requester, t: Transaction) => {
   const { owner_id } = await resolveOwnerId(requester, t);
   const content = await getOwnedContent(id, owner_id, t);
   assertNotRunning(content);
   await assertAIReady(owner_id, requester);
 
+  // video dibuat ulang dari awal: storyboard, adegan, backsound, dan caption baru
+  if (content.media_type === 'video') {
+    await removeScenes(id, requester.email, t);
+    if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
+  }
+
   await updateContent(
     id,
     {
       ...(input.prompt !== undefined && { prompt: parsePrompt(input.prompt) }),
+      ...(content.media_type === 'video' && { consistency_guide: null, caption: null, music_prompt: null, music_file_id: null, music_url: null }),
       status: 'queued',
       error: null,
       started_at: null,
@@ -261,6 +353,8 @@ export const deleteContentService = async (id: string, requester: Requester, t: 
 
   if (content.result_file_id) await deleteDocumentService(content.result_file_id, requester.email, t);
   if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, requester.email, t);
+  if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
+  await removeScenes(id, requester.email, t);
   // tayang yang menunggu konten ini tidak bisa diposting lagi
   await skipPendingPublicationsOfContent(id, 'Konten dihapus sebelum jam tayang', requester.email, t);
   await deleteContent(id, requester.email, t);

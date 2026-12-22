@@ -7,6 +7,9 @@ import {
   updateContentService,
   reviewContentService,
   regenerateContentService,
+  resumeContentService,
+  updateSceneService,
+  regenerateSceneService,
   deleteContentService,
 } from './service';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
@@ -129,6 +132,52 @@ export const deleteContent = async (req: Request, res: Response): Promise<void> 
 
     await t.commit();
     sendSuccess(res, null, 'Konten berhasil dihapus');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+// video: lanjutkan adegan yang gagal / belum jadi
+export const resumeContent = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await resumeContentService(req.params['id'] as string, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Video dilanjutkan');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const updateScene = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await updateSceneService(req.params['id'] as string, req.params['sceneId'] as string, req.body ?? {}, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Adegan diubah, video disusun ulang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const regenerateScene = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const { email, user_id, role } = req.user!;
+
+    const result = await regenerateSceneService(req.params['id'] as string, req.params['sceneId'] as string, { user_id, role, email }, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Adegan dibuat ulang');
   } catch (err) {
     await t.rollback();
     handleError(err, res);

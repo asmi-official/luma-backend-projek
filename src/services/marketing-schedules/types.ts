@@ -12,7 +12,10 @@ export interface ScheduleInput {
   category_name?: string;
   theme?: string | null;
   media_type?: string; // image (bawaan) | video
-  duration_sec?: number; // video: 8, 16, atau 24
+  duration_sec?: number; // video: 30, 45, atau 60
+  story_template?: string; // video: drama_dialog | product_showcase (bawaan)
+  with_text_overlay?: boolean; // video: teks layar ditempel (bawaan true)
+  with_music?: boolean; // video: backsound dibuat AI (bawaan true)
   repeat_type?: string;
   days_of_week?: unknown;
   publish_times?: unknown;

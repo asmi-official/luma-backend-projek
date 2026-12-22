@@ -1,6 +1,6 @@
 import FlexParam from '../flex-params/model';
 import { BadRequestError } from '../../utils/app-error';
-import { CONTENT_FORMAT_TYPE, CONTENT_MEDIA_TYPES, VIDEO_DURATIONS, type ContentMediaType } from './model';
+import { CONTENT_FORMAT_TYPE, CONTENT_MEDIA_TYPES, STORY_TEMPLATES, VIDEO_DURATIONS, type ContentMediaType, type StoryTemplate } from './model';
 
 // format hasil per platform (value_param CONTENT_FORMATS): TikTok vertikal penuh, lainnya feed 4:5.
 // Video selalu vertikal penuh (Reels, TikTok, video Facebook)
@@ -21,16 +21,18 @@ export const formatIdFor = async (platformName: string, mediaType: ContentMediaT
   return format.id;
 };
 
-/** Jenis konten (gambar / video) & durasi video dari body Buat Konten atau jadwal tayang */
-export const parseMediaChoice = (input: { media_type?: unknown; duration_sec?: unknown }) => {
+/** Jenis konten (gambar / video), durasi, template cerita, teks layar & backsound video dari body Buat Konten atau jadwal tayang */
+export const parseMediaChoice = (input: { media_type?: unknown; duration_sec?: unknown; story_template?: unknown; with_text_overlay?: unknown; with_music?: unknown }) => {
+  const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
   const media_type = (input.media_type ?? 'image') as ContentMediaType;
-  if (!CONTENT_MEDIA_TYPES.includes(media_type)) {
-    throw new BadRequestError('Validasi gagal', [{ field: 'media_type', message: 'Jenis konten harus gambar atau video' }]);
-  }
-  if (media_type === 'image') return { media_type, duration_sec: null };
+  if (!CONTENT_MEDIA_TYPES.includes(media_type)) throw invalid('media_type', 'Jenis konten harus gambar atau video');
+  if (media_type === 'image') return { media_type, duration_sec: null, story_template: null, with_text_overlay: true, with_music: true };
+
   const duration_sec = Number(input.duration_sec ?? VIDEO_DURATIONS[0]);
-  if (!VIDEO_DURATIONS.includes(duration_sec)) {
-    throw new BadRequestError('Validasi gagal', [{ field: 'duration_sec', message: `Durasi video harus ${VIDEO_DURATIONS.join(', ')} detik` }]);
-  }
-  return { media_type, duration_sec };
+  if (!VIDEO_DURATIONS.includes(duration_sec)) throw invalid('duration_sec', `Durasi video harus ${VIDEO_DURATIONS.join(', ')} detik`);
+  const story_template = (input.story_template ?? 'product_showcase') as StoryTemplate;
+  if (!STORY_TEMPLATES.includes(story_template)) throw invalid('story_template', 'Template cerita harus drama dialog atau showcase produk');
+  const with_text_overlay = input.with_text_overlay === undefined || input.with_text_overlay === null ? true : input.with_text_overlay === true;
+  const with_music = input.with_music === undefined || input.with_music === null ? true : input.with_music === true;
+  return { media_type, duration_sec, story_template, with_text_overlay, with_music };
 };

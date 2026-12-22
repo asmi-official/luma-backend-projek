@@ -19,8 +19,23 @@ export const CONTENT_FORMAT_TYPE = 'CONTENT_FORMATS';
 // image → satu gambar; video → klip AI ±8 detik (Veo) yang disambung sampai durasi yang dipilih
 export type ContentMediaType = 'image' | 'video';
 export const CONTENT_MEDIA_TYPES: ContentMediaType[] = ['image', 'video'];
-export const VIDEO_CLIP_SEC = 8;
-export const VIDEO_DURATIONS = [8, 16, 24];
+// klip Veo dari aplikasi Gemini berdurasi ±10 detik: adegan direncanakan per 10 detik supaya klip hampir tidak dipotong
+export const VIDEO_CLIP_SEC = 10;
+// semua video 30-60 detik supaya formatnya sama (alur cerita lengkap); adegan terakhir sisanya:
+// 30 = 3 × 10, 45 = 4 × 10 + 5, 60 = 6 × 10. Ucapan tidak pernah dipotong, jadi durasi akhir bisa sedikit lebih panjang
+export const VIDEO_DURATIONS = [30, 45, 60];
+
+// drama_dialog → drama singkat bertokoh & berdialog (hook, masalah, produk, reaksi, ajakan beli);
+// product_showcase → sinematik produk tanpa tokoh, dengan narasi
+export type StoryTemplate = 'drama_dialog' | 'product_showcase';
+export const STORY_TEMPLATES: StoryTemplate[] = ['drama_dialog', 'product_showcase'];
+
+/** Tokoh & gaya visual yang ditempel ke setiap prompt adegan supaya tampilan tidak berubah antar-klip */
+export interface ConsistencyGuide {
+  characters: Record<string, string>; // mis. { KARAKTER: "A young Indonesian woman...", TEMAN: "..." }
+  style: string;
+  call_to_action: string | null;
+}
 export const CONTENT_CATEGORY_TYPE = 'CONTENT_CATEGORIES';
 
 export interface MarketingContentAttributes {
@@ -35,6 +50,13 @@ export interface MarketingContentAttributes {
   status: MarketingContentStatus;
   media_type: ContentMediaType;
   duration_sec: number | null; // hanya video
+  story_template: StoryTemplate | null; // hanya video
+  consistency_guide: ConsistencyGuide | null; // hanya video, dibuat AI bersama rencana adegan
+  with_text_overlay: boolean; // video: teks layar tiap adegan ditempel ke video akhir
+  with_music: boolean; // video: backsound instrumental di bawah seluruh video
+  music_prompt: string | null; // video: suasana backsound dari storyboard (bahasa Inggris, untuk AI musik)
+  music_file_id: string | null; // video: file backsound, disimpan supaya menyambung ulang tidak membuat musik lagi
+  music_url: string | null;
   style_notes: string | null; // gaya editing yang dibaca AI dari referensi (tanpa warna)
   image_prompt: string | null;
   image_model: string | null;
@@ -68,6 +90,13 @@ export interface MarketingContentCreationAttributes
     | 'status'
     | 'media_type'
     | 'duration_sec'
+    | 'story_template'
+    | 'consistency_guide'
+    | 'with_text_overlay'
+    | 'with_music'
+    | 'music_prompt'
+    | 'music_file_id'
+    | 'music_url'
     | 'thumbnail_file_id'
     | 'thumbnail_url'
     | 'style_notes'
@@ -102,6 +131,13 @@ class MarketingContent
   declare status: MarketingContentStatus;
   declare media_type: ContentMediaType;
   declare duration_sec: number | null;
+  declare story_template: StoryTemplate | null;
+  declare consistency_guide: ConsistencyGuide | null;
+  declare with_text_overlay: boolean;
+  declare with_music: boolean;
+  declare music_prompt: string | null;
+  declare music_file_id: string | null;
+  declare music_url: string | null;
   declare thumbnail_file_id: string | null;
   declare thumbnail_url: string | null;
   declare style_notes: string | null;
@@ -139,6 +175,7 @@ class MarketingContent
       constraints: false,
     });
     MarketingContent.belongsTo(models['MarketingSchedule'], { foreignKey: 'schedule_id', targetKey: 'id', as: 'schedule', constraints: false });
+    MarketingContent.hasMany(models['MarketingContentScene'], { foreignKey: 'content_id', sourceKey: 'id', as: 'scenes', constraints: false });
     MarketingContent.hasMany(models['MarketingPublication'], {
       foreignKey: 'content_id',
       sourceKey: 'id',
@@ -217,6 +254,41 @@ MarketingContent.init(
     },
     duration_sec: {
       type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    story_template: {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+      defaultValue: null,
+    },
+    consistency_guide: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
+    },
+    with_text_overlay: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
+    with_music: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
+    music_prompt: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      defaultValue: null,
+    },
+    music_file_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    music_url: {
+      type: DataTypes.TEXT,
       allowNull: true,
       defaultValue: null,
     },
