@@ -60,9 +60,9 @@ export const findSocialAccountWithTokens = async (id: string, t?: Transaction) =
   });
 };
 
-// akun yang sama di platform yang sama (belum dihapus) milik owner ini, kecuali id tertentu (untuk update)
+// akun yang sama di platform yang sama (belum dihapus) milik cabang ini, kecuali id tertentu (untuk update)
 export const findDuplicateSocialAccount = async (
-  owner_id: string,
+  company_id: string | null,
   platform_id: string,
   external_id: string,
   excludeId: string | null,
@@ -70,7 +70,7 @@ export const findDuplicateSocialAccount = async (
 ) => {
   return MarketingSocialAccount.findOne({
     where: {
-      owner_id,
+      company_id,
       platform_id,
       external_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),

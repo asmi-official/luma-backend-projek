@@ -30,6 +30,7 @@ export interface RegenerateContentInput {
 }
 
 export interface ContentListQuery {
+  company_id?: string; // kosong = semua cabang yang boleh dibuka
   status?: string;
   schedule_id?: string;
   platform_id?: string;

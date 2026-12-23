@@ -21,6 +21,7 @@ export interface MarketingAssetAttributes {
   thumbnail_url: string | null;
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -44,6 +45,7 @@ class MarketingAsset extends Model<MarketingAssetAttributes, MarketingAssetCreat
   declare thumbnail_url: string | null;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -129,6 +131,10 @@ MarketingAsset.init(
         notNull: { msg: 'Owner ID wajib diisi' },
       },
     },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+    },
     created_by: {
       type: DataTypes.STRING(255),
       allowNull: false,
@@ -157,7 +163,10 @@ MarketingAsset.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
-    indexes: [{ name: 'mkt_asset_owner_folder_idx', fields: ['owner_id', 'folder_id', 'created_at'] }],
+    indexes: [
+      { name: 'mkt_asset_owner_folder_idx', fields: ['owner_id', 'folder_id', 'created_at'] },
+      { name: 'mkt_asset_company_folder_idx', fields: ['company_id', 'folder_id', 'created_at'] },
+    ],
   }
 );
 

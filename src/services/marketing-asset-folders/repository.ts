@@ -1,14 +1,14 @@
-import { Op, Transaction, fn, col, literal, where as sqlWhere } from 'sequelize';
+import { Op, Transaction, WhereOptions, fn, col, literal, where as sqlWhere } from 'sequelize';
 import MarketingAssetFolder, { MarketingAssetFolderCreationAttributes } from './model';
 
 export const createAssetFolder = async (data: MarketingAssetFolderCreationAttributes, t?: Transaction) => {
   return MarketingAssetFolder.create(data, { transaction: t });
 };
 
-// semua folder bisnis, urut nama, beserta jumlah aset aktif di dalamnya
-export const findAssetFoldersByOwner = async (owner_id: string, t?: Transaction) => {
+// folder sesuai filter, urut nama, beserta jumlah aset aktif di dalamnya
+export const findAllAssetFolders = async (where: WhereOptions, t?: Transaction) => {
   return MarketingAssetFolder.findAll({
-    where: { owner_id },
+    where,
     attributes: {
       include: [
         [
@@ -28,11 +28,11 @@ export const findAssetFolderById = async (id: string, t?: Transaction) => {
   return MarketingAssetFolder.findByPk(id, { transaction: t });
 };
 
-// nama folder yang sama (tanpa beda huruf besar/kecil) dalam satu bisnis, kecuali id tertentu (untuk update)
-export const findAssetFolderByName = async (name: string, owner_id: string, t?: Transaction, excludeId?: string) => {
+// nama folder yang sama (tanpa beda huruf besar/kecil) dalam satu cabang, kecuali id tertentu (untuk update)
+export const findAssetFolderByName = async (name: string, company_id: string | null, t?: Transaction, excludeId?: string) => {
   return MarketingAssetFolder.findOne({
     where: {
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
       [Op.and]: [sqlWhere(fn('lower', col('name')), name.trim().toLowerCase())],
     },

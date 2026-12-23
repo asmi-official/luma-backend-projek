@@ -49,8 +49,8 @@ export const updatePublication = async (id: string, data: Partial<MarketingPubli
 export const createPublicationIfMissing = async (data: MarketingPublicationCreationAttributes, t?: Transaction): Promise<boolean> => {
   const rows = await sequelize.query<{ id: string }>(
     `INSERT INTO marketing_publications
-       (id, schedule_id, content_id, social_account_id, scheduled_at, status, user_id, owner_id, created_by, updated_by, created_at, updated_at)
-     VALUES (gen_random_uuid(), :schedule_id, :content_id, :social_account_id, :scheduled_at, 'pending', :user_id, :owner_id, :created_by, :created_by, now(), now())
+       (id, schedule_id, content_id, social_account_id, scheduled_at, status, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+     VALUES (gen_random_uuid(), :schedule_id, :content_id, :social_account_id, :scheduled_at, 'pending', :user_id, :owner_id, :company_id, :created_by, :created_by, now(), now())
      ON CONFLICT (schedule_id, social_account_id, scheduled_at) WHERE status <> 'cancelled' AND deleted_at IS NULL DO NOTHING
      RETURNING id`,
     {
@@ -61,6 +61,7 @@ export const createPublicationIfMissing = async (data: MarketingPublicationCreat
         scheduled_at: data.scheduled_at,
         user_id: data.user_id,
         owner_id: data.owner_id,
+        company_id: data.company_id,
         created_by: data.created_by,
       },
       type: QueryTypes.SELECT,

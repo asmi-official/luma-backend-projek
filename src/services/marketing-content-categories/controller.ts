@@ -13,9 +13,7 @@ import { handleError } from '../../utils/app-error';
 export const getContentCategories = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const { rows, can_manage } = await getContentCategoriesService({ user_id, role, email }, t);
+    const { rows, can_manage } = await getContentCategoriesService(req.user!, (req.query as { company_id?: string }).company_id, t);
 
     await t.commit();
     res.status(200).json({ status: 'success', message: 'Berhasil mengambil data kategori konten', data: rows, can_manage });
@@ -28,9 +26,7 @@ export const getContentCategories = async (req: Request, res: Response): Promise
 export const createContentCategory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createContentCategoryService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await createContentCategoryService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Kategori berhasil dibuat');
@@ -43,9 +39,7 @@ export const createContentCategory = async (req: Request, res: Response): Promis
 export const updateContentCategory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateContentCategoryService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateContentCategoryService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Kategori berhasil diupdate');
@@ -58,9 +52,7 @@ export const updateContentCategory = async (req: Request, res: Response): Promis
 export const deleteContentCategory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteContentCategoryService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteContentCategoryService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Kategori berhasil dihapus');

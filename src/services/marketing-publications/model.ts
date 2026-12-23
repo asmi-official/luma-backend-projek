@@ -28,6 +28,7 @@ export interface MarketingPublicationAttributes {
   published_at: Date | null;
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -69,6 +70,7 @@ class MarketingPublication
   declare published_at: Date | null;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -154,6 +156,10 @@ MarketingPublication.init(
     owner_id: {
       type: DataTypes.UUID,
       allowNull: false,
+    },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
     },
     created_by: {
       type: DataTypes.STRING(255),

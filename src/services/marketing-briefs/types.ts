@@ -1,5 +1,6 @@
 // body JSON. Daftar (hashtags, brand_colors) dikirim sebagai array string
 export interface CreateBriefInput {
+  company_id?: string; // cabang pemilik, default Pusat; tidak bisa diubah
   brand_name?: string;
   description?: string | null;
   target_audience?: string | null;

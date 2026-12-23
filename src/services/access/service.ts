@@ -90,6 +90,22 @@ export const branchCondition = async (requester: Requester, column: string, t?: 
   return branchIds ? { [column]: { [Op.in]: branchIds } } : {};
 };
 
+/**
+ * Kondisi query daftar milik satu usaha: cabang yang diminta (company_id), atau semua cabang yang boleh
+ * dikelola peminta kalau tidak diisi.
+ */
+export const branchScope = async (
+  requester: Requester,
+  owner_id: string,
+  company_id: string | null | undefined,
+  t: Transaction
+): Promise<WhereOptions> => {
+  if (!company_id) return { owner_id, ...(await branchCondition(requester, 'company_id', t)) };
+  assertUuid(company_id, 'company_id', 'Cabang');
+  await assertBranchAccess(requester, company_id, t);
+  return { owner_id, company_id };
+};
+
 /** Data cabang lain diperlakukan seperti tidak ada, sama seperti data usaha lain. */
 export const assertBranchAccess = async (
   requester: Requester,
@@ -124,7 +140,7 @@ export const resolveBranch = async (
   return company;
 };
 
-/** Produk, promo, dan kategori tetap di cabang tempat dibuat, karena saling terhubung di cabang itu. */
+/** Produk, promo, kategori, dan data Pemasaran tetap di cabang tempat dibuat, karena saling terhubung di cabang itu. */
 export const assertSameBranch = (current: string | null, input: string | null | undefined): void => {
   if (input && input !== current) {
     throw new BadRequestError('Validasi gagal', [{ field: 'company_id', message: 'Cabang tidak dapat diubah setelah dibuat' }]);

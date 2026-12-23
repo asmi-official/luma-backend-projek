@@ -9,10 +9,9 @@ import type { PublicationListQuery } from './types';
 export const getPublications = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-    const { from, to, schedule_id, status } = req.query as PublicationListQuery;
+    const { from, to, schedule_id, status, company_id } = req.query as PublicationListQuery;
 
-    const result = await getPublicationsService({ user_id, role }, { from, to, schedule_id, status }, t);
+    const result = await getPublicationsService(req.user!, { from, to, schedule_id, status, company_id }, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil jadwal tayang');
@@ -25,9 +24,7 @@ export const getPublications = async (req: Request, res: Response): Promise<void
 export const retryPublication = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await retryPublicationService(req.params['id'] as string, { user_id, role, email }, t);
+    const result = await retryPublicationService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Tayang dijadwalkan ulang');
@@ -40,9 +37,7 @@ export const retryPublication = async (req: Request, res: Response): Promise<voi
 export const cancelPublication = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await cancelPublicationService(req.params['id'] as string, { user_id, role, email }, t);
+    const result = await cancelPublicationService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Tayang dibatalkan');
@@ -55,9 +50,7 @@ export const cancelPublication = async (req: Request, res: Response): Promise<vo
 export const markPublished = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await markPublishedService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await markPublishedService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Tayang ditandai sudah tayang');
@@ -71,10 +64,9 @@ export const markPublished = async (req: Request, res: Response): Promise<void> 
 export const deletePublications = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
     const ids = req.params['id'] ? [req.params['id']] : (req.body ?? {}).ids;
 
-    const deleted = await deletePublicationsService(ids, { user_id, role, email }, t);
+    const deleted = await deletePublicationsService(ids, req.user!, t);
 
     await t.commit();
     sendSuccess(res, { deleted }, `${deleted} tayang dihapus`);

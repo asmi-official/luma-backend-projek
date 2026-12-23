@@ -11,7 +11,7 @@ import {
 import { SCHEDULE_REPEAT_TYPES, type MarketingScheduleCreationAttributes, type ScheduleRepeatType } from './model';
 import type MarketingSchedule from './model';
 import { nextOccurrence } from './occurrences';
-import { findBriefById } from '../marketing-briefs/repository';
+import { resolveUsableBrief } from '../marketing-briefs/service';
 import { resolveContentCategory } from '../marketing-content-categories/service';
 import { resolveReferenceAssetIds } from '../marketing-contents/service';
 import { parseMediaChoice } from '../marketing-contents/formats';
@@ -19,6 +19,7 @@ import { findContentById, deleteContent } from '../marketing-contents/repository
 import { removeUpcomingPublications, countActivePublicationsForContent } from '../marketing-publications/repository';
 import { resolvePostingAccounts } from '../marketing-publications/service';
 import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, branchScope } from '../access/service';
 import { BadRequestError, NotFoundError } from '../../utils/app-error';
 import type { Requester, ScheduleInput } from './types';
 
@@ -56,21 +57,17 @@ const parseDays = (value: unknown): number[] => {
   return days;
 };
 
-const parseSchedule = async (input: ScheduleInput, owner_id: string, requester: Requester, t: Transaction) => {
+// cabang jadwal mengikuti brief-nya; akun, kategori, dan referensi harus dari cabang yang sama
+const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Transaction, current?: MarketingSchedule) => {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name) throw invalid('name', 'Nama jadwal wajib diisi');
   if (name.length > 150) throw invalid('name', 'Maksimal 150 karakter');
 
-  if (typeof input.brief_id !== 'string' || !input.brief_id.trim()) throw invalid('brief_id', 'Brief wajib dipilih');
-  const brief = await findBriefById(input.brief_id.trim(), t);
-  if (!brief || brief.owner_id !== owner_id) throw invalid('brief_id', 'Brief tidak ditemukan');
-  if (!brief.is_active) throw invalid('brief_id', `Brief ${brief.brand_name} sedang nonaktif`);
-  // tanpa warna brand, AI cenderung meniru warna gambar referensi
-  if (brief.brand_colors.length === 0) {
-    throw invalid('brief_id', `Isi Warna Brand di brief ${brief.brand_name} dulu: gambar AI memakai warna itu`);
-  }
+  const brief = await resolveUsableBrief(input.brief_id, requester, t);
+  const { owner_id, company_id } = brief;
+  if (current && current.company_id !== company_id) throw invalid('brief_id', 'Brief ini milik cabang lain');
 
-  const category = await resolveContentCategory(input, owner_id, requester, t);
+  const category = await resolveContentCategory(input, { owner_id, company_id }, requester, t);
 
   const theme = typeof input.theme === 'string' ? input.theme.trim() : '';
   if (theme.length > MAX_THEME_LENGTH) throw invalid('theme', `Maksimal ${MAX_THEME_LENGTH} karakter`);
@@ -102,14 +99,16 @@ const parseSchedule = async (input: ScheduleInput, owner_id: string, requester: 
     throw invalid('start_date', 'Semua jam tayang jadwal ini sudah lewat, pilih tanggal atau jam yang akan datang');
   }
 
-  const accountIds = (await resolvePostingAccounts(input.account_ids, owner_id, t)).map((account) => account.id);
-  const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, owner_id, t);
-  return { fields, accountIds, referenceIds };
+  const accountIds = (await resolvePostingAccounts(input.account_ids, company_id, t)).map((account) => account.id);
+  const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, company_id, t);
+  return { owner_id, company_id, fields, accountIds, referenceIds };
 };
 
-const getOwnedSchedule = async (id: string, owner_id: string, t: Transaction) => {
+const getOwnedSchedule = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
+  const { owner_id } = await resolveOwnerId(requester, t);
   const schedule = await findScheduleById(id, t);
   if (!schedule || schedule.owner_id !== owner_id) throw new NotFoundError('Jadwal tidak ditemukan');
+  await assertBranchAccess(requester, schedule.company_id, t, 'Jadwal tidak ditemukan');
   return schedule;
 };
 
@@ -135,11 +134,10 @@ const cancelUpcoming = async (schedule_id: string, updated_by: string, t: Transa
 };
 
 export const createScheduleService = async (input: ScheduleInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const { fields, accountIds, referenceIds } = await parseSchedule(input, owner_id, requester, t);
+  const { owner_id, company_id, fields, accountIds, referenceIds } = await parseSchedule(input, requester, t);
 
   const schedule = await createSchedule(
-    { ...fields, user_id: requester.user_id, owner_id, created_by: requester.email, updated_by: requester.email } as MarketingScheduleCreationAttributes,
+    { ...fields, user_id: requester.user_id, owner_id, company_id, created_by: requester.email, updated_by: requester.email } as MarketingScheduleCreationAttributes,
     t
   );
   await replaceScheduleAccounts(schedule.id, accountIds, requester.email, t);
@@ -155,12 +153,13 @@ export const getAllSchedulesService = async (
   page: number,
   limit: number,
   t: Transaction,
-  search?: string
+  search?: string,
+  company_id?: string
 ) => {
   const { owner_id } = await resolveOwnerId(requester, t);
   const keyword = search?.trim();
   const { rows, count } = await findAllSchedules(
-    { ...where, owner_id, ...(keyword && { name: { [Op.iLike]: `%${keyword}%` } }) },
+    { ...where, ...(await branchScope(requester, owner_id, company_id, t)), ...(keyword && { name: { [Op.iLike]: `%${keyword}%` } }) },
     order,
     page,
     limit,
@@ -170,14 +169,12 @@ export const getAllSchedulesService = async (
 };
 
 export const getScheduleByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  return withNextPublish(await getOwnedSchedule(id, owner_id, t));
+  return withNextPublish(await getOwnedSchedule(id, requester, t));
 };
 
 export const updateScheduleService = async (id: string, input: ScheduleInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedSchedule(id, owner_id, t);
-  const { fields, accountIds, referenceIds } = await parseSchedule(input, owner_id, requester, t);
+  const schedule = await getOwnedSchedule(id, requester, t);
+  const { fields, accountIds, referenceIds } = await parseSchedule(input, requester, t, schedule);
 
   await updateSchedule(id, { ...fields, updated_by: requester.email }, t);
   await replaceScheduleAccounts(id, accountIds, requester.email, t);
@@ -189,8 +186,7 @@ export const updateScheduleService = async (id: string, input: ScheduleInput, re
 
 // hentikan / jalankan lagi tanpa mengirim ulang seluruh isi jadwal
 export const setScheduleActiveService = async (id: string, is_active: boolean, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const schedule = await getOwnedSchedule(id, owner_id, t);
+  const schedule = await getOwnedSchedule(id, requester, t);
   if (is_active && !nextOccurrence(schedule)) {
     throw invalid('is_active', 'Semua jam tayang jadwal ini sudah lewat, ubah tanggal atau jamnya dulu');
   }
@@ -200,8 +196,7 @@ export const setScheduleActiveService = async (id: string, is_active: boolean, r
 };
 
 export const deleteScheduleService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedSchedule(id, owner_id, t);
+  await getOwnedSchedule(id, requester, t);
   await cancelUpcoming(id, requester.email, t);
   await deleteSchedule(id, requester.email, t);
 };

@@ -87,10 +87,10 @@ export const findContentById = async (id: string, t?: Transaction) => {
   return MarketingContent.findByPk(id, { include: includeDetail, transaction: t });
 };
 
-// jumlah konten per status untuk seluruh konten bisnis (tidak ikut filter)
-export const countContentsByStatus = async (owner_id: string, t?: Transaction) => {
+// jumlah konten per status untuk seluruh konten cabang itu (tidak ikut filter)
+export const countContentsByStatus = async (where: WhereOptions, t?: Transaction) => {
   const rows = (await MarketingContent.findAll({
-    where: { owner_id },
+    where,
     attributes: ['status', [fn('count', col('id')), 'total']],
     group: ['status'],
     raw: true,

@@ -26,6 +26,7 @@ export interface MarketingScheduleAttributes {
   is_active: boolean;
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -63,6 +64,7 @@ class MarketingSchedule
   declare is_active: boolean;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -185,6 +187,10 @@ MarketingSchedule.init(
     owner_id: {
       type: DataTypes.UUID,
       allowNull: false,
+    },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
     },
     created_by: {
       type: DataTypes.STRING(255),

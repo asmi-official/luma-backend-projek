@@ -19,9 +19,7 @@ import type { AssetListQuery } from './types';
 export const getAssetFolders = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getAssetFoldersService({ user_id, role }, t);
+    const result = await getAssetFoldersService(req.user!, (req.query as { company_id?: string }).company_id, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil data folder');
@@ -34,9 +32,7 @@ export const getAssetFolders = async (req: Request, res: Response): Promise<void
 export const createAssetFolder = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createAssetFolderService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await createAssetFolderService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Folder berhasil dibuat');
@@ -49,9 +45,7 @@ export const createAssetFolder = async (req: Request, res: Response): Promise<vo
 export const updateAssetFolder = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateAssetFolderService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateAssetFolderService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Folder berhasil diupdate');
@@ -64,9 +58,7 @@ export const updateAssetFolder = async (req: Request, res: Response): Promise<vo
 export const deleteAssetFolder = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteAssetFolderService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteAssetFolderService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Folder berhasil dihapus');
@@ -81,11 +73,10 @@ export const deleteAssetFolder = async (req: Request, res: Response): Promise<vo
 export const getAssets = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
-    const { folder_id, media_type, search } = req.query as AssetListQuery;
+    const { folder_id, media_type, search, company_id } = req.query as AssetListQuery;
 
-    const { rows, count } = await getAssetsService({ user_id, role }, { folder_id, media_type, search }, page, limit, t);
+    const { rows, count } = await getAssetsService(req.user!, { folder_id, media_type, search, company_id }, page, limit, t);
 
     await t.commit();
     sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil data aset');
@@ -99,10 +90,9 @@ export const getAssets = async (req: Request, res: Response): Promise<void> => {
 export const createAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
     const files = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>;
 
-    const result = await createAssetService(req.body ?? {}, { user_id, role, email }, t, files['file']?.[0], files['thumbnail']?.[0]);
+    const result = await createAssetService(req.body ?? {}, req.user!, t, files['file']?.[0], files['thumbnail']?.[0]);
 
     await t.commit();
     sendCreated(res, result, 'Aset berhasil diunggah');
@@ -115,9 +105,7 @@ export const createAsset = async (req: Request, res: Response): Promise<void> =>
 export const updateAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateAssetService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateAssetService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Aset berhasil diupdate');
@@ -130,9 +118,7 @@ export const updateAsset = async (req: Request, res: Response): Promise<void> =>
 export const deleteAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteAssetService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteAssetService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Aset berhasil dihapus');

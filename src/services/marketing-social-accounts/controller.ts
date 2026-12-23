@@ -51,9 +51,7 @@ const buildSocialAccountQueryOptions = (req: Request) => {
 export const createSocialAccount = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createSocialAccountService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await createSocialAccountService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Akun sosial media berhasil dihubungkan');
@@ -66,19 +64,19 @@ export const createSocialAccount = async (req: Request, res: Response): Promise<
 export const getAllSocialAccounts = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildSocialAccountQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
-    const { search } = req.query as { search?: string };
+    const { search, company_id } = req.query as { search?: string; company_id?: string };
 
     const { rows, count, count_by_platform, count_needs_attention } = await getAllSocialAccountsService(
-      { user_id, role },
+      req.user!,
       where,
       order,
       page,
       limit,
       t,
-      search
+      search,
+      company_id
     );
 
     await t.commit();
@@ -95,9 +93,7 @@ export const getAllSocialAccounts = async (req: Request, res: Response): Promise
 export const getSocialAccountById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getSocialAccountByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getSocialAccountByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail akun sosial media');
@@ -110,9 +106,7 @@ export const getSocialAccountById = async (req: Request, res: Response): Promise
 export const updateSocialAccount = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateSocialAccountService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateSocialAccountService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Akun sosial media berhasil diupdate');
@@ -125,9 +119,7 @@ export const updateSocialAccount = async (req: Request, res: Response): Promise<
 export const deleteSocialAccount = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteSocialAccountService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteSocialAccountService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Akun sosial media berhasil diputuskan');
@@ -141,9 +133,7 @@ export const deleteSocialAccount = async (req: Request, res: Response): Promise<
 export const checkSocialAccount = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const { account, connected } = await checkSocialAccountService(req.params['id'] as string, { user_id, role, email }, t);
+    const { account, connected } = await checkSocialAccountService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(
@@ -174,9 +164,12 @@ export const getSocialPlatforms = async (_req: Request, res: Response): Promise<
 export const startSocialOAuth = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await startSocialOAuthService(req.params['platform_id'] as string, { user_id, role, email }, t);
+    const result = await startSocialOAuthService(
+      req.params['platform_id'] as string,
+      (req.query as { company_id?: string }).company_id,
+      req.user!,
+      t
+    );
 
     await t.commit();
     sendSuccess(res, result, 'Link login berhasil dibuat');

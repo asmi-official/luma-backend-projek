@@ -3,6 +3,7 @@ import type { PublishMode } from './model';
 // api    → access_token wajib, koneksi dites ke platform sebelum disimpan
 // manual → tanpa token, account_name wajib (konten disiapkan lalu diunggah sendiri)
 export interface CreateSocialAccountInput {
+  company_id?: string; // cabang pemilik, default Pusat; tidak bisa diubah
   platform_id: string;
   publish_mode?: PublishMode;
   access_token?: string;
@@ -16,6 +17,7 @@ export interface CreateSocialAccountInput {
 
 // semua opsional. Token yang dikirim kosong/undefined berarti "jangan ubah", bukan "kosongkan"
 export interface UpdateSocialAccountInput {
+  company_id?: string; // tidak bisa diubah
   publish_mode?: PublishMode;
   access_token?: string;
   refresh_token?: string;
