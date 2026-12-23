@@ -45,7 +45,7 @@ const findCategoryByName = async (name: string, owner_id: string, t?: Transactio
   });
 
 const assertCanManage = async (requester: Requester, owner_id: string, t: Transaction) => {
-  if (!(await hasMenuAccess(requester, owner_id, CONTENT_CATEGORY_MENU, t))) {
+  if (!(await hasMenuAccess(requester, CONTENT_CATEGORY_MENU, t))) {
     throw new ForbiddenError(`Kamu tidak punya akses menu ${CONTENT_CATEGORY_MENU} untuk membuat atau mengubah kategori`);
   }
 };
@@ -90,7 +90,7 @@ export const getContentCategoriesService = async (requester: Requester, t: Trans
       ],
       transaction: t,
     }),
-    hasMenuAccess(requester, owner_id, CONTENT_CATEGORY_MENU, t),
+    hasMenuAccess(requester, CONTENT_CATEGORY_MENU, t),
   ]);
 
   return {
@@ -173,7 +173,7 @@ export const resolveContentCategory = async (
     return existing;
   }
 
-  if (!(await hasMenuAccess(requester, owner_id, CONTENT_CATEGORY_MENU, t))) {
+  if (!(await hasMenuAccess(requester, CONTENT_CATEGORY_MENU, t))) {
     throw invalid('category_id', `Kategori "${name}" belum ada. Pilih dari daftar, atau minta akses menu ${CONTENT_CATEGORY_MENU}.`);
   }
   return createCategory(name, null, owner_id, requester, t);

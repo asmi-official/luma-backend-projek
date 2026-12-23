@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import multer from 'multer';
 import { getAssets, createAsset, updateAsset, deleteAsset } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { MARKETING_MENUS, requireMenu } from '../../middlewares/require-menu';
 import { mediaUpload } from '../../config/multer';
 import { sendBadRequest } from '../../utils/api-response';
 
@@ -25,6 +26,7 @@ const uploadMedia = (req: Request, res: Response, next: NextFunction) => {
 };
 
 router.use(authenticate);
+router.use(requireMenu({ read: MARKETING_MENUS, write: ['Pustaka Aset'] }));
 
 router.get('/', getAssets);
 router.post('/', uploadMedia, createAsset);

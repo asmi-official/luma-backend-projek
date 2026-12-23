@@ -7,6 +7,7 @@ import {
   updateInventory,
   deleteInventory,
 } from './repository';
+import { assertBranchAccess, branchCondition } from '../access/service';
 import { resolveOwnerId } from '../products/service';
 import { findProductById } from '../products/repository';
 import { findCompanyById } from '../company/repository';
@@ -38,6 +39,7 @@ const assertOwnedRefs = async (
   product_id: string,
   company_id: string,
   owner_id: string,
+  requester: { user_id: string; role: string },
   t: Transaction
 ): Promise<void> => {
   const product = await findProductById(product_id, t);
@@ -49,6 +51,7 @@ const assertOwnedRefs = async (
   if (!company || company.owner_id !== owner_id) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
+  await assertBranchAccess(requester, company_id, t);
 };
 
 export const createInventoryService = async (
@@ -70,7 +73,7 @@ export const createInventoryService = async (
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
 
   const { owner_id } = await resolveOwnerId(requester, t);
-  await assertOwnedRefs(input.product_id, input.company_id, owner_id, t);
+  await assertOwnedRefs(input.product_id, input.company_id, owner_id, requester, t);
 
   const created = await createInventory(
     {
@@ -114,6 +117,7 @@ export const getAllInventoriesService = async (
     // stok masuk punya daftarnya sendiri (batch-service)
     [Op.and]: [
       { product_id: { [Op.ne]: null } },
+      await branchCondition(requester, 'company_id', t),
       ...(keyword ? [
         {
           [Op.or]: [
@@ -152,6 +156,7 @@ export const getInventoryByIdService = async (
   if (!inventory || inventory.owner_id !== owner_id || !inventory.product_id) {
     throw new NotFoundError('Data inventory tidak ditemukan');
   }
+  await assertBranchAccess(requester, inventory.company_id, t, 'Data inventory tidak ditemukan');
 
   return inventory;
 };
@@ -180,7 +185,7 @@ export const updateInventoryService = async (
   const effectiveCompanyId = input.company_id ?? inventory.company_id;
 
   if (input.product_id || input.company_id) {
-    await assertOwnedRefs(effectiveProductId, effectiveCompanyId, owner_id, t);
+    await assertOwnedRefs(effectiveProductId, effectiveCompanyId, owner_id, requester, t);
   }
 
   // field diambil eksplisit, tidak pakai ...input, supaya kolom kepemilikan

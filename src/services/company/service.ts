@@ -18,6 +18,7 @@ import {
   updateUser,
 } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
+import { assertBranchAccess, assertNotOwnerRole, branchCondition } from '../access/service';
 import type { UserCreationAttributes } from '../users/model';
 import { hashPassword } from '../../utils/bcrypt';
 import {
@@ -115,9 +116,18 @@ export const updateCompanyService = async (
   return findCompanyById(id, t);
 };
 
-export const deleteCompanyService = async (id: string, deleted_by: string, t: Transaction) => {
+export const deleteCompanyService = async (
+  id: string,
+  deleted_by: string,
+  requester: { user_id: string; role: string },
+  t: Transaction
+) => {
   const company = await findCompanyById(id, t);
   if (!company) throw new NotFoundError('Company tidak ditemukan');
+
+  if (requester.role !== OWNER_ROLE || company.user_id !== requester.user_id) {
+    throw new ForbiddenError('Hanya owner pemilik company yang dapat menghapus data ini');
+  }
 
   await updateCompany(id, { deleted_by }, t);
   await deleteCompany(id, t);
@@ -170,6 +180,7 @@ const createCabangManager = async (
   if (!manager.phone?.trim()) errors.push({ field: 'manager.phone', message: 'Nomor telepon pengelola wajib diisi' });
 
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
+  assertNotOwnerRole(manager.role, 'manager.role');
 
   const existingEmail = await findUserByEmail(manager.email, t);
   if (existingEmail) {
@@ -273,7 +284,9 @@ export const getAllCabangsService = async (
   t: Transaction,
   search?: string
 ) => {
-  const owner_id = resolveCabangOwner(requester);
+  // karyawan hanya melihat cabang yang diizinkan owner untuknya
+  const owner_id = await resolveOwnerId(requester, t);
+  const branches = await branchCondition(requester, 'id', t);
 
   // semua company milik owner ikut (pusat + cabang).
   // kalau frontend hanya mau cabang, kirim filter company_cabang = true
@@ -281,16 +294,17 @@ export const getAllCabangsService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [
+    [Op.and]: [
+      branches,
+      ...(keyword ? [
         {
           [Op.or]: [
             { company_name: { [Op.iLike]: '%' + keyword + '%' } },
             { company_code: { [Op.iLike]: '%' + keyword + '%' } },
           ],
         },
-      ],
-    }),
+      ] : []),
+    ],
   };
 
   return findAllCabangs(effectiveWhere, order, page, limit, t);
@@ -301,13 +315,14 @@ export const getCabangByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const owner_id = resolveCabangOwner(requester);
+  const owner_id = await resolveOwnerId(requester, t);
   const cabang = await findCompanyById(id, t);
 
   // pusat maupun cabang sama-sama bisa dibuka, asal milik owner yang sama
   if (!cabang || cabang.owner_id !== owner_id) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
+  await assertBranchAccess(requester, id, t);
 
   // akun pengelola ikut dikembalikan supaya halaman Ubah Cabang bisa
   // menampilkan username/nama/email yang sedang terpasang.
@@ -337,6 +352,8 @@ const upsertCabangManager = async (
   if (!existing) {
     return createCabangManager(input as CabangManagerInput, company_id, owner_id, t);
   }
+
+  assertNotOwnerRole(input.role, 'manager.role');
 
   // email/username/phone unik, jadi bentrok dicek dulu supaya pesannya jelas
   const email = input.email?.trim();
@@ -436,6 +453,7 @@ export const deleteCabangService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction
 ) => {
+  resolveCabangOwner(requester);
   await getCabangByIdService(id, requester, t);
 
   await updateCompany(id, { deleted_by: requester.email }, t);

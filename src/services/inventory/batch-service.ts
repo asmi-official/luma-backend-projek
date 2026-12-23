@@ -1,6 +1,7 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
 import { createBatch, findAllBatches, findBatch, syncBatchItems } from './batch-repository';
 import { deleteInventory, updateInventory } from './repository';
+import { assertBranchAccess, branchCondition } from '../access/service';
 import { resolveOwnerId } from '../products/service';
 import { findProductsByIds } from '../products/repository';
 import { findCompanyById } from '../company/repository';
@@ -94,6 +95,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
   const { owner_id } = await resolveOwnerId(requester, t);
   const company = await findCompanyById(company_id, t);
   if (!company || company.owner_id !== owner_id) throw new NotFoundError('Cabang tidak ditemukan');
+  await assertBranchAccess(requester, company_id, t);
   if (!(await findUnits([unit_id], t)).has(unit_id)) throw invalid('unit_id', 'Satuan tidak ditemukan');
 
   const created = await createBatch(
@@ -130,10 +132,11 @@ export const getAllBatchesService = async (
   search?: string
 ) => {
   const { owner_id } = await resolveOwnerId(requester, t);
+  const branches = await branchCondition(requester, 'company_id', t);
   const keyword = search?.trim();
 
   return findAllBatches(
-    { ...where, owner_id, [Op.and]: [IS_BATCH, ...(keyword ? [{ name: { [Op.iLike]: `%${keyword}%` } }] : [])] },
+    { ...where, owner_id, [Op.and]: [IS_BATCH, branches, ...(keyword ? [{ name: { [Op.iLike]: `%${keyword}%` } }] : [])] },
     order,
     page,
     limit,
@@ -149,6 +152,7 @@ export const getBatchByIdService = async (
   const { owner_id } = await resolveOwnerId(requester, t);
   const batch = await findBatch({ id: assertUuid(id, 'id', 'ID'), owner_id, ...IS_BATCH }, t);
   if (!batch) throw new NotFoundError('Stok masuk tidak ditemukan');
+  await assertBranchAccess(requester, batch.company_id, t, 'Stok masuk tidak ditemukan');
 
   return batch;
 };

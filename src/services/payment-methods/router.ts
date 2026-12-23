@@ -7,10 +7,12 @@ import {
   deletePaymentMethod,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireMenu({ read: 'any', write: ['Metode Pembayaran'] }));
 
 router.post('/', createPaymentMethod);
 router.get('/', getAllPaymentMethods);

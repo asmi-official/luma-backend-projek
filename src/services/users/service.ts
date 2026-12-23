@@ -5,6 +5,7 @@ import { findUserByEmail, findUserByUsername, findUserByPhone, findUserById, cre
 import { OWNER_ROLE } from './model';
 import { ConflictError, UnauthorizedError, BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { RegisterInput, LoginInput, CreateEmployeeInput, UpdateProfileInput } from './types';
+import { assertNotOwnerRole } from '../access/service';
 import { createCompanyService } from '../company/service';
 import { findCompanyById, findCompanyByUserId } from '../company/repository';
 import { uploadDocumentService, updateDocumentService } from '../documents/service';
@@ -115,6 +116,8 @@ export const createEmployeeService = async (
     throw new ForbiddenError('Hanya owner yang dapat membuat user karyawan');
   }
 
+  assertNotOwnerRole(input.role, 'role');
+
   const company = await findCompanyById(input.company_id, t);
   if (!company) throw new NotFoundError('Company tidak ditemukan');
 
@@ -217,8 +220,10 @@ export const updateProfileService = async (
     photo_url = doc.file_url;
   }
 
+  // field diambil eksplisit supaya role, company_id, dan header_id tidak bisa diubah lewat profil sendiri
   await updateUser(userId, {
-    ...input,
+    ...(input.full_name !== undefined && { full_name: input.full_name }),
+    ...(input.phone !== undefined && { phone: input.phone }),
     photo_id,
     photo_url,
   }, t);
@@ -249,6 +254,10 @@ export const deleteEmployeeService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
+  if (requester.role !== OWNER_ROLE) {
+    throw new ForbiddenError('Hanya owner yang dapat menghapus user karyawan');
+  }
+
   const employee = await findUserById(id, t);
   if (!employee) throw new NotFoundError('User tidak ditemukan');
 

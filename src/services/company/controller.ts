@@ -113,9 +113,9 @@ export const updateCompany = async (req: Request, res: Response): Promise<void> 
 export const deleteCompany = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email } = req.user!;
+    const { email, user_id, role } = req.user!;
 
-    await deleteCompanyService(req.params['id'] as string, email, t);
+    await deleteCompanyService(req.params['id'] as string, email, { user_id, role }, t);
 
     await t.commit();
     sendSuccess(res, null, 'Company berhasil dihapus');

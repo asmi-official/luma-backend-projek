@@ -161,11 +161,12 @@ export const getFlexParamsByHeaderId = async (req: Request, res: Response): Prom
 export const updateFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email } = req.user!;
+    const { email, user_id, role } = req.user!;
 
     const result = await updateFlexParamService(
       req.params['id'] as string,
       { ...req.body, updated_by: email },
+      { user_id, role },
       t,
       req.file
     );
@@ -181,9 +182,9 @@ export const updateFlexParam = async (req: Request, res: Response): Promise<void
 export const deleteFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email } = req.user!;
+    const { email, user_id, role } = req.user!;
 
-    await deleteFlexParamService(req.params['id'] as string, email, t);
+    await deleteFlexParamService(req.params['id'] as string, email, { user_id, role }, t);
 
     await t.commit();
     sendSuccess(res, null, 'Flex param berhasil dihapus');
