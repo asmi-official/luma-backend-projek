@@ -415,7 +415,7 @@ Perilaku:
 
 - Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
 - `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
-- `items` disimpan di `inventory_items` dan bersifat **sync penuh**. `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
+- `items` disimpan di `inventory_items` dan bersifat **sync penuh**: produk di luar daftar baru dilepas (soft delete, `deleted_by` terisi). `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
 - Order belum memotong `remaining_stock`
 
 ### Promos — `/api/promos`

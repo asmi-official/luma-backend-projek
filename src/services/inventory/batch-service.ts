@@ -1,5 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
-import { createBatch, findAllBatches, findBatch, replaceBatchItems } from './batch-repository';
+import { createBatch, findAllBatches, findBatch, syncBatchItems } from './batch-repository';
 import { deleteInventory, updateInventory } from './repository';
 import { resolveOwnerId } from '../products/service';
 import { findProductsByIds } from '../products/repository';
@@ -81,7 +81,7 @@ const syncItems = async (
     };
   });
 
-  await replaceBatchItems(inventory.id, rows, t);
+  await syncBatchItems(inventory.id, rows, email, t);
 };
 
 // setiap belanja selalu jadi baris baru, walau namanya sama: sisa yang lama tetap dipakai lebih dulu
@@ -187,6 +187,6 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
 
 export const deleteBatchService = async (id: string, requester: Requester, t: Transaction) => {
   await getBatchByIdService(id, requester, t);
-  await replaceBatchItems(id, [], t);
+  await syncBatchItems(id, [], requester.email, t);
   await deleteInventory(id, requester.email, t);
 };

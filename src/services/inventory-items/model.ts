@@ -14,9 +14,12 @@ export interface InventoryItemAttributes {
   created_by: string;
   updated_at?: Date;
   updated_by: string;
+  deleted_at?: Date | null;
+  deleted_by?: string | null;
 }
 
-export interface InventoryItemCreationAttributes extends Optional<InventoryItemAttributes, 'id'> {}
+export interface InventoryItemCreationAttributes
+  extends Optional<InventoryItemAttributes, 'id' | 'deleted_at' | 'deleted_by'> {}
 
 class InventoryItem
   extends Model<InventoryItemAttributes, InventoryItemCreationAttributes>
@@ -32,6 +35,8 @@ class InventoryItem
   declare created_by: string;
   declare updated_at: Date;
   declare updated_by: string;
+  declare deleted_at: Date | null;
+  declare deleted_by: string | null;
 
   static associate(models: Record<string, any>): void {
     InventoryItem.belongsTo(models['Inventory'], {
@@ -96,13 +101,20 @@ InventoryItem.init(
       type: DataTypes.STRING(255),
       allowNull: false,
     },
+    deleted_by: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      defaultValue: null,
+    },
   },
   {
     sequelize,
     tableName: 'inventory_items',
     underscored: true,
+    paranoid: true,
     createdAt: 'created_at',
     updatedAt: 'updated_at',
+    deletedAt: 'deleted_at',
   }
 );
 

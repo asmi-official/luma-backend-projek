@@ -176,8 +176,18 @@ describe('inventory terhubung dengan produk', () => {
     });
     const route = `/inventories/batches/${body.data.id}`;
 
+    // produk yang sama diperbarui di baris yang sama, bukan dihapus lalu dibuat ulang
+    const takaran = await call('PUT', route, { items: [{ product_id: nasi, quantity: 2, unit_id: unit('ons') }] });
+    assert.deepEqual(
+      takaran.body.data.items.map((item: any) => [item.id, item.quantity]),
+      [[body.data.items[0].id, 2]]
+    );
+
     const diubah = await call('PUT', route, { stock: 12.5, items: [] });
     assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items], [12.5, 12.5, []]);
+    // yang sudah dilepas bisa dihubungkan lagi
+    const kembali = await call('PUT', route, { items: [{ product_id: nasi, quantity: 3, unit_id: unit('ons') }] });
+    assert.deepEqual([kembali.status, kembali.body.data.items.length], [200, 1]);
     assert.equal((await call('PUT', route, { unit_id: unit('gram') })).status, 400);
   });
 

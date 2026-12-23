@@ -83,12 +83,32 @@ export const findBatch = async (where: WhereOptions, t: Transaction) => {
   return Inventory.findOne({ where, attributes: batchAttributes, include: batchInclude(), transaction: t });
 };
 
-// daftar yang dikirim jadi acuan penuh: hubungan lama dibuang lalu ditulis ulang
-export const replaceBatchItems = async (
+// daftar yang dikirim jadi acuan penuh: produk yang masih ada diperbarui, yang baru ditambah,
+// yang tidak disebut dihapus (soft delete) supaya tetap tercatat siapa yang membuat dan menghapusnya
+export const syncBatchItems = async (
   inventory_id: string,
   rows: InventoryItemCreationAttributes[],
+  email: string,
   t: Transaction
 ) => {
-  await InventoryItem.destroy({ where: { inventory_id }, transaction: t });
-  if (rows.length > 0) await InventoryItem.bulkCreate(rows, { transaction: t });
+  const existing = await InventoryItem.findAll({ where: { inventory_id }, transaction: t });
+  const rowsByProduct = new Map(rows.map((row) => [row.product_id, row]));
+
+  const removedIds = existing.filter((item) => !rowsByProduct.has(item.product_id)).map((item) => item.id);
+  if (removedIds.length > 0) {
+    // deleted_by diisi dulu karena destroy() hanya mengisi deleted_at
+    await InventoryItem.update({ deleted_by: email }, { where: { id: removedIds }, transaction: t });
+    await InventoryItem.destroy({ where: { id: removedIds }, transaction: t });
+  }
+
+  for (const item of existing) {
+    const row = rowsByProduct.get(item.product_id);
+    if (!row) continue;
+    rowsByProduct.delete(item.product_id);
+    if (item.quantity !== row.quantity || item.unit_id !== row.unit_id) {
+      await item.update({ quantity: row.quantity, unit_id: row.unit_id, updated_by: email }, { transaction: t });
+    }
+  }
+
+  if (rowsByProduct.size > 0) await InventoryItem.bulkCreate([...rowsByProduct.values()], { transaction: t });
 };

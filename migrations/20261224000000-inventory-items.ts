@@ -64,12 +64,15 @@ export const up: Migration = async ({ context }) => {
       owner_id      UUID NOT NULL,
       created_by    VARCHAR(255) NOT NULL,
       updated_by    VARCHAR(255) NOT NULL,
+      deleted_by    VARCHAR(255),
       created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      deleted_at    TIMESTAMPTZ
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS inventory_items_inventory_product_unique
-      ON inventory_items (inventory_id, product_id);
+      ON inventory_items (inventory_id, product_id)
+      WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS inventory_items_product_idx ON inventory_items (product_id);
   `);
 
