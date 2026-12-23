@@ -169,7 +169,7 @@ export const findPromosInPeriod = async (
   return Promo.findAll({
     where: {
       ...(owner_id && { owner_id }),
-      status: { [Op.ne]: 'Nonaktif' },
+      status: ['Aktif', 'Terjadwal'],
       start_date: { [Op.lte]: date },
       end_date: { [Op.gte]: date },
       ...(timeConditions.length > 0 && { [Op.and]: timeConditions }),
@@ -179,31 +179,15 @@ export const findPromosInPeriod = async (
   });
 };
 
-/**
- * Kebalikannya: promo yang SUDAH TIDAK berjalan pada tanggal tertentu —
- * entah karena belum mulai (start_date > date) atau sudah lewat (end_date < date).
- * Dipakai worker untuk menandai promo jadi `Terjadwal` / `Selesai`.
- *
- * `Nonaktif` juga dikecualikan, dengan alasan yang sama.
- */
-export const findPromosOutsidePeriod = async (
-  params: { date: string; owner_id?: string },
-  t?: Transaction,
-) => {
-  const { date, owner_id } = params;
-
-  return Promo.findAll({
-    where: {
-      ...(owner_id && { owner_id }),
-      status: { [Op.ne]: 'Nonaktif' },
-      [Op.or]: [
-        { start_date: { [Op.gt]: date } },
-        { end_date: { [Op.lt]: date } },
-      ],
-    },
-    order: [['start_date', 'ASC']],
+// id promo yang masih `Aktif` padahal end_date-nya sudah lewat, untuk ditandai `Selesai` oleh worker.
+// disaring di database, supaya riwayat promo semua usaha tidak ikut dimuat setiap worker berjalan
+export const findExpiredActivePromoIds = async (date: string, t?: Transaction): Promise<string[]> => {
+  const rows = await Promo.findAll({
+    where: { status: 'Aktif', end_date: { [Op.lt]: date } },
+    attributes: ['id'],
     transaction: t,
   });
+  return rows.map((row) => row.id);
 };
 
 export const findActivePromos = async (

@@ -7,7 +7,7 @@ import {
   countPromosByStatus,
   findActivePromos,
   findPromosInPeriod,
-  findPromosOutsidePeriod,
+  findExpiredActivePromoIds,
   bulkUpdatePromoStatus,
   updatePromo,
   toggleActivePromo,
@@ -573,12 +573,8 @@ export const syncPromoStatusService = async (
     .filter((promo) => promo.status === 'Aktif' && !runningIds.has(promo.id))
     .map((promo) => promo.id);
 
-  // promo di luar periode → yang Aktif & end_date-nya sudah lewat ditandai selesai.
-  // promo yang belum mulai (start_date > today) tidak termasuk di sini
-  const outsidePeriod = await findPromosOutsidePeriod({ date: today }, t);
-  const toFinish = outsidePeriod
-    .filter((promo) => promo.status === 'Aktif' && promo.end_date < today)
-    .map((promo) => promo.id);
+  // promo Aktif yang end_date-nya sudah lewat ditandai selesai
+  const toFinish = await findExpiredActivePromoIds(today, t);
 
   if (toActivate.length > 0) {
     await bulkUpdatePromoStatus(toActivate, 'Aktif', updated_by, t);
