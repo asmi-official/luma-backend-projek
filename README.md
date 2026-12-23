@@ -70,6 +70,9 @@ luma-backend-projek/
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
+│       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
+│       ├── feedback-status-histories/  # Riwayat perubahan status laporan
+│       ├── feedback-responses/         # Tanggapan tim Luma atas laporan
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
@@ -415,6 +418,26 @@ Aturan:
 - `start_date` tidak boleh mundur ke belakang, `end_date` tidak boleh sebelum `start_date`
 - Promo berstatus `Selesai` tidak bisa diupdate
 - Status tidak berpindah sendiri seiring waktu — ditangani worker terpisah
+
+### Bantuan & Masukan — `/api/feedbacks`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Kirim laporan (multipart, field lampiran: `attachment`) |
+| GET | `/` | Bearer | List + pagination/filter/sort/search + ringkasan per status |
+| GET | `/:id` | Bearer | Detail beserta `histories` (riwayat status) & `responses` (tanggapan) |
+
+Body POST: `type`, `title` (maks 150), `module` (maks 100), `details` (maks 2000), `attachment` (wajib; JPG/PNG/WEBP/PDF, maks 5MB).
+
+Tipe (`type`): `bug`, `technical`, `feature`, `other`.
+Status (`status`): `submitted` → `reviewing` → `in_progress` → `resolved` / `rejected`.
+
+- `feedback_number` digenerate otomatis lewat naming-series (`FB/2026/N2TW/0000001`)
+- Status awal selalu `submitted` dan langsung tercatat sebagai baris pertama `histories`
+- `reporter_name` & data lampiran (`attachment_*`) diisi server, bukan dari body
+- `?search=` mencari di `feedback_number`, `title`, dan `module`
+- `?start_date=&end_date=` (YYYY-MM-DD, maks 90 hari) membatasi tanggal laporan dibuat
+- Response list membawa `count_submitted`, `count_reviewing`, `count_in_progress`, `count_resolved`, `count_rejected` — dihitung dengan search & periode yang sama, tetapi **tanpa** filter `status`
+- Belum ada endpoint ubah status / balas tanggapan: dilakukan tim Luma langsung, karena belum ada role admin platform
 
 ## Naming Series
 

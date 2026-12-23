@@ -59,4 +59,22 @@ export const mediaUpload = multer({
   },
 });
 
+// Lampiran laporan Bantuan & Masukan: tangkapan layar atau PDF, maksimal 5MB
+export const FEEDBACK_ATTACHMENT_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+export const FEEDBACK_ATTACHMENT_MAX_SIZE = 5 * 1024 * 1024;
+
+export const feedbackUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (_req, file, cb) => {
+    if (FEEDBACK_ATTACHMENT_MIME_TYPES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Tipe file tidak didukung: ${file.mimetype}. Gunakan JPG, PNG, WEBP, atau PDF`));
+    }
+  },
+  limits: {
+    fileSize: FEEDBACK_ATTACHMENT_MAX_SIZE,
+  },
+});
+
 export default upload;
