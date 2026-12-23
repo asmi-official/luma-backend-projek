@@ -7,6 +7,8 @@ export interface KaryawanBranchAttributes {
   id: string;
   karyawan_id: string;
   company_id: string;
+  /** User yang memberi izin, bukan akun karyawannya */
+  user_id: string;
   owner_id: string;
   created_at?: Date;
   created_by: string;
@@ -26,6 +28,7 @@ class KaryawanBranch
   declare id: string;
   declare karyawan_id: string;
   declare company_id: string;
+  declare user_id: string;
   declare owner_id: string;
   declare created_at: Date;
   declare created_by: string;
@@ -56,6 +59,10 @@ KaryawanBranch.init(
       allowNull: false,
     },
     company_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
+    },
+    user_id: {
       type: DataTypes.UUID,
       allowNull: false,
     },

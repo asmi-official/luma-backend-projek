@@ -4,7 +4,8 @@ import type { Migration } from '../src/databases/migrator';
  * Cabang yang boleh dikelola karyawan (many to many):
  *   karyawan_branches — satu baris per cabang yang diizinkan owner untuk seorang karyawan
  *
- * Karyawan yang sudah ada mendapat akses ke cabang tempat kerjanya (karyawans.branch_id).
+ * Karyawan yang sudah ada mendapat akses ke cabang tempat kerjanya (karyawans.branch_id),
+ * dengan user_id (yang memberi izin) = owner.
  */
 export const up: Migration = async ({ context }) => {
   const { sequelize } = context;
@@ -14,6 +15,7 @@ export const up: Migration = async ({ context }) => {
       id           UUID PRIMARY KEY,
       karyawan_id  UUID NOT NULL,
       company_id   UUID NOT NULL,
+      user_id      UUID NOT NULL,
       owner_id     UUID NOT NULL,
       created_by   VARCHAR(255) NOT NULL,
       updated_by   VARCHAR(255) NOT NULL,
@@ -27,8 +29,8 @@ export const up: Migration = async ({ context }) => {
       ON karyawan_branches (karyawan_id, company_id)
       WHERE deleted_at IS NULL;
 
-    INSERT INTO karyawan_branches (id, karyawan_id, company_id, owner_id, created_by, updated_by, created_at, updated_at)
-    SELECT gen_random_uuid(), k.id, k.branch_id, k.owner_id, 'system', 'system', now(), now()
+    INSERT INTO karyawan_branches (id, karyawan_id, company_id, user_id, owner_id, created_by, updated_by, created_at, updated_at)
+    SELECT gen_random_uuid(), k.id, k.branch_id, k.owner_id, k.owner_id, 'system', 'system', now(), now()
     FROM karyawans k
     JOIN companies c ON c.id = k.branch_id
     WHERE k.deleted_at IS NULL

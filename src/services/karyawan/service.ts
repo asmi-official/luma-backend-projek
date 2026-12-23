@@ -339,7 +339,7 @@ export const createKaryawanService = async (
     t,
   );
 
-  await syncKaryawanBranches(created, branchIds, requester.email, t);
+  await syncKaryawanBranches(created, branchIds, requester, t);
 
   return toEmployeeResponse((await findKaryawanById(created.id, t))!);
 };
@@ -503,7 +503,7 @@ export const updateKaryawanService = async (
     },
     t,
   );
-  await syncKaryawanBranches(karyawan, branchIds, requester.email, t);
+  await syncKaryawanBranches(karyawan, branchIds, requester, t);
 
   return getKaryawanByIdService(id, requester, t);
 };
@@ -541,6 +541,6 @@ export const deleteKaryawanService = async (id: string, requester: Requester, t:
   const karyawan = await getManageableKaryawan(id, requester, t);
 
   if (karyawan.user_id) await deleteUser(karyawan.user_id, t);
-  await syncKaryawanBranches(karyawan, [], requester.email, t);
+  await syncKaryawanBranches(karyawan, [], requester, t);
   await deleteKaryawan(id, requester.email, t);
 };
