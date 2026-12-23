@@ -276,14 +276,14 @@ export interface LumaContext {
 }
 
 const LUMA_CONTEXT_HEADER = 'X-Luma-Context';
-const LUMA_CONTEXT_TTL_SECONDS = 120;
+const LUMA_CONTEXT_TTL_SECONDS = 300;
 const LUMA_APP_ENVS = ['dev', 'uat', 'prod'];
 
 /**
  * Token X-Luma-Context untuk luma-mcp (pengetahuan & data bisnis Luma), dikirim bersama chat ke middleware.
  * Middleware meneruskannya apa adanya ke server MCP "luma" (forward_headers di mcp.json); hanya luma-mcp yang
  * memeriksanya dengan LUMA_CONTEXT_SECRET yang sama. Karena ditandatangani di sini, middleware maupun user tidak
- * bisa meminta data usaha lain. Berlaku 2 menit, cukup untuk satu chat. Null bila LUMA_CONTEXT_SECRET atau
+ * bisa meminta data usaha lain. Berlaku 5 menit, lebih lama dari batas tunggu satu chat (generationTimeout). Null bila LUMA_CONTEXT_SECRET atau
  * LUMA_APP_ENV belum diisi: chat tetap jalan, hanya tanpa tool luma-mcp.
  */
 export const lumaContextToken = (context: LumaContext): string | null => {
