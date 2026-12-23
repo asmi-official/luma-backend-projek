@@ -649,6 +649,7 @@ describe('Chat AI', () => {
       [one, [['besar.pdf', Buffer.alloc(10 * 1024 * 1024 + 1)]], /maksimal 10 MB/],
       [one, [], /tidak lengkap/],
       [[{ role: 'user', content: ' ' }], [], /kosong/],
+      [[{ role: 'user', content: 'x'.repeat(12001) }], [], /Maksimal 12000/],
     ];
     for (const [messages, files, message] of rejected) {
       const res = await ask(token, messages, files);
