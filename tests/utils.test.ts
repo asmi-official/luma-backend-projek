@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
+import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
 import { renderCsv } from '../src/services/ai-analyst/file-maker/spreadsheet';
 import {
@@ -121,5 +122,16 @@ describe('file buatan Chat AI', () => {
   it('CSV tidak bisa menjalankan rumus', () => {
     const table = '| A |\n|---|\n| =HYPERLINK("x") |';
     assert.match(renderCsv(parseMarkdown(table), table).toString(), /"'=HYPERLINK\(""x""\)"/);
+  });
+});
+
+describe('turnsToSummarize', () => {
+  const turns = (count: number, chars: number) => Array.from({ length: count }, () => ({ question: '', attachments: [], answer: 'x'.repeat(chars) }));
+
+  it('membiarkan obrolan pendek dan menyisakan tanya jawab terbaru', () => {
+    assert.equal(turnsToSummarize(turns(16, 100)).length, 0);
+    assert.equal(turnsToSummarize(turns(17, 100)).length, 11); // 6 terbaru tetap utuh
+    assert.equal(turnsToSummarize(turns(5, 9000)).length, 4); // 9.000 x 2 sudah lebih dari 15.000
+    assert.equal(turnsToSummarize(turns(1, 90000)).length, 0); // yang terbaru tidak pernah diringkas
   });
 });

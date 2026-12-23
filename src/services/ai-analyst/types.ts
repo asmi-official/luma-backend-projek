@@ -1,18 +1,15 @@
 export type Requester = { user_id: string; role: string; email: string };
 
-/** Satu pesan percakapan dengan Chat AI, seperti yang ditampilkan di layar */
-export interface AnalystMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  /** jumlah lampiran pesan ini; file-nya dikirim di field files, urut dari pesan pertama */
-  file_count?: number;
-}
-
+/** Satu pertanyaan ke Chat AI (JSON, atau form-data bila membawa lampiran di field files) */
 export interface AnalystChatInput {
-  /** riwayat percakapan, pesan terakhir dari user; berupa teks JSON bila dikirim sebagai form-data */
-  messages?: AnalystMessage[] | string;
-  /** id percakapan dari layar (memori percakapan di middleware) */
-  conversation_id?: string;
+  /** kosong = obrolan baru; riwayatnya dibaca server dari obrolan ini */
+  chat_id?: string;
+  content?: string;
+  /**
+   * Sepanjang field files: '' = lampiran pertanyaan ini, selain itu id pesan lama yang membawanya. Server tidak
+   * menyimpan lampiran, jadi layar mengirim ulang yang masih dipegangnya. Teks JSON di form-data.
+   */
+  file_message_ids?: string[] | string;
 }
 
 /** File yang dibuat AI: isinya masih markdown, menjadi file sebenarnya saat diunduh (POST /ai-analyst/files) */
@@ -22,7 +19,26 @@ export interface AnalystFile {
   content: string;
 }
 
-export interface AnalystChatResult {
+/** Satu tanya jawab */
+export interface AnalystMessage {
+  id: string;
+  question: string;
+  /** nama lampiran pertanyaannya */
+  attachments: string[];
   answer: string;
   files: AnalystFile[];
+  created_at: Date;
+}
+
+export interface AnalystChatResult {
+  chat_id: string;
+  message: AnalystMessage;
+}
+
+export interface AnalystChatDetail {
+  id: string;
+  title: string;
+  messages: AnalystMessage[];
+  /** masih ada pesan yang lebih lama */
+  has_more: boolean;
 }
