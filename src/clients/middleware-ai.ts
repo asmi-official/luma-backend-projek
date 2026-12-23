@@ -1,4 +1,5 @@
 import axios, { AxiosError, type Method } from 'axios';
+import jwt from 'jsonwebtoken';
 import { AppError, BadRequestError, InternalServerError } from '../utils/app-error';
 
 /**
@@ -266,6 +267,45 @@ const generationRequest = async <T>(auth: { apiKey: string }, method: Method, pa
   }
 };
 
+// ---------- konteks Luma untuk luma-mcp (X-Luma-Context) ----------
+
+/** Siapa yang bertanya: usaha (owner_id) dan email user yang login, dari requester yang sudah diautentikasi */
+export interface LumaContext {
+  ownerId: string;
+  email?: string;
+}
+
+const LUMA_CONTEXT_HEADER = 'X-Luma-Context';
+const LUMA_CONTEXT_TTL_SECONDS = 120;
+const LUMA_APP_ENVS = ['dev', 'uat', 'prod'];
+
+/**
+ * Token X-Luma-Context untuk luma-mcp (pengetahuan & data bisnis Luma), dikirim bersama chat ke middleware.
+ * Middleware meneruskannya apa adanya ke server MCP "luma" (forward_headers di mcp.json); hanya luma-mcp yang
+ * memeriksanya dengan LUMA_CONTEXT_SECRET yang sama. Karena ditandatangani di sini, middleware maupun user tidak
+ * bisa meminta data usaha lain. Berlaku 2 menit, cukup untuk satu chat. Null bila LUMA_CONTEXT_SECRET atau
+ * LUMA_APP_ENV belum diisi: chat tetap jalan, hanya tanpa tool luma-mcp.
+ */
+export const lumaContextToken = (context: LumaContext): string | null => {
+  const secret = process.env.LUMA_CONTEXT_SECRET?.trim();
+  const env = process.env.LUMA_APP_ENV?.trim();
+  if (!secret || !env) return null;
+  if (!LUMA_APP_ENVS.includes(env)) throw new InternalServerError('LUMA_APP_ENV harus dev, uat, atau prod');
+  if (secret.length < 32) throw new InternalServerError('LUMA_CONTEXT_SECRET minimal 32 karakter');
+  return jwt.sign({ owner_id: context.ownerId, env, ...(context.email && { email: context.email }) }, secret, {
+    algorithm: 'HS256',
+    issuer: 'luma-backend',
+    audience: 'luma-mcp',
+    expiresIn: LUMA_CONTEXT_TTL_SECONDS,
+  });
+};
+
+/** Header X-Luma-Context untuk request ke middleware (kosong bila belum dikonfigurasi) */
+export const lumaContextHeaders = (context?: LumaContext): Record<string, string> => {
+  const token = context ? lumaContextToken(context) : null;
+  return token ? { [LUMA_CONTEXT_HEADER]: token } : {};
+};
+
 /** Bagian pesan chat: teks, atau gambar (URL / data URI base64) untuk model yang bisa melihat gambar */
 export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
@@ -277,12 +317,13 @@ export interface ChatMessage {
 /**
  * Chat lewat middleware. Middleware memilih skill, context pack, dan catatan memori dari teks pesan user
  * terakhir, jadi teks user sebaiknya berisi permintaan yang sebenarnya. tools: false (tool_choice "none")
- * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori.
+ * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori. context: usaha & user yang
+ * bertanya, supaya tool luma-mcp (pengetahuan & data bisnis) bisa dipakai untuk usaha itu saja.
  */
 export const chatCompletion = async (
   auth: { apiKey: string },
   messages: ChatMessage[],
-  options: { conversationId?: string; maxTokens?: number; tools?: boolean } = {}
+  options: { conversationId?: string; maxTokens?: number; tools?: boolean; context?: LumaContext } = {}
 ): Promise<string> => {
   const { model } = routerConfig();
   const data = await generationRequest<{ choices?: { message?: { content?: string | null } }[] }>(
@@ -296,7 +337,10 @@ export const chatCompletion = async (
       ...(options.maxTokens && { max_tokens: options.maxTokens }),
       ...(options.tools === false && { tool_choice: 'none' }),
     },
-    options.conversationId ? { 'X-Conversation-Id': options.conversationId } : undefined
+    {
+      ...(options.conversationId && { 'X-Conversation-Id': options.conversationId }),
+      ...lumaContextHeaders(options.context),
+    }
   );
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) throw new AppError('AI tidak mengembalikan jawaban', 502);
