@@ -13,6 +13,16 @@ export const findKaryawanBranchIds = async (karyawan_id: string, t?: Transaction
   return rows.map((row) => row.company_id);
 };
 
+// karyawan yang memegang salah satu cabang ini
+export const findKaryawanIdsByBranches = async (companyIds: string[], t?: Transaction): Promise<string[]> => {
+  const rows = await KaryawanBranch.findAll({
+    where: { company_id: { [Op.in]: companyIds } },
+    attributes: ['karyawan_id'],
+    transaction: t,
+  });
+  return [...new Set(rows.map((row) => row.karyawan_id))];
+};
+
 // sync penuh: cabang yang tidak ada di daftar dilepas, yang belum ada ditambahkan
 export const syncKaryawanBranches = async (
   karyawan: { id: string; owner_id: string },

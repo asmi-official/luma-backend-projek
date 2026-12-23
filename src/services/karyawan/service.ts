@@ -1,8 +1,8 @@
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/bcrypt';
-import { assertBranchAccess, assertCanGrant, assertNotOwnerRole, branchCondition } from '../access/service';
-import { findKaryawanBranchIds, syncKaryawanBranches } from '../karyawan-branches/repository';
+import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds } from '../access/service';
+import { findKaryawanBranchIds, findKaryawanIdsByBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
 import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
@@ -344,6 +344,10 @@ export const createKaryawanService = async (
   return toEmployeeResponse((await findKaryawanById(created.id, t))!);
 };
 
+// karyawan terlihat dari semua cabang yang dipegangnya, bukan hanya cabang utamanya. null = tanpa batas
+const inBranches = async (companyIds: string[] | null, t: Transaction): Promise<WhereOptions> =>
+  companyIds ? { id: { [Op.in]: await findKaryawanIdsByBranches(companyIds, t) } } : {};
+
 export const getAllKaryawansService = async (
   query: KaryawanListQuery,
   requester: Requester,
@@ -363,10 +367,11 @@ export const getAllKaryawansService = async (
   const where: WhereOptions = {
     owner_id,
     ...(role && { role }),
-    ...(branchId && { branch_id: branchId }),
     ...(status === 'active' && { active: true }),
     ...(status === 'inactive' && { active: false }),
-    [Op.and]: [await branchCondition(requester, 'branch_id', t)],
+    [Op.and]: await Promise.all(
+      [await getAllowedBranchIds(requester, t), branchId ? [branchId] : null].map((ids) => inBranches(ids, t)),
+    ),
     ...(search && {
       [Op.or]: [
         { name: { [Op.iLike]: `%${search}%` } },
@@ -395,7 +400,10 @@ export const getKaryawanByIdService = async (
   const { owner_id } = await resolveOwnerId(requester, t);
   const karyawan = await findKaryawanById(id, t);
   if (!karyawan || karyawan.owner_id !== owner_id) throw new NotFoundError('Karyawan tidak ditemukan');
-  await assertBranchAccess(requester, karyawan.branch_id, t, 'Karyawan tidak ditemukan');
+  const allowed = await getAllowedBranchIds(requester, t);
+  if (allowed && !(await findKaryawanBranchIds(id, t)).some((branchId) => allowed.includes(branchId))) {
+    throw new NotFoundError('Karyawan tidak ditemukan');
+  }
   return toEmployeeResponse(karyawan);
 };
 

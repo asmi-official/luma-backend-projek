@@ -373,6 +373,16 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await staf.call('POST', '/purchases', belanja(c))).status, 404);
     assert.equal((await staf.call('POST', '/purchases', belanja(b))).status, 201);
 
+    // karyawan muncul di setiap cabang yang dipegangnya, bukan hanya cabang utamanya
+    const hrd = await karyawan(await role('HRD', ['Karyawan']), b);
+    const daftar = async (query = '') =>
+      (await hrd.call('GET', `/karyawan?limit=100${query}`)).body.data.map((row: any) => row.id).sort();
+    assert.deepEqual(await daftar(), [staf.id, hrd.id].sort());
+    assert.deepEqual(await daftar(`&cabangId=${a}`), [staf.id]);
+    assert.equal((await hrd.call('GET', `/karyawan/${staf.id}`)).status, 200);
+    const diC = await karyawan(await role('Lain', ['Pengeluaran']), c);
+    assert.equal((await hrd.call('GET', `/karyawan/${diC.id}`)).status, 404);
+
     // owner mengganti izinnya: langsung berlaku tanpa login ulang, tempat kerja selalu ikut
     const diubah = await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [c] });
     assert.deepEqual(diubah.body.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'C']);
