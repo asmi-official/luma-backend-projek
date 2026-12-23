@@ -15,6 +15,14 @@ export interface AnalystChatInput {
   conversation_id?: string;
 }
 
+/** File yang dibuat AI: isinya masih markdown, menjadi file sebenarnya saat diunduh (POST /ai-analyst/files) */
+export interface AnalystFile {
+  /** nama file dengan ekstensi .pdf, .docx, .xlsx, .csv, atau .md */
+  name: string;
+  content: string;
+}
+
 export interface AnalystChatResult {
   answer: string;
+  files: AnalystFile[];
 }
