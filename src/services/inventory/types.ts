@@ -1,23 +1,24 @@
-import type { StatusDocument } from './model';
-
-// riwayat penyesuaian stok. tidak mengubah products.stock —
-// tabel ini murni catatan, stok produk diatur lewat endpoint produk
-export interface CreateInventoryInput {
-  company_id: string;          // cabang/pusat tempat penyesuaian terjadi
+// 1 produk yang memakai stok masuk ini, beserta takaran per 1 produk
+export interface BatchItemInput {
   product_id: string;
-  type_of_adjustment: string;  // label bebas dari frontend
-  stock: number;               // jumlah penyesuaian, minimal 0
-  reason: string;
-  notes?: string | null;
-  status_document?: StatusDocument;  // default 'Draft'
+  quantity: number | string;
+  unit_id: string;
 }
 
-export interface UpdateInventoryInput {
-  company_id?: string;
-  product_id?: string;
-  type_of_adjustment?: string;
-  stock?: number;
-  reason?: string;
+export interface CreateBatchInput {
+  company_id: string;
+  name: string;            // nama yang sama = barang yang sama, mis. Beras yang dibelanjakan lagi
+  unit_id: string;
+  stock: number | string;
   notes?: string | null;
-  status_document?: StatusDocument;
+  items: BatchItemInput[]; // minimal 1, setiap produk hanya sekali
+}
+
+// items tidak dikirim = tidak berubah. dikirim = sync penuh, tetap minimal 1
+export interface UpdateBatchInput {
+  name?: string;
+  unit_id?: string;
+  stock?: number | string;
+  notes?: string | null;
+  items?: BatchItemInput[];
 }

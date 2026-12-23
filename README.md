@@ -68,7 +68,7 @@ luma-backend-projek/
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
 │       ├── products/                   # Produk + foto + relasi promo
-│       ├── inventory/                  # Stok masuk (belanja) + penyesuaian stok produk
+│       ├── inventory/                  # Stok masuk (belanja)
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
@@ -404,7 +404,6 @@ Perilaku:
 | GET | `/batches/:id` | Bearer | Detail |
 | PUT | `/batches/:id` | Bearer | Ubah nama, jumlah, catatan, atau produk & takarannya |
 | DELETE | `/batches/:id` | Bearer | Hapus (soft delete) |
-| CRUD | `/`, `/:id` | Bearer | Penyesuaian stok produk (catatan saja) |
 
 ```json
 {

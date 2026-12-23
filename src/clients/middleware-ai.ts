@@ -306,8 +306,14 @@ export const lumaContextHeaders = (context?: LumaContext): Record<string, string
   return token ? { [LUMA_CONTEXT_HEADER]: token } : {};
 };
 
-/** Bagian pesan chat: teks, atau gambar (URL / data URI base64) untuk model yang bisa melihat gambar */
-export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+/**
+ * Bagian pesan chat: teks, gambar (URL / data URI base64) untuk model yang bisa melihat gambar, atau file
+ * (data URI base64) yang isinya dibaca middleware menjadi teks: PDF, Word, Excel, CSV, Markdown, dst.
+ */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file: { filename: string; file_data: string } };
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -361,7 +367,7 @@ const IMAGE_SIGNATURES: [string, number[]][] = [
   ['image/gif', [0x47, 0x49, 0x46]],
 ];
 
-const detectImageType = (buffer: Buffer): string | null =>
+export const detectImageType = (buffer: Buffer): string | null =>
   IMAGE_SIGNATURES.find(([, bytes]) => bytes.every((byte, index) => buffer[index] === byte))?.[0] ?? null;
 
 type ImagesResponse = { model?: string; data?: { b64_json?: string; url?: string }[] };

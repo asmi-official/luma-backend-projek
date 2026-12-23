@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import http from 'node:http';
 import path from 'node:path';
 import { assertTestDatabase } from './test-database';
 
@@ -11,6 +12,32 @@ const URL = `http://127.0.0.1:${PORT}`;
 
 let server: ChildProcess | undefined;
 let output = '';
+
+// pengganti Middleware AI: akun otomatis, lalu chat yang isinya dicatat supaya bisa diperiksa
+const AI_PORT = 4998;
+let lastChat: any;
+const fakeMiddleware = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  if (req.url === '/v1/chat/completions') lastChat = body;
+  const data: Record<string, unknown> = {
+    '/api/auth/register': { data: { access_token: 'token' } },
+    '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
+    '/v1/chat/completions': { choices: [{ message: { content: 'Jawaban AI' } }] },
+  };
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
+});
+
+const aiEnv = {
+  MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
+  NINEROUTER_URL: 'http://127.0.0.1:1/v1',
+  NINEROUTER_KEY: 'tes',
+  NINEROUTER_MODEL: 'tes',
+  LUMA_CONTEXT_SECRET: 'rahasia-khusus-tes-minimal-32-karakter',
+  LUMA_APP_ENV: 'dev',
+  ENCRYPTION_KEY: 'ab'.repeat(32),
+};
 
 const post = (route: string, body: unknown): Promise<Response> =>
   fetch(`${URL}${route}`, {
@@ -39,8 +66,9 @@ const register = async (name: string) => {
 
 before(async () => {
   assertTestDatabase();
+  fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
-    env: { ...process.env, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
+    env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
   });
   server = child;
   child.stdout.on('data', (chunk) => (output += chunk));
@@ -56,6 +84,7 @@ before(async () => {
 
 after(() => {
   server?.kill();
+  fakeMiddleware.close();
 });
 
 describe('API', () => {
@@ -82,7 +111,7 @@ describe('API', () => {
   });
 
   it('data usaha butuh login', async () => {
-    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
+    for (const route of ['/api/products', '/api/purchases', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
       const res = await fetch(`${URL}${route}`);
       assert.equal(res.status, 401, route);
     }
@@ -93,7 +122,6 @@ describe('API', () => {
     for (const route of [
       '/api/products',
       '/api/purchases',
-      '/api/inventories',
       '/api/inventories/batches',
       '/api/karyawan',
       '/api/cabangs',
@@ -215,24 +243,6 @@ describe('inventory terhubung dengan produk', () => {
     assert.equal((await call('GET', route)).body.data.items.length, 1);
   });
 
-  it('stok masuk dan penyesuaian stok produk tidak tercampur', async () => {
-    const { call, unit, company_id, product, batch } = await setup('Pisah');
-    const teh = await product('Teh');
-    const { body } = await batch({
-      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: teh, quantity: 1, unit_id: unit('gram') }],
-    });
-    const dokumen = await call('POST', '/inventories', {
-      company_id, product_id: teh, type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
-    });
-    assert.equal(dokumen.status, 201, JSON.stringify(dokumen.body));
-
-    const list = await call('GET', '/inventories');
-    assert.deepEqual([list.body.data.map((row: any) => row.id), list.body.count_document_draft, list.body.count_document_selesai], [[dokumen.body.data.id], 1, 0]);
-    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 1);
-    assert.equal((await call('DELETE', `/inventories/${body.data.id}`)).status, 404);
-    assert.equal((await call('GET', `/inventories/batches/${dokumen.body.data.id}`)).status, 404);
-  });
-
   it('satuan tidak sejenis dan data usaha lain ditolak, master satuan terkunci', async () => {
     const a = await setup('UsahaA');
     const b = await setup('UsahaB');
@@ -328,7 +338,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     for (const route of ['/products', '/promos/active', '/payment-methods', '/cabangs']) {
       assert.equal((await kasir.call('GET', route)).status, 200, route);
     }
-    for (const route of ['/purchases', '/inventories', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
+    for (const route of ['/purchases', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
       assert.equal((await kasir.call('GET', route)).status, 403, route);
     }
     assert.equal((await kasir.call('POST', '/purchases', belanja(pusat))).status, 403);
@@ -434,5 +444,68 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     assert.equal((await call('POST', '/purchases', belanja(res.body.data.id))).status, 201);
     assert.equal((await call('POST', '/purchases', belanja(lain))).status, 404);
+  });
+});
+
+describe('Chat AI', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+  const ask = async (token: string, messages: unknown, files: [name: string, content: Buffer][] = []) => {
+    const form = new FormData();
+    form.append('messages', JSON.stringify(messages));
+    files.forEach(([name, content]) => form.append('files', new Blob([new Uint8Array(content)]), name));
+    const res = await fetch(`${URL}/api/ai-analyst/chat`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  it('meneruskan foto dan dokumen bersama pesan yang membawanya', async () => {
+    const { token } = await register('Chat');
+    const res = await ask(
+      token,
+      [
+        { role: 'user', content: 'Baca ini', file_count: 2 },
+        { role: 'assistant', content: 'x'.repeat(5000) },
+        { role: 'user', content: '', file_count: 1 },
+      ],
+      [['nota.png', PNG], ['Daftar harga é.md', Buffer.from('# Kopi')], ['stok.csv', Buffer.from('a,b')]]
+    );
+    assert.deepEqual([res.status, res.body.data?.answer], [200, 'Jawaban AI'], JSON.stringify(res.body));
+
+    const [, first, answer, last] = lastChat.messages;
+    assert.deepEqual(first.content, [
+      { type: 'text', text: 'Baca ini' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } },
+      { type: 'file', file: { filename: 'Daftar harga é.md', file_data: `data:text/markdown;base64,${Buffer.from('# Kopi').toString('base64')}` } },
+    ]);
+    assert.equal(answer.content.length, 5000);
+    assert.deepEqual([last.content[0].type, last.content[1].file.filename], ['text', 'stok.csv']);
+  });
+
+  it('tetap menerima pesan teks tanpa lampiran', async () => {
+    const { token } = await register('ChatTeks');
+    const res = await fetch(`${URL}/api/ai-analyst/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Halo' }] }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(lastChat.messages[1].content, 'Halo');
+  });
+
+  it('menolak file yang tidak didukung, foto palsu, file terlalu besar, dan jumlah yang tidak cocok', async () => {
+    const { token } = await register('ChatTolak');
+    const one = [{ role: 'user', content: 'Baca', file_count: 1 }];
+    const rejected: [unknown, [string, Buffer][], RegExp][] = [
+      [one, [['program.exe', PNG]], /tidak didukung/],
+      [one, [['lama.xls', PNG]], /xlsx/],
+      [one, [['foto.png', Buffer.from('bukan foto')]], /bukan foto/],
+      [one, [['besar.pdf', Buffer.alloc(10 * 1024 * 1024 + 1)]], /maksimal 10 MB/],
+      [one, [], /tidak lengkap/],
+      [[{ role: 'user', content: ' ' }], [], /kosong/],
+    ];
+    for (const [messages, files, message] of rejected) {
+      const res = await ask(token, messages, files);
+      assert.equal(res.status, 400);
+      assert.match(res.body.errors[0].message, message);
+    }
   });
 });

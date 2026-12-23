@@ -7,8 +7,8 @@ import { handleError } from '../../utils/app-error';
 export const analystChat = async (req: Request, res: Response): Promise<void> => {
   try {
     const { email, user_id, role } = req.user!;
-    const result = await analystChatService(req.body ?? {}, { user_id, role, email });
-    sendSuccess(res, result, 'Berhasil mendapat jawaban Analis AI');
+    const result = await analystChatService(req.body ?? {}, (req.files as Express.Multer.File[] | undefined) ?? [], { user_id, role, email });
+    sendSuccess(res, result, 'Berhasil mendapat jawaban Chat AI');
   } catch (err) {
     handleError(err, res);
   }

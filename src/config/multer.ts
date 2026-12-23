@@ -77,4 +77,17 @@ export const feedbackUpload = multer({
   },
 });
 
+// Lampiran Chat AI. Jenisnya diperiksa dari nama & isi file di service (ai-analyst/attachments.ts), karena HP
+// sering mengirim .md dan .csv dengan tipe yang salah
+export const CHAT_MAX_FILES = 10;
+export const CHAT_MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+export const chatUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    files: CHAT_MAX_FILES,
+    fileSize: CHAT_MAX_FILE_SIZE,
+  },
+});
+
 export default upload;

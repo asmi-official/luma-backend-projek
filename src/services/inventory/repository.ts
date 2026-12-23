@@ -1,42 +1,76 @@
-import { Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
+import { Transaction, WhereOptions, OrderItem, literal } from 'sequelize';
 import Inventory, { InventoryCreationAttributes } from './model';
+import InventoryItem, { InventoryItemCreationAttributes } from '../inventory-items/model';
 import Product from '../products/model';
 import Company from '../company/model';
+import FlexParam from '../flex-params/model';
 
-// kolom produk & cabang yang ikut di response — secukupnya untuk ditampilkan di list
-const includeRelations = [
-  {
-    model: Product,
-    as: 'product',
-    attributes: ['id', 'sku', 'name', 'unit', 'stock'],
-    required: false,
-  },
+// dibuat baru tiap dipakai: sequelize menulis ke objek include, jadi satu objek
+// tidak boleh dipasang di dua tempat
+const unitInclude = () => ({
+  model: FlexParam,
+  as: 'unit',
+  attributes: ['id', 'value_param', 'description', 'header_id', 'conversion'],
+  required: false,
+});
+
+const batchInclude = () => [
+  unitInclude(),
   {
     model: Company,
     as: 'company',
     attributes: ['id', 'company_name', 'company_code', 'company_cabang'],
     required: false,
   },
+  // separate: diambil lewat query terpisah supaya limit pagination tetap per stok masuk
+  {
+    model: InventoryItem,
+    as: 'items',
+    attributes: ['id', 'inventory_id', 'product_id', 'quantity', 'unit_id'],
+    separate: true,
+    order: [[{ model: Product, as: 'product' }, 'name', 'ASC'], ['id', 'ASC']] as OrderItem[],
+    include: [
+      // required: produk yang sudah dihapus tidak ikut
+      { model: Product, as: 'product', attributes: ['id', 'sku', 'name', 'unit'], required: true },
+      unitInclude(),
+    ],
+  },
 ];
 
-export const createInventory = async (
-  data: InventoryCreationAttributes,
-  t?: Transaction
-) => {
+// urutan pemakaian barang bernama sama di cabang yang sama: yang masuk duluan dipakai duluan.
+// 1 = sedang dipakai, 2 dst = menunggu, null = sudah habis
+const queuePosition = literal(`(
+  CASE WHEN "Inventory"."remaining_stock" > 0 THEN (
+    SELECT COUNT(*)::int + 1 FROM inventories older
+    WHERE older.owner_id = "Inventory"."owner_id"
+      AND older.company_id = "Inventory"."company_id"
+      AND lower(older.name) = lower("Inventory"."name")
+      AND older.deleted_at IS NULL
+      AND older.remaining_stock > 0
+      AND (older.created_at, older.id) < ("Inventory"."created_at", "Inventory"."id")
+  ) END
+)`);
+
+const batchAttributes = {
+  include: [[queuePosition, 'queue_position']] as [typeof queuePosition, string][],
+};
+
+export const createBatch = async (data: InventoryCreationAttributes, t: Transaction) => {
   return Inventory.create(data, { transaction: t });
 };
 
-export const findAllInventories = async (
+export const findAllBatches = async (
   where: WhereOptions,
   order: OrderItem[],
   page: number,
   limit: number,
-  t?: Transaction
+  t: Transaction
 ) => {
   return Inventory.findAndCountAll({
     where,
-    include: includeRelations,
-    order: order.length ? order : [['created_at', 'DESC']],
+    attributes: batchAttributes,
+    include: batchInclude(),
+    order: order.length ? order : [['name', 'ASC'], ['created_at', 'ASC'], ['id', 'ASC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,
@@ -44,78 +78,50 @@ export const findAllInventories = async (
   });
 };
 
-export const findInventoryById = async (id: string, t?: Transaction) => {
-  return Inventory.findByPk(id, {
-    include: includeRelations,
-    transaction: t,
-  });
+export const findBatch = async (where: WhereOptions, t: Transaction) => {
+  return Inventory.findOne({ where, attributes: batchAttributes, include: batchInclude(), transaction: t });
 };
 
-// ringkasan untuk kartu di halaman Inventory:
-// - jumlah dokumen per status (Draft / Selesai), dihitung GROUP BY dalam 1 query
-// - jumlah produk berbeda yang punya catatan inventory (COUNT DISTINCT product_id)
-export const countInventorySummary = async (
-  where: WhereOptions,
-  t?: Transaction
-): Promise<{
-  count_document_draft: number;
-  count_document_selesai: number;
-  count_product: number;
-}> => {
-  // include dipasang (tanpa attributes) supaya where boleh menyebut kolom
-  // tabel join seperti $product.name$ saat user memakai search
-  const summaryInclude = [
-    { model: Product, as: 'product', attributes: [], required: false },
-    { model: Company, as: 'company', attributes: [], required: false },
-  ];
+// daftar yang dikirim jadi acuan penuh: produk yang masih ada diperbarui, yang baru ditambah,
+// yang tidak disebut dihapus (soft delete) supaya tetap tercatat siapa yang membuat dan menghapusnya
+export const syncBatchItems = async (
+  inventory_id: string,
+  rows: InventoryItemCreationAttributes[],
+  email: string,
+  t: Transaction
+) => {
+  const existing = await InventoryItem.findAll({ where: { inventory_id }, transaction: t });
+  const rowsByProduct = new Map(rows.map((row) => [row.product_id, row]));
 
-  const statusRows = (await Inventory.findAll({
-    where,
-    include: summaryInclude,
-    attributes: ['status_document', [fn('COUNT', col('Inventory.id')), 'total']],
-    group: ['Inventory.status_document'],
-    raw: true,
-    transaction: t,
-  })) as unknown as { status_document: string; total: string }[];
-
-  const productRows = (await Inventory.findAll({
-    where,
-    include: summaryInclude,
-    attributes: [[fn('COUNT', fn('DISTINCT', col('Inventory.product_id'))), 'total']],
-    raw: true,
-    transaction: t,
-  })) as unknown as { total: string }[];
-
-  let count_document_draft = 0;
-  let count_document_selesai = 0;
-
-  for (const row of statusRows) {
-    const total = Number(row.total);
-    if (row.status_document === 'Draft') count_document_draft = total;
-    else if (row.status_document === 'Selesai') count_document_selesai = total;
+  const removedIds = existing.filter((item) => !rowsByProduct.has(item.product_id)).map((item) => item.id);
+  if (removedIds.length > 0) {
+    // deleted_by diisi dulu karena destroy() hanya mengisi deleted_at
+    await InventoryItem.update({ deleted_by: email }, { where: { id: removedIds }, transaction: t });
+    await InventoryItem.destroy({ where: { id: removedIds }, transaction: t });
   }
 
-  return {
-    count_document_draft,
-    count_document_selesai,
-    count_product: Number(productRows[0]?.total ?? 0),
-  };
+  for (const item of existing) {
+    const row = rowsByProduct.get(item.product_id);
+    if (!row) continue;
+    rowsByProduct.delete(item.product_id);
+    if (item.quantity !== row.quantity || item.unit_id !== row.unit_id) {
+      await item.update({ quantity: row.quantity, unit_id: row.unit_id, updated_by: email }, { transaction: t });
+    }
+  }
+
+  if (rowsByProduct.size > 0) await InventoryItem.bulkCreate([...rowsByProduct.values()], { transaction: t });
 };
 
 export const updateInventory = async (
   id: string,
   data: Partial<InventoryCreationAttributes>,
-  t?: Transaction
+  t: Transaction
 ) => {
   return Inventory.update(data, { where: { id }, transaction: t });
 };
 
 // soft delete: deleted_by diisi dulu karena destroy() hanya mengisi deleted_at
-export const deleteInventory = async (
-  id: string,
-  deleted_by: string,
-  t?: Transaction
-) => {
+export const deleteInventory = async (id: string, deleted_by: string, t: Transaction) => {
   await Inventory.update({ deleted_by }, { where: { id }, transaction: t });
   return Inventory.destroy({ where: { id }, transaction: t });
 };

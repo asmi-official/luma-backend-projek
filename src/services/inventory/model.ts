@@ -1,28 +1,15 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
-// status dokumen penyesuaian:
-// - Draft   : masih bisa diubah
-// - Selesai : sudah difinalisasi, tidak bisa diubah lagi
-export type StatusDocument = 'Draft' | 'Selesai';
-
-export const STATUS_DOCUMENTS: StatusDocument[] = ['Draft', 'Selesai'];
-
-// dua jenis baris di tabel ini:
-// - penyesuaian stok produk : product_id terisi
-// - stok masuk (belanja)    : name, unit_id, remaining_stock terisi, produknya di inventory_items
+// satu baris = satu stok masuk (belanja); produk yang memakainya ada di inventory_items
 export interface InventoryAttributes {
   id: string;
-  company_id: string;      // cabang/pusat tempat penyesuaian terjadi
-  product_id?: string | null;
-  name?: string | null;             // nama barang, mis. Beras
-  unit_id?: string | null;          // satuan stock & remaining_stock, menunjuk flex_params UNIT
-  remaining_stock?: number | null;  // sisa dari stock
-  type_of_adjustment: string;   // nilainya ditentukan frontend
-  stock: number;           // jumlah penyesuaian, selalu positif
-  reason: string;
+  company_id: string;      // cabang/pusat tempat barangnya disimpan
+  name: string;            // nama barang, mis. Beras
+  unit_id: string;         // satuan stock & remaining_stock, menunjuk flex_params UNIT
+  stock: number;           // jumlah yang dibeli
+  remaining_stock: number; // sisa dari stock
   notes?: string | null;
-  status_document: StatusDocument;
   user_id: string;
   owner_id: string;
   created_at?: Date;
@@ -36,7 +23,7 @@ export interface InventoryAttributes {
 export interface InventoryCreationAttributes
   extends Optional<
     InventoryAttributes,
-    'id' | 'product_id' | 'name' | 'unit_id' | 'remaining_stock' | 'notes' | 'status_document' | 'deleted_at' | 'deleted_by'
+    'id' | 'notes' | 'deleted_at' | 'deleted_by'
   > {}
 
 class Inventory
@@ -45,15 +32,11 @@ class Inventory
 {
   declare id: string;
   declare company_id: string;
-  declare product_id: string | null;
-  declare name: string | null;
-  declare unit_id: string | null;
-  declare remaining_stock: number | null;
-  declare type_of_adjustment: string;
+  declare name: string;
+  declare unit_id: string;
+  declare remaining_stock: number;
   declare stock: number;
-  declare reason: string;
   declare notes: string | null;
-  declare status_document: StatusDocument;
   declare user_id: string;
   declare owner_id: string;
   declare created_at: Date;
@@ -68,13 +51,6 @@ class Inventory
   static associate(models: Record<string, any>): void {
     // constraints: false → asosiasi hanya untuk include/query,
     // foreign key dikelola lewat migration
-    Inventory.belongsTo(models['Product'], {
-      foreignKey: 'product_id',
-      targetKey: 'id',
-      as: 'product',
-      constraints: false,
-    });
-
     Inventory.belongsTo(models['Company'], {
       foreignKey: 'company_id',
       targetKey: 'id',
@@ -112,36 +88,20 @@ Inventory.init(
         isUUID: { args: 4, msg: 'Company ID harus berupa UUID valid' },
       },
     },
-    product_id: {
-      type: DataTypes.UUID,
-      allowNull: true,
-      validate: {
-        isUUID: { args: 4, msg: 'Product ID harus berupa UUID valid' },
-      },
-    },
     name: {
       type: DataTypes.STRING(255),
-      allowNull: true,
+      allowNull: false,
     },
     unit_id: {
       type: DataTypes.UUID,
-      allowNull: true,
+      allowNull: false,
     },
     remaining_stock: {
       type: DataTypes.DECIMAL(18, 6),
-      allowNull: true,
-      get() {
-        const value = this.getDataValue('remaining_stock');
-        return value === null || value === undefined ? null : Number(value);
-      },
-    },
-    // nilai bebas, ditentukan frontend — backend hanya memastikan tidak kosong
-    type_of_adjustment: {
-      type: DataTypes.STRING(50),
       allowNull: false,
-      validate: {
-        notNull: { msg: 'Tipe penyesuaian wajib diisi' },
-        notEmpty: { msg: 'Tipe penyesuaian tidak boleh kosong' },
+      // DECIMAL dibaca dari postgres sebagai string
+      get() {
+        return Number(this.getDataValue('remaining_stock'));
       },
     },
     stock: {
@@ -158,32 +118,10 @@ Inventory.init(
         min: { args: [0], msg: 'Jumlah stok tidak boleh negatif' },
       },
     },
-    reason: {
-      type: DataTypes.STRING(255),
-      allowNull: false,
-      validate: {
-        notNull: { msg: 'Alasan wajib diisi' },
-        notEmpty: { msg: 'Alasan tidak boleh kosong' },
-      },
-    },
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,
       defaultValue: null,
-    },
-    // pakai STRING + isIn, bukan ENUM: menambah nilai ENUM baru lewat
-    // sync({ alter: true }) sering gagal di postgres
-    status_document: {
-      type: DataTypes.STRING(20),
-      allowNull: false,
-      defaultValue: 'Draft',
-      validate: {
-        notNull: { msg: 'Status dokumen wajib diisi' },
-        isIn: {
-          args: [STATUS_DOCUMENTS],
-          msg: `Status dokumen harus salah satu dari: ${STATUS_DOCUMENTS.join(', ')}`,
-        },
-      },
     },
     user_id: {
       type: DataTypes.UUID,
@@ -232,9 +170,7 @@ Inventory.init(
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
     indexes: [
-      // riwayat penyesuaian selalu dibaca per owner, per produk, atau per cabang —
-      // nama index ditulis manual & pendek supaya tidak kena batas 63 karakter postgres
-      { name: 'inventories_owner_product_idx', fields: ['owner_id', 'product_id'] },
+      { name: 'inventories_owner_name_idx', fields: ['owner_id', 'name', 'created_at'] },
       { name: 'inventories_company_idx', fields: ['company_id'] },
     ],
   }
