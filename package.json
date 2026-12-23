@@ -12,7 +12,10 @@
     "migrate:status": "ts-node src/databases/migrate.ts status",
     "migrate:prod": "node -r ts-node/register/transpile-only dist/databases/migrate.js up",
     "tunnel": "bash scripts/tunnel.sh",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test -r ts-node/register/transpile-only tests/utils.test.ts",
+    "test:api": "node --test -r ts-node/register/transpile-only tests/api.test.ts",
+    "typecheck": "tsc --noEmit -p . && tsc -p tests",
+    "test:db": "ts-node --transpile-only tests/setup-db.ts"
   },
   "keywords": [],
   "author": "",
@@ -30,7 +33,6 @@
     "multer": "^2.2.0",
     "pg": "^8.21.0",
     "pg-hstore": "^2.3.4",
-    "puppeteer": "^25.1.0",
     "qrcode": "^1.5.4",
     "sequelize": "^6.37.8",
     "umzug": "^3.8.3",
