@@ -19,6 +19,7 @@ const AI_PORT = 4998;
 let lastChat: any;
 const chats: any[] = [];
 let aiAnswer = 'Jawaban AI';
+const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 const fakeMiddleware = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -26,7 +27,8 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   if (req.url === '/v1/chat/completions') {
     chats.push(body);
-    if (!isSummary(body)) lastChat = body;
+    // worker pemasaran juga memakai AI di belakang layar, kapan saja
+    if (isChatAI(body)) lastChat = body;
   }
   const isChat = req.url === '/v1/chat/completions';
   const data: Record<string, unknown> = {
