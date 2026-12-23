@@ -28,12 +28,13 @@ const UPLOAD_ERRORS: Partial<Record<MulterError['code'], string>> = {
   LIMIT_FILE_COUNT: `Maksimal ${CHAT_MAX_FILES} lampiran dalam satu percakapan`,
 };
 
-/** Menerima lampiran chat. Dicek Owner lebih dulu, supaya file user lain tidak ikut dimuat ke memori. */
+export const ownerOnly = (req: Request, res: Response, next: NextFunction): void => {
+  if (req.user!.role === OWNER_ROLE) return next();
+  handleError(new ForbiddenError('Chat AI hanya untuk Owner'), res);
+};
+
+/** Menerima lampiran chat. Dipasang setelah ownerOnly, supaya file user lain tidak ikut dimuat ke memori. */
 export const receiveAttachments = (req: Request, res: Response, next: NextFunction): void => {
-  if (req.user!.role !== OWNER_ROLE) {
-    handleError(new ForbiddenError('Chat AI hanya untuk Owner'), res);
-    return;
-  }
   chatUpload.array('files')(req, res, (err: unknown) => {
     if (!err) return next();
     const message = err instanceof MulterError ? UPLOAD_ERRORS[err.code] : undefined;

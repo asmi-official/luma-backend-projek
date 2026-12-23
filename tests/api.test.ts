@@ -17,6 +17,7 @@ let output = '';
 // pengganti Middleware AI: akun otomatis, lalu chat yang isinya dicatat supaya bisa diperiksa
 const AI_PORT = 4998;
 let lastChat: any;
+let aiAnswer = 'Jawaban AI';
 const fakeMiddleware = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -25,7 +26,7 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   const data: Record<string, unknown> = {
     '/api/auth/register': { data: { access_token: 'token' } },
     '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
-    '/v1/chat/completions': { choices: [{ message: { content: 'Jawaban AI' } }] },
+    '/v1/chat/completions': { choices: [{ message: { content: aiAnswer } }] },
   };
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
 });
@@ -637,6 +638,37 @@ describe('Chat AI', () => {
     });
     assert.equal(res.status, 200);
     assert.equal(lastChat.messages[1].content, 'Halo');
+  });
+
+  it('memisahkan file yang ditulis AI dari jawabannya dan mengubahnya menjadi file asli', async () => {
+    const { token } = await register('ChatFile');
+    const content = '# Pengeluaran\n\n| Supplier | Total |\n|---|---|\n| Sumber | Rp 1.250.000 |';
+    aiAnswer = `Ini laporannya.\n<file name="laporan.xlsx">\n${content}\n</file>`;
+    const res = await ask(token, [{ role: 'user', content: 'Buatkan laporan excel' }]).finally(() => (aiAnswer = 'Jawaban AI'));
+    assert.deepEqual(res.body.data, { answer: 'Ini laporannya.', files: [{ name: 'laporan.xlsx', content }] });
+
+    const download = (name: string, text: string, auth = token) =>
+      fetch(`${URL}/api/ai-analyst/files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth}` },
+        body: JSON.stringify({ name, content: text }),
+      });
+    // byte pertama tiap format: PDF, lalu zip untuk Word dan Excel
+    for (const [name, type, start] of [
+      ['laporan.pdf', 'application/pdf', '%PDF'],
+      ['laporan.docx', 'wordprocessingml', 'PK'],
+      ['laporan.xlsx', 'spreadsheetml', 'PK'],
+      ['laporan.csv', 'text/csv', '\uFEFF"Supplier","Total"\r\n"Sumber","1250000"'],
+      ['laporan.md', 'text/markdown', '# Pengeluaran'],
+    ]) {
+      const file = await download(name, content);
+      assert.equal(file.status, 200, name);
+      assert.ok(file.headers.get('content-type')!.includes(type), name);
+      assert.ok(file.headers.get('content-disposition')!.includes(name), name);
+      assert.ok(Buffer.from(await file.arrayBuffer()).subarray(0, Buffer.byteLength(start)).equals(Buffer.from(start)), name);
+    }
+    assert.equal((await download('laporan.pdf', ' ')).status, 400);
+    assert.equal((await download('laporan.pdf', content, 'salah')).status, 401);
   });
 
   it('menolak file yang tidak didukung, foto palsu, file terlalu besar, dan jumlah yang tidak cocok', async () => {

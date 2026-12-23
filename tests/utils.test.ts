@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { Op } from 'sequelize';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
+import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
+import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
+import { renderCsv } from '../src/services/ai-analyst/file-maker/spreadsheet';
 import {
   MAX_DATE_RANGE_DAYS,
   buildDateRangeWhere,
@@ -82,5 +85,41 @@ describe('rentang tanggal', () => {
     assert.deepEqual(buildDateRangeWhere(undefined, ''), {});
     assert.throws(() => buildDateRangeWhere('2026-01-01', undefined), BadRequestError);
     assert.throws(() => buildDateRangeWhere('2026-02-01', '2026-01-01'), BadRequestError);
+  });
+});
+
+describe('file buatan Chat AI', () => {
+  it('mengenali angka Indonesia, dan membiarkan nomor telepon, kode, dan tanggal sebagai teks', () => {
+    const numbers: [string, number][] = [
+      ['Rp 1.250.000', 1250000],
+      ['-Rp5.000', -5000],
+      ['**12**', 12],
+      ['12,5%', 0.125],
+      ['1.250,75', 1250.75],
+    ];
+    for (const [cell, value] of numbers) assert.equal(parseNumber(cell)?.value, value, cell);
+    for (const cell of ['08123456789', '81234567890', 'PBL/2026/1', '24/12/2026', '12 kg', '-', '']) assert.equal(parseNumber(cell), null, cell);
+  });
+
+  it('membaca judul, daftar, dan tabel, termasuk | di dalam sel', () => {
+    assert.deepEqual(parseMarkdown('# Judul\nIsi\n- a\n- b\n\n| A | B |\n|---|:-:|\n| x \\| y |\n'), [
+      { type: 'heading', level: 1, text: 'Judul' },
+      { type: 'paragraph', text: 'Isi' },
+      { type: 'list', ordered: false, items: ['a', 'b'] },
+      { type: 'table', header: ['A', 'B'], rows: [['x | y', '']] },
+    ]);
+    assert.equal(plain('**Total** *miring* 2*3*4 nama_file_a'), 'Total miring 2*3*4 nama_file_a');
+  });
+
+  it('memakai isi file walau jawabannya terpotong, dan mengamankan nama file', () => {
+    assert.deepEqual(extractFiles('<file name="a/b.xls">```markdown\n# X\n```</file>').files, [{ name: 'a b.xlsx', content: '# X' }]);
+    assert.deepEqual(extractFiles('Ini\n<file name="x.md">\nputus di te'), { answer: 'Ini', files: [{ name: 'x.md', content: 'putus di te' }] });
+    assert.deepEqual(extractFiles('Tanpa file'), { answer: 'Tanpa file', files: [] });
+    assert.equal(safeFileName('../../etc/passwd'), 'etc passwd.pdf');
+  });
+
+  it('CSV tidak bisa menjalankan rumus', () => {
+    const table = '| A |\n|---|\n| =HYPERLINK("x") |';
+    assert.match(renderCsv(parseMarkdown(table), table).toString(), /"'=HYPERLINK\(""x""\)"/);
   });
 });
