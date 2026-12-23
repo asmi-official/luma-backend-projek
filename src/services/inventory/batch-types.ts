@@ -11,10 +11,10 @@ export interface CreateBatchInput {
   unit_id: string;
   stock: number | string;
   notes?: string | null;
-  items?: BatchItemInput[];
+  items: BatchItemInput[]; // minimal 1, setiap produk hanya sekali
 }
 
-// items tidak dikirim = tidak berubah. dikirim = sync penuh
+// items tidak dikirim = tidak berubah. dikirim = sync penuh, tetap minimal 1
 export interface UpdateBatchInput {
   name?: string;
   unit_id?: string;

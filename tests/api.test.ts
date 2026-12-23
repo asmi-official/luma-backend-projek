@@ -149,7 +149,7 @@ describe('inventory terhubung dengan produk', () => {
     const lama = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 100, items });
     assert.equal(lama.status, 201, JSON.stringify(lama.body));
     const baru = await batch({ name: 'beras', unit_id: unit('kg'), stock: 50.5, items });
-    assert.equal((await batch({ name: 'Telur', unit_id: unit('butir'), stock: 30 })).body.data.queue_position, 1);
+    assert.equal((await batch({ name: 'Gula', unit_id: unit('kg'), stock: 30, items })).body.data.queue_position, 1);
 
     const list = await call('GET', '/inventories/batches?search=beras');
     assert.deepEqual(
@@ -183,19 +183,46 @@ describe('inventory terhubung dengan produk', () => {
       [[body.data.items[0].id, 2]]
     );
 
-    const diubah = await call('PUT', route, { stock: 12.5, items: [] });
-    assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items], [12.5, 12.5, []]);
-    // yang sudah dilepas bisa dihubungkan lagi
+    // items yang tidak dikirim tidak berubah
+    const diubah = await call('PUT', route, { stock: 12.5 });
+    assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items.length], [12.5, 12.5, 1]);
+    // produk yang sudah dilepas bisa dihubungkan lagi
+    const mie = await product('Mie');
+    const diganti = await call('PUT', route, { items: [{ product_id: mie, quantity: 1, unit_id: unit('ons') }] });
+    assert.deepEqual(diganti.body.data.items.map((item: any) => item.product.name), ['Mie']);
     const kembali = await call('PUT', route, { items: [{ product_id: nasi, quantity: 3, unit_id: unit('ons') }] });
     assert.deepEqual([kembali.status, kembali.body.data.items.length], [200, 1]);
     assert.equal((await call('PUT', route, { unit_id: unit('gram') })).status, 400);
   });
 
+  it('wajib minimal 1 produk, dan produk yang sama hanya boleh sekali', async () => {
+    const { call, unit, product, batch } = await setup('Wajib');
+    const nasi = await product('Nasi');
+    const beras = { name: 'Beras', unit_id: unit('kg'), stock: 10 };
+    const item = { product_id: nasi, quantity: 1, unit_id: unit('ons') };
+
+    assert.equal((await batch(beras)).status, 400);
+    assert.equal((await batch({ ...beras, items: [] })).status, 400);
+    const kembar = await batch({ ...beras, items: [item, { ...item, quantity: 2 }] });
+    assert.deepEqual([kembar.status, kembar.body.errors[0].field], [400, 'items[1].product_id']);
+    // yang ditolak tidak meninggalkan baris stok tanpa produk
+    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 0);
+
+    const { body } = await batch({ ...beras, items: [item] });
+    const route = `/inventories/batches/${body.data.id}`;
+    assert.equal((await call('PUT', route, { items: [] })).status, 400);
+    assert.equal((await call('PUT', route, { items: [item, item] })).status, 400);
+    assert.equal((await call('GET', route)).body.data.items.length, 1);
+  });
+
   it('stok masuk dan penyesuaian stok produk tidak tercampur', async () => {
     const { call, unit, company_id, product, batch } = await setup('Pisah');
-    const { body } = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 10 });
+    const teh = await product('Teh');
+    const { body } = await batch({
+      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: teh, quantity: 1, unit_id: unit('gram') }],
+    });
     const dokumen = await call('POST', '/inventories', {
-      company_id, product_id: await product('Teh'), type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
+      company_id, product_id: teh, type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
     });
     assert.equal(dokumen.status, 201, JSON.stringify(dokumen.body));
 
@@ -215,7 +242,7 @@ describe('inventory terhubung dengan produk', () => {
 
     assert.equal((await a.batch(item(produkA, 'ml'))).status, 400);
     assert.equal((await b.batch(item(produkA, 'gram'))).status, 400);
-    assert.equal((await b.batch({ ...beras, company_id: a.company_id })).status, 404);
+    assert.equal((await b.batch({ ...item(produkA, 'gram'), company_id: a.company_id })).status, 404);
 
     const milikA = await a.batch(item(produkA, 'gram'));
     const route = `/inventories/batches/${milikA.body.data.id}`;
