@@ -5,7 +5,7 @@ import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds } from '../acce
 import { findKaryawanBranchIds, findKaryawanIdsByBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
 import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
-import { findCompanyById } from '../company/repository';
+import { countOwnedCompanies } from '../company/repository';
 import { findDuplicateFlexParam, findFlexParamById } from '../flex-params/repository';
 import {
   createUser,
@@ -115,9 +115,8 @@ const ensureOwnedRole = async (
 
 // tempat kerja karyawan = baris companies milik owner.
 // pusat (company_cabang = false) ikut valid, karena karyawan bisa ditempatkan di pusat
-const ensureOwnedBranch = async (branchId: string, ownerId: string, t: Transaction) => {
-  const branch = await findCompanyById(branchId, t);
-  if (!branch || branch.owner_id !== ownerId) {
+const ensureOwnedBranches = async (branchIds: string[], ownerId: string, t: Transaction) => {
+  if ((await countOwnedCompanies(branchIds, ownerId, t)) !== branchIds.length) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
 };
@@ -134,7 +133,7 @@ const parseBranchIds = async (
   }
 
   const ids = Array.from(new Set([branchId, ...((value as string[] | undefined) ?? [])]));
-  for (const id of ids) await ensureOwnedBranch(id, ownerId, t);
+  await ensureOwnedBranches(ids, ownerId, t);
   return ids;
 };
 

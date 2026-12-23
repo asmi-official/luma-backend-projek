@@ -387,6 +387,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const diubah = await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [c] });
     assert.deepEqual(diubah.body.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'C']);
     assert.deepEqual((await ids()).sort(), [milikA, milikC].sort());
+    // satu cabang yang tidak dikenal membatalkan semuanya
+    assert.equal((await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [b, crypto.randomUUID()] })).status, 404);
     // tidak dikirim berarti tidak berubah
     await owner('PUT', `/karyawan/${staf.id}`, { namaLengkap: 'Staf Baru' });
     assert.equal((await ids()).length, 2);
