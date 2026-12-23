@@ -1,6 +1,7 @@
 export type Requester = { user_id: string; role: string; email: string };
 
 export interface CreateAssetFolderInput {
+  company_id?: string; // cabang pemilik, default Pusat; tidak bisa diubah
   name?: string;
 }
 
@@ -18,6 +19,7 @@ export interface UpdateAssetInput {
 }
 
 export interface AssetListQuery {
+  company_id?: string; // kosong = semua cabang yang boleh dibuka
   folder_id?: string;
   media_type?: string;
   search?: string;

@@ -23,9 +23,7 @@ const CONTENT_SORTABLE_KEYS = ['created_at', 'updated_at', 'finished_at', 'statu
 export const generateContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await generateContentService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await generateContentService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Konten masuk antrean AI');
@@ -38,14 +36,13 @@ export const generateContent = async (req: Request, res: Response): Promise<void
 export const getAllContents = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
-    const { status, schedule_id, platform_id, category_id, brief_id, sort, order } = req.query as ContentListQuery & { sort?: string; order?: string };
+    const { status, schedule_id, platform_id, category_id, brief_id, company_id, sort, order } = req.query as ContentListQuery & { sort?: string; order?: string };
     const orderBy = buildOrderFromSort(parseSortQuery(sort, order), CONTENT_SORTABLE_KEYS);
 
     const { rows, count, countByStatus } = await getAllContentsService(
-      { user_id, role },
-      { status, schedule_id, platform_id, category_id, brief_id },
+      req.user!,
+      { status, schedule_id, platform_id, category_id, brief_id, company_id },
       orderBy,
       page,
       limit,
@@ -63,9 +60,7 @@ export const getAllContents = async (req: Request, res: Response): Promise<void>
 export const getContentById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getContentByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getContentByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail konten');
@@ -78,9 +73,7 @@ export const getContentById = async (req: Request, res: Response): Promise<void>
 export const updateContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateContentService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateContentService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Caption berhasil disimpan');
@@ -93,9 +86,7 @@ export const updateContent = async (req: Request, res: Response): Promise<void> 
 const review = (decision: 'approved' | 'rejected', message: string) => async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await reviewContentService(req.params['id'] as string, decision, { user_id, role, email }, t);
+    const result = await reviewContentService(req.params['id'] as string, decision, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, message);
@@ -111,9 +102,7 @@ export const rejectContent = review('rejected', 'Konten ditolak');
 export const regenerateContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await regenerateContentService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await regenerateContentService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Konten masuk antrean AI lagi');
@@ -126,9 +115,7 @@ export const regenerateContent = async (req: Request, res: Response): Promise<vo
 export const deleteContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteContentService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteContentService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Konten berhasil dihapus');
@@ -142,9 +129,7 @@ export const deleteContent = async (req: Request, res: Response): Promise<void> 
 export const resumeContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await resumeContentService(req.params['id'] as string, { user_id, role, email }, t);
+    const result = await resumeContentService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Video dilanjutkan');
@@ -157,9 +142,7 @@ export const resumeContent = async (req: Request, res: Response): Promise<void> 
 export const updateScene = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateSceneService(req.params['id'] as string, req.params['sceneId'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateSceneService(req.params['id'] as string, req.params['sceneId'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Adegan diubah, video disusun ulang');
@@ -172,9 +155,7 @@ export const updateScene = async (req: Request, res: Response): Promise<void> =>
 export const regenerateScene = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await regenerateSceneService(req.params['id'] as string, req.params['sceneId'] as string, { user_id, role, email }, t);
+    const result = await regenerateSceneService(req.params['id'] as string, req.params['sceneId'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Adegan dibuat ulang');

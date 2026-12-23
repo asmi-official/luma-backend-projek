@@ -28,6 +28,7 @@ export interface MarketingSocialAccountAttributes {
   last_checked_at: Date | null;
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -77,6 +78,7 @@ class MarketingSocialAccount
   declare last_checked_at: Date | null;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -201,6 +203,10 @@ MarketingSocialAccount.init(
         notNull: { msg: 'Owner ID wajib diisi' },
       },
     },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+    },
     created_by: {
       type: DataTypes.STRING(255),
       allowNull: false,
@@ -239,12 +245,13 @@ MarketingSocialAccount.init(
     indexes: [
       // nama index ditulis manual & pendek supaya tidak kena batas 63 karakter postgres
       {
-        name: 'mkt_social_owner_external_unique',
+        name: 'mkt_social_company_external_unique',
         unique: true,
-        fields: ['owner_id', 'platform_id', 'external_id'],
+        fields: ['company_id', 'platform_id', 'external_id'],
         where: { deleted_at: null, external_id: { [Op.ne]: null } },
       },
       { name: 'mkt_social_owner_platform_idx', fields: ['owner_id', 'platform_id'] },
+      { name: 'mkt_social_company_platform_idx', fields: ['company_id', 'platform_id'] },
       // dipakai worker auto-refresh untuk mencari token yang hampir habis
       {
         name: 'mkt_social_token_expires_idx',

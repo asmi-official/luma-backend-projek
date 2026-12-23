@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
+import { Sequelize } from 'sequelize';
 import { assertTestDatabase } from './test-database';
 
 const PORT = 4999;
@@ -424,6 +425,88 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await produk(katPusat.body.data.id, pusat, staf.call)).status, 404);
     const kopi = await staf.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Kopi' });
     assert.equal(kopi.body.data.company_id, b);
+  });
+
+  it('data Pemasaran milik satu cabang', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('Pemasaran');
+    const b = await cabang('B');
+    const created = async (route: string, body: object, call = owner) => {
+      const res = await call('POST', route, body);
+      assert.equal(res.status, 201, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    const platform = (await created('/flex-params', { type_param: 'SOCIAL_PLATFORMS', value_param: 'Platform Tes' })).id;
+    // ukuran konten adalah master global, tidak bisa dibuat lewat API
+    const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
+    const db = new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
+    await db.query(`INSERT INTO flex_params (id, type_param, value_param, user_id, level, active, created_by, updated_by, created_at, updated_at)
+      VALUES (gen_random_uuid(), 'CONTENT_FORMATS', '1080x1350', gen_random_uuid(), 1, true, 'tes', 'tes', now(), now())`);
+    await db.close();
+
+    const brief = (company_id?: string) => ({ brand_name: 'Luma', brand_colors: ['#4e5bd6'], company_id });
+    const folder = (company_id?: string) => ({ name: 'Foto', company_id });
+    const akun = (company_id?: string) => ({ platform_id: platform, publish_mode: 'manual', account_name: 'Toko', company_id });
+    const kategori = (company_id?: string) => ({ name: 'Promo Khusus', company_id });
+
+    // nama yang sama boleh dipakai di cabang lain, tidak di cabang yang sama; tanpa cabang masuk Pusat
+    const isi = async (company_id?: string) => ({
+      brief: await created('/marketing-briefs', brief(company_id)),
+      folder: await created('/marketing-asset-folders', folder(company_id)),
+      akun: await created('/marketing-social-accounts', akun(company_id)),
+      kategori: await created('/marketing-content-categories', kategori(company_id)),
+    });
+    const [P, B] = [await isi(), await isi(b)];
+    for (const [data, company_id] of [[P, pusat], [B, b]] as const) {
+      for (const row of Object.values(data)) assert.equal(row.company_id, company_id);
+    }
+    assert.equal((await owner('POST', '/marketing-briefs', brief(b))).status, 409);
+    assert.equal((await owner('POST', '/marketing-asset-folders', folder(b))).status, 409);
+    assert.equal((await owner('POST', '/marketing-content-categories', kategori(b))).status, 409);
+
+    // jadwal dan konten mengikuti cabang brief; akun dan kategorinya harus dari cabang yang sama
+    const jadwal = (brief_id: string, account_id: string, category_id: string) => ({
+      name: 'Harian', brief_id, category_id, account_ids: [account_id], repeat_type: 'daily',
+      publish_times: ['19:00'], start_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10),
+    });
+    const jadwalB = await created('/marketing-schedules', jadwal(B.brief.id, B.akun.id, B.kategori.id));
+    const jadwalP = await created('/marketing-schedules', jadwal(P.brief.id, P.akun.id, P.kategori.id));
+    assert.deepEqual([jadwalB.company_id, jadwalP.company_id], [b, pusat]);
+    assert.equal((await owner('POST', '/marketing-schedules', jadwal(B.brief.id, P.akun.id, B.kategori.id))).status, 400);
+    assert.equal((await owner('POST', '/marketing-schedules', jadwal(B.brief.id, B.akun.id, P.kategori.id))).status, 400);
+    assert.equal((await owner('PUT', `/marketing-schedules/${jadwalB.id}`, jadwal(P.brief.id, P.akun.id, P.kategori.id))).status, 400);
+    const konten = (await created('/marketing-contents/generate', {
+      brief_id: B.brief.id, account_ids: [B.akun.id], category_name: 'Kategori Baru', publish_at: new Date(Date.now() + 864e5).toISOString(),
+    }))[0];
+    assert.equal(konten.company_id, b);
+
+    // cabang tidak bisa dipindah
+    for (const [route, id] of [
+      ['marketing-briefs', B.brief.id], ['marketing-asset-folders', B.folder.id],
+      ['marketing-social-accounts', B.akun.id], ['marketing-content-categories', B.kategori.id],
+    ]) {
+      assert.equal((await owner('PUT', `/${route}/${id}`, { company_id: pusat })).status, 400, route);
+    }
+
+    const staf = await karyawan(await role('Staf', ['Brief & Aset', 'Pustaka Aset', 'Konten', 'Kategori Konten', 'Jadwal Tayang', 'Akun Sosial Media']), b);
+    const routes = [
+      '/marketing-briefs', '/marketing-asset-folders', '/marketing-social-accounts', '/marketing-schedules',
+      '/marketing-contents', '/marketing-publications', '/marketing-content-categories',
+    ];
+    for (const route of routes) {
+      const branches = async (call: typeof owner, query = '') =>
+        [...new Set((await call('GET', route + query)).body.data.map((row: any) => row.company_id).filter(Boolean))];
+      assert.deepEqual(await branches(owner, `?company_id=${b}`), [b], route);
+      assert.deepEqual(await branches(staf.call), [b], route);
+      assert.equal((await staf.call('GET', `${route}?company_id=${pusat}`)).status, 404, route);
+    }
+    assert.equal((await owner('GET', `/marketing-briefs?company_id=${b}`)).body.count_total, 1);
+
+    // karyawan cabang B tidak bisa membuka atau memakai data Pusat
+    assert.equal((await staf.call('GET', `/marketing-briefs/${P.brief.id}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/marketing-schedules/${jadwalP.id}`, jadwal(B.brief.id, B.akun.id, B.kategori.id))).status, 404);
+    assert.equal((await staf.call('POST', '/marketing-schedules', jadwal(P.brief.id, P.akun.id, P.kategori.id))).status, 404);
+    assert.equal((await staf.call('DELETE', `/marketing-content-categories/${P.kategori.id}`)).status, 404);
+    assert.equal((await created('/marketing-briefs', { brand_name: 'Staf' }, staf.call)).company_id, b);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

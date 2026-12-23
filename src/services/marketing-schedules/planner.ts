@@ -88,6 +88,7 @@ const planSlot = async (schedule: MarketingSchedule, scheduledAt: Date): Promise
             scheduled_at: scheduledAt,
             user_id: schedule.user_id,
             owner_id: schedule.owner_id,
+            company_id: schedule.company_id,
             // email pembuat jadwal: dipakai worker bila akun AI bisnis Owner perlu dibuat otomatis
             created_by: schedule.created_by,
             updated_by: 'system',
@@ -108,6 +109,7 @@ const planSlot = async (schedule: MarketingSchedule, scheduledAt: Date): Promise
             scheduled_at: scheduledAt,
             user_id: schedule.user_id,
             owner_id: schedule.owner_id,
+            company_id: schedule.company_id,
             created_by: 'system',
             updated_by: 'system',
           },

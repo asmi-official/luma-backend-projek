@@ -545,11 +545,19 @@ Akun Instagram, Facebook (Halaman), dan TikTok tempat konten pemasaran ditayangk
 
 Semua akun hasil satu kali login dites dan disimpan dalam satu transaksi: satu gagal = semuanya di-rollback. Selama aplikasi dalam mode development, hanya akun tester/developer yang bisa login.
 
+## Pemasaran per cabang
+
+Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori konten buatan bisnis masing-masing milik **satu cabang** (`company_id`). Kategori bawaan Luma tetap tersedia di semua cabang.
+
+- Membuat brief, folder, kategori, atau akun: kirim `company_id` (kosong = Pusat). Cabang tidak bisa diubah setelah dibuat. Tombol Hubungkan: `GET /marketing-social-accounts/oauth/:platform_id/start?company_id=`.
+- Aset mengikuti cabang foldernya; konten & jadwal mengikuti cabang brief-nya, dan hanya bisa memakai akun, kategori, referensi, dan produk dari cabang itu.
+- Semua daftar menerima `?company_id=`; tanpa itu isinya semua cabang yang boleh dibuka peminta. Nama brief, nama folder, nama kategori, dan akun sosial media unik per cabang.
+
 ## Brief & Aset (`/api/marketing-briefs`)
 
 Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.
 
-- **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per bisnis), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
+- **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per cabang), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
 - **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `foto_lainnya`), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
 
 | Method | Endpoint | Keterangan |

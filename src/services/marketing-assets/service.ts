@@ -1,8 +1,8 @@
 import path from 'path';
-import { Op, Transaction, WhereOptions } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import {
   createAssetFolder,
-  findAssetFoldersByOwner,
+  findAllAssetFolders,
   findAssetFolderById,
   findAssetFolderByName,
   updateAssetFolder,
@@ -20,6 +20,7 @@ import type MarketingAsset from './model';
 import { MEDIA_IMAGE_MIME_TYPES, MEDIA_VIDEO_MIME_TYPES } from '../../config/multer';
 import { uploadDocumentService, deleteDocumentService } from '../documents/service';
 import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import type { AssetListQuery, CreateAssetFolderInput, CreateAssetInput, Requester, UpdateAssetFolderInput, UpdateAssetInput } from './types';
 
@@ -32,45 +33,48 @@ const requiredText = (value: unknown, field: string, label: string, max: number)
   return text;
 };
 
-const getOwnedFolder = async (id: unknown, owner_id: string, t: Transaction, field = 'id') => {
+const getOwnedFolder = async (id: unknown, requester: Requester, t: Transaction, field = 'id') => {
+  const { owner_id } = await resolveOwnerId(requester, t);
   if (typeof id !== 'string' || !id.trim()) throw invalid(field, 'Folder wajib dipilih');
   const folder = await findAssetFolderById(id.trim(), t);
   if (!folder || folder.owner_id !== owner_id) {
     if (field === 'id') throw new NotFoundError('Folder tidak ditemukan');
     throw invalid(field, 'Folder tidak ditemukan');
   }
+  await assertBranchAccess(requester, folder.company_id, t, 'Folder tidak ditemukan');
   return folder;
 };
 
-const assertUniqueFolderName = async (name: string, owner_id: string, t: Transaction, excludeId?: string) => {
-  if (await findAssetFolderByName(name, owner_id, t, excludeId)) {
+const assertUniqueFolderName = async (name: string, company_id: string | null, t: Transaction, excludeId?: string) => {
+  if (await findAssetFolderByName(name, company_id, t, excludeId)) {
     throw new ConflictError('Nama folder sudah dipakai', [{ field: 'name', message: 'Nama folder sudah dipakai folder lain' }]);
   }
 };
 
 // ---------- Folder ----------
 
-export const getAssetFoldersService = async (requester: { user_id: string; role: string }, t: Transaction) => {
+export const getAssetFoldersService = async (requester: { user_id: string; role: string }, company_id: string | undefined, t: Transaction) => {
   const { owner_id } = await resolveOwnerId(requester, t);
-  return findAssetFoldersByOwner(owner_id, t);
+  return findAllAssetFolders(await branchScope(requester, owner_id, company_id, t), t);
 };
 
 export const createAssetFolderService = async (input: CreateAssetFolderInput, requester: Requester, t: Transaction) => {
   const { owner_id } = await resolveOwnerId(requester, t);
+  const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const name = requiredText(input.name, 'name', 'Nama folder', 100);
-  await assertUniqueFolderName(name, owner_id, t);
+  await assertUniqueFolderName(name, company_id, t);
 
   return createAssetFolder(
-    { name, user_id: requester.user_id, owner_id, created_by: requester.email, updated_by: requester.email },
+    { name, user_id: requester.user_id, owner_id, company_id, created_by: requester.email, updated_by: requester.email },
     t
   );
 };
 
 export const updateAssetFolderService = async (id: string, input: UpdateAssetFolderInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedFolder(id, owner_id, t);
+  const { company_id } = await getOwnedFolder(id, requester, t);
+  assertSameBranch(company_id, input.company_id);
   const name = requiredText(input.name, 'name', 'Nama folder', 100);
-  await assertUniqueFolderName(name, owner_id, t, id);
+  await assertUniqueFolderName(name, company_id, t, id);
 
   await updateAssetFolder(id, { name, updated_by: requester.email }, t);
   return findAssetFolderById(id, t);
@@ -78,8 +82,7 @@ export const updateAssetFolderService = async (id: string, input: UpdateAssetFol
 
 // folder yang masih berisi aset tidak bisa dihapus, supaya aset tidak hilang tanpa sengaja
 export const deleteAssetFolderService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedFolder(id, owner_id, t);
+  await getOwnedFolder(id, requester, t);
   const assetCount = await countAssetsInFolder(id, t);
   if (assetCount > 0) {
     throw new ConflictError('Folder masih berisi aset', [
@@ -101,9 +104,11 @@ const mediaTypeOf = (mimetype: string): MarketingAssetMediaType | null => {
 const defaultAssetName = (file: Express.Multer.File) =>
   (path.parse(file.originalname).name.trim() || 'Aset').slice(0, 150);
 
-const getOwnedAsset = async (id: string, owner_id: string, t: Transaction) => {
+const getOwnedAsset = async (id: string, requester: Requester, t: Transaction) => {
+  const { owner_id } = await resolveOwnerId(requester, t);
   const asset = await findAssetById(id, t);
   if (!asset || asset.owner_id !== owner_id) throw new NotFoundError('Aset tidak ditemukan');
+  await assertBranchAccess(requester, asset.company_id, t, 'Aset tidak ditemukan');
   return asset;
 };
 
@@ -115,7 +120,7 @@ export const getAssetsService = async (
   t: Transaction
 ) => {
   const { owner_id } = await resolveOwnerId(requester, t);
-  const where: WhereOptions = { owner_id };
+  const where = await branchScope(requester, owner_id, query.company_id, t);
 
   if (query.folder_id) Object.assign(where, { folder_id: query.folder_id });
   if (query.media_type) {
@@ -137,8 +142,8 @@ export const createAssetService = async (
   file?: Express.Multer.File,
   thumbnail?: Express.Multer.File
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const folder = await getOwnedFolder(input.folder_id, owner_id, t, 'folder_id');
+  // cabang aset mengikuti foldernya
+  const { id: folder_id, owner_id, company_id } = await getOwnedFolder(input.folder_id, requester, t, 'folder_id');
 
   if (!file) throw invalid('file', 'Pilih gambar atau video');
   const media_type = mediaTypeOf(file.mimetype);
@@ -158,7 +163,7 @@ export const createAssetService = async (
   await createAsset(
     {
       id,
-      folder_id: folder.id,
+      folder_id,
       name,
       media_type,
       mime_type: file.mimetype,
@@ -168,6 +173,7 @@ export const createAssetService = async (
       thumbnail_url: thumbnailDocument?.file_url ?? null,
       user_id: requester.user_id,
       owner_id,
+      company_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -178,12 +184,15 @@ export const createAssetService = async (
 };
 
 export const updateAssetService = async (id: string, input: UpdateAssetInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedAsset(id, owner_id, t);
+  const { company_id } = await getOwnedAsset(id, requester, t);
 
   const changes: Partial<MarketingAsset> = {};
   if (input.name !== undefined) changes.name = requiredText(input.name, 'name', 'Nama aset', 150);
-  if (input.folder_id !== undefined) changes.folder_id = (await getOwnedFolder(input.folder_id, owner_id, t, 'folder_id')).id;
+  if (input.folder_id !== undefined) {
+    const folder = await getOwnedFolder(input.folder_id, requester, t, 'folder_id');
+    if (folder.company_id !== company_id) throw invalid('folder_id', 'Folder ini milik cabang lain');
+    changes.folder_id = folder.id;
+  }
 
   await updateAsset(id, { ...changes, updated_by: requester.email }, t);
   return findAssetById(id, t);
@@ -192,8 +201,7 @@ export const updateAssetService = async (id: string, input: UpdateAssetInput, re
 // file di disk hanya dihapus bila aset tidak pernah dipakai sebagai referensi konten,
 // supaya riwayat konten tetap bisa menampilkan referensinya
 export const deleteAssetService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const asset = await getOwnedAsset(id, owner_id, t);
+  const asset = await getOwnedAsset(id, requester, t);
 
   if ((await countReferencesByAsset(id, t)) === 0) {
     await deleteDocumentService(asset.file_id, requester.email, t);
