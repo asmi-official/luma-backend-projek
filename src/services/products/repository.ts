@@ -145,18 +145,6 @@ export const findProductsByIds = async (
   });
 };
 
-// kunci baris produk sebelum stoknya diubah. urutan id tetap supaya tidak deadlock
-export const lockProducts = async (ids: string[], owner_id: string, t: Transaction) => {
-  if (ids.length === 0) return [];
-
-  return Product.findAll({
-    where: { id: ids, owner_id },
-    order: [['id', 'ASC']],
-    transaction: t,
-    lock: t.LOCK.UPDATE,
-  });
-};
-
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
 // (harga spesial tiap produk tidak sama).
 // pakai bulkCreate + updateOnDuplicate supaya cukup 1 query, bukan N query update.

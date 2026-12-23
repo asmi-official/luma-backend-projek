@@ -2,8 +2,6 @@ import { Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
 import Inventory, { InventoryCreationAttributes } from './model';
 import Product from '../products/model';
 import Company from '../company/model';
-import Ingredient from '../ingredients/model';
-import FlexParam from '../flex-params/model';
 
 // kolom produk & cabang yang ikut di response — secukupnya untuk ditampilkan di list
 const includeRelations = [
@@ -12,13 +10,6 @@ const includeRelations = [
     as: 'product',
     attributes: ['id', 'sku', 'name', 'unit', 'stock'],
     required: false,
-  },
-  {
-    model: Ingredient,
-    as: 'ingredient',
-    attributes: ['id', 'name', 'stock', 'unit_id'],
-    required: false,
-    include: [{ model: FlexParam, as: 'unit', attributes: ['id', 'value_param'], required: false }],
   },
   {
     model: Company,
@@ -33,15 +24,6 @@ export const createInventory = async (
   t?: Transaction
 ) => {
   return Inventory.create(data, { transaction: t });
-};
-
-export const bulkCreateInventories = async (data: InventoryCreationAttributes[], t?: Transaction) => {
-  return Inventory.bulkCreate(data, { transaction: t });
-};
-
-// tanpa include: FOR UPDATE tidak bisa dipakai di sisi nullable dari LEFT JOIN
-export const lockInventory = async (id: string, t: Transaction) => {
-  return Inventory.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
 };
 
 export const findAllInventories = async (
@@ -84,7 +66,6 @@ export const countInventorySummary = async (
   // tabel join seperti $product.name$ saat user memakai search
   const summaryInclude = [
     { model: Product, as: 'product', attributes: [], required: false },
-    { model: Ingredient, as: 'ingredient', attributes: [], required: false },
     { model: Company, as: 'company', attributes: [], required: false },
   ];
 

@@ -1,12 +1,12 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
-// takaran: berapa bahan yang terpakai setiap 1 produk terjual.
-// unit_id boleh beda dari satuan stok bahannya selama sejenis (stok kg, takaran gram)
-export interface ProductIngredientAttributes {
+// penghubung inventory dan produk (many to many): berapa yang terpakai setiap 1 produk.
+// unit_id boleh beda dari satuan stoknya selama sejenis (stok kg, takaran gram)
+export interface InventoryItemAttributes {
   id: string;
+  inventory_id: string;
   product_id: string;
-  ingredient_id: string;
   quantity: number;
   unit_id: string;
   owner_id: string;
@@ -16,16 +16,15 @@ export interface ProductIngredientAttributes {
   updated_by: string;
 }
 
-export interface ProductIngredientCreationAttributes
-  extends Optional<ProductIngredientAttributes, 'id'> {}
+export interface InventoryItemCreationAttributes extends Optional<InventoryItemAttributes, 'id'> {}
 
-class ProductIngredient
-  extends Model<ProductIngredientAttributes, ProductIngredientCreationAttributes>
-  implements ProductIngredientAttributes
+class InventoryItem
+  extends Model<InventoryItemAttributes, InventoryItemCreationAttributes>
+  implements InventoryItemAttributes
 {
   declare id: string;
+  declare inventory_id: string;
   declare product_id: string;
-  declare ingredient_id: string;
   declare quantity: number;
   declare unit_id: string;
   declare owner_id: string;
@@ -35,21 +34,21 @@ class ProductIngredient
   declare updated_by: string;
 
   static associate(models: Record<string, any>): void {
-    ProductIngredient.belongsTo(models['Product'], {
+    InventoryItem.belongsTo(models['Inventory'], {
+      foreignKey: 'inventory_id',
+      targetKey: 'id',
+      as: 'inventory',
+      constraints: false,
+    });
+
+    InventoryItem.belongsTo(models['Product'], {
       foreignKey: 'product_id',
       targetKey: 'id',
       as: 'product',
       constraints: false,
     });
 
-    ProductIngredient.belongsTo(models['Ingredient'], {
-      foreignKey: 'ingredient_id',
-      targetKey: 'id',
-      as: 'ingredient',
-      constraints: false,
-    });
-
-    ProductIngredient.belongsTo(models['FlexParam'], {
+    InventoryItem.belongsTo(models['FlexParam'], {
       foreignKey: 'unit_id',
       targetKey: 'id',
       as: 'unit',
@@ -58,24 +57,25 @@ class ProductIngredient
   }
 }
 
-ProductIngredient.init(
+InventoryItem.init(
   {
     id: {
       type: DataTypes.UUID,
       defaultValue: DataTypes.UUIDV4,
       primaryKey: true,
     },
-    product_id: {
+    inventory_id: {
       type: DataTypes.UUID,
       allowNull: false,
     },
-    ingredient_id: {
+    product_id: {
       type: DataTypes.UUID,
       allowNull: false,
     },
     quantity: {
       type: DataTypes.DECIMAL(18, 6),
       allowNull: false,
+      // DECIMAL dibaca dari postgres sebagai string
       get() {
         return Number(this.getDataValue('quantity'));
       },
@@ -99,11 +99,11 @@ ProductIngredient.init(
   },
   {
     sequelize,
-    tableName: 'product_ingredients',
+    tableName: 'inventory_items',
     underscored: true,
     createdAt: 'created_at',
     updatedAt: 'updated_at',
   }
 );
 
-export default ProductIngredient;
+export default InventoryItem;

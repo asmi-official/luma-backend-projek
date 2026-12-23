@@ -22,8 +22,6 @@ const INVENTORY_FILTERABLE_KEYS = [
   'id',
   'company_id',
   'product_id',
-  'ingredient_id',
-  'sale_id',
   'type_of_adjustment',
   'stock',
   'reason',

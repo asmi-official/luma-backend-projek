@@ -82,7 +82,7 @@ describe('API', () => {
   });
 
   it('data usaha butuh login', async () => {
-    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/ingredients', '/api/sales', '/api/karyawan', '/api/cabangs']) {
+    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
       const res = await fetch(`${URL}${route}`);
       assert.equal(res.status, 401, route);
     }
@@ -94,8 +94,7 @@ describe('API', () => {
       '/api/products',
       '/api/purchases',
       '/api/inventories',
-      '/api/ingredients',
-      '/api/sales',
+      '/api/inventories/batches',
       '/api/karyawan',
       '/api/cabangs',
       '/api/promos',
@@ -124,133 +123,95 @@ describe('inventory terhubung dengan produk', () => {
 
     const units = await call('GET', '/flex-params/type/UNIT?limit=100');
     const unit = (value: string): string => units.body.data.find((row: any) => row.value_param === value).id;
-
+    const company_id: string = (await call('GET', '/cabangs')).body.data[0].id;
     const category = await call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' });
-    const product = async (productName: string, sell_price: number, stock: number): Promise<string> => {
+    const product = async (productName: string): Promise<string> => {
       const res = await call('POST', '/products', {
-        name: productName, category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 1, sell_price, stock,
+        name: productName, category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
       });
       assert.equal(res.status, 201, JSON.stringify(res.body));
       return res.body.data.id;
     };
-    const getProduct = async (id: string) => (await call('GET', `/products/${id}`)).body.data;
-    const getIngredient = async (id: string) => (await call('GET', `/ingredients/${id}`)).body.data;
-    const sell = (items: { product_id: string; quantity: number }[], total: number, client_reference: string = crypto.randomUUID()) =>
-      call('POST', '/sales', { client_reference, payment_method: 'cash', total, items });
+    const batch = (body: Record<string, unknown>) => call('POST', '/inventories/batches', { company_id, ...body });
 
-    return { call, unit, product, getProduct, getIngredient, sell };
+    return { call, unit, company_id, product, batch };
   };
 
-  it('penjualan mengurangi bahan sesuai takaran, dan stok produk untuk yang tanpa takaran', async () => {
-    const { call, unit, product, getProduct, getIngredient, sell } = await setup('Warung');
-    const nasiGoreng = await product('Nasi Goreng', 15000, 0);
-    const nasiUduk = await product('Nasi Uduk', 10000, 0);
-    const tehBotol = await product('Teh Botol', 5000, 10);
-
-    const beras = await call('POST', '/ingredients', {
-      name: 'Beras', unit_id: unit('kg'), stock: 100,
-      products: [
-        { product_id: nasiGoreng, quantity: 150, unit_id: unit('gram') },
-        { product_id: nasiUduk, quantity: 0.2, unit_id: unit('kg') },
-      ],
-    });
-    assert.equal(beras.status, 201, JSON.stringify(beras.body));
-    const berasId = beras.body.data.id;
-
-    assert.equal((await getProduct(nasiGoreng)).available_stock, 666);
-    assert.equal((await getProduct(nasiUduk)).available_stock, 500);
-    assert.deepEqual([(await getProduct(tehBotol)).available_stock, (await getProduct(tehBotol)).uses_ingredients], [10, false]);
-
-    // 2 x 15.000 + 3 x 10.000 + 4 x 5.000 = 80.000 + PPN 10%
+  it('satu belanja dipakai banyak produk, dan belanja berikutnya mengantre di belakangnya', async () => {
+    const { call, unit, product, batch } = await setup('Warung');
+    const nasiGoreng = await product('Nasi Goreng');
+    const nasiUduk = await product('Nasi Uduk');
     const items = [
-      { product_id: nasiGoreng, quantity: 2 },
-      { product_id: nasiUduk, quantity: 3 },
-      { product_id: tehBotol, quantity: 4 },
+      { product_id: nasiGoreng, quantity: 150, unit_id: unit('gram') },
+      { product_id: nasiUduk, quantity: 0.2, unit_id: unit('kg') },
     ];
-    const reference = crypto.randomUUID();
-    const sale = await sell(items, 88000, reference);
-    assert.equal(sale.status, 201, JSON.stringify(sale.body));
-    // 100 - (2 x 0,15 + 3 x 0,2)
-    assert.equal((await getIngredient(berasId)).stock, 99.1);
-    assert.equal((await getProduct(tehBotol)).stock, 6);
-    assert.equal((await getProduct(nasiGoreng)).stock, 0);
 
-    // kiriman ulang pembayaran yang sama, termasuk yang bersamaan, tidak memotong dua kali
-    const retries = await Promise.all([sell(items, 88000, reference), sell(items, 88000, reference)]);
-    for (const retry of retries) assert.equal(retry.body.data.id, sale.body.data.id);
-    assert.equal((await getIngredient(berasId)).stock, 99.1);
+    const lama = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 100, items });
+    assert.equal(lama.status, 201, JSON.stringify(lama.body));
+    const baru = await batch({ name: 'beras', unit_id: unit('kg'), stock: 50.5, items });
+    assert.equal((await batch({ name: 'Telur', unit_id: unit('butir'), stock: 30 })).body.data.queue_position, 1);
 
-    const log = await call('GET', `/inventories?filter=${encodeURIComponent(JSON.stringify([{ key: 'sale_id', operator: 'equal', value: sale.body.data.id }]))}`);
-    const logged = log.body.data.map((row: any) => [row.product?.name ?? row.ingredient.name, row.type_of_adjustment, row.stock, row.status_document]);
-    assert.deepEqual(logged.sort(), [['Beras', 'Kurangi Stok', 0.9, 'Selesai'], ['Teh Botol', 'Kurangi Stok', 4, 'Selesai']]);
+    const list = await call('GET', '/inventories/batches?search=beras');
+    assert.deepEqual(
+      list.body.data.map((row: any) => [row.stock, row.remaining_stock, row.queue_position, row.items.length]).sort((a: any, b: any) => a[2] - b[2]),
+      [[100, 100, 1, 2], [50.5, 50.5, 2, 2]]
+    );
+    assert.deepEqual(
+      lama.body.data.items.map((item: any) => [item.product.name, item.quantity, item.unit.value_param]).sort(),
+      [['Nasi Goreng', 150, 'gram'], ['Nasi Uduk', 0.2, 'kg']]
+    );
 
-    const today = new Date().toLocaleDateString('sv-SE');
-    const list = await call('GET', `/sales?search=uduk&start_date=${today}&end_date=${today}`);
-    assert.deepEqual([list.body.total_sales, list.body.meta.total, list.body.data[0].items.length], [88000, 1, 3]);
+    // yang lama hilang, yang baru naik ke depan
+    assert.equal((await call('DELETE', `/inventories/batches/${lama.body.data.id}`)).status, 200);
+    assert.equal((await call('GET', `/inventories/batches/${baru.body.data.id}`)).body.data.queue_position, 1);
+    // menghubungkan produk tidak menyentuh stok produknya
+    assert.equal((await call('GET', `/products/${nasiGoreng}`)).body.data.stock, 5);
   });
 
-  it('bahan kurang atau harga berubah: seluruh transaksi batal', async () => {
-    const { call, unit, product, getProduct, getIngredient, sell } = await setup('Kedai');
-    const kopi = await product('Kopi', 10000, 0);
-    const roti = await product('Roti', 5000, 5);
-    const susu = await call('POST', '/ingredients', {
-      name: 'Susu', unit_id: unit('liter'), stock: 0.3, products: [{ product_id: kopi, quantity: 100, unit_id: unit('ml') }],
+  it('jumlah dan produknya bisa dikoreksi, satuannya tidak', async () => {
+    const { call, unit, product, batch } = await setup('Koreksi');
+    const nasi = await product('Nasi');
+    const { body } = await batch({
+      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: nasi, quantity: 1, unit_id: unit('ons') }],
     });
+    const route = `/inventories/batches/${body.data.id}`;
 
-    assert.equal((await getProduct(kopi)).available_stock, 3);
-    const short = await sell([{ product_id: roti, quantity: 1 }, { product_id: kopi, quantity: 4 }], 49500);
-    assert.equal(short.status, 409);
-    assert.match(short.body.errors[0].message, /Susu tersisa 0,3 liter, butuh 0,4 liter/);
-    assert.equal((await sell([{ product_id: roti, quantity: 1 }], 1)).status, 409);
-    assert.equal((await getProduct(roti)).stock, 5);
-
-    // 5 pembeli bersamaan, bahan hanya cukup untuk 3
-    const rush = await Promise.all(Array.from({ length: 5 }, () => sell([{ product_id: kopi, quantity: 1 }], 11000)));
-    assert.deepEqual(rush.map((res) => res.status).sort(), [201, 201, 201, 409, 409]);
-    assert.equal((await getIngredient(susu.body.data.id)).stock, 0);
+    const diubah = await call('PUT', route, { stock: 12.5, items: [] });
+    assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items], [12.5, 12.5, []]);
+    assert.equal((await call('PUT', route, { unit_id: unit('gram') })).status, 400);
   });
 
-  it('penyesuaian mengubah stok hanya saat Selesai, dan hanya sekali', async () => {
-    const { call, unit, product, getProduct, getIngredient } = await setup('Toko');
-    const gula = await call('POST', '/ingredients', { name: 'Gula', unit_id: unit('kg'), stock: 1 });
-    const id = gula.body.data.id;
-    const kue = await product('Kue', 5000, 5);
-    const company_id = (await call('GET', '/inventories')).body.data[0].company_id;
-    const doc = { company_id, reason: 'Restock', type_of_adjustment: 'Tambah Stok' };
+  it('stok masuk dan penyesuaian stok produk tidak tercampur', async () => {
+    const { call, unit, company_id, product, batch } = await setup('Pisah');
+    const { body } = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 10 });
+    const dokumen = await call('POST', '/inventories', {
+      company_id, product_id: await product('Teh'), type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
+    });
+    assert.equal(dokumen.status, 201, JSON.stringify(dokumen.body));
 
-    const draft = await call('POST', '/inventories', { ...doc, ingredient_id: id, stock: 2.5 });
-    assert.equal(draft.status, 201, JSON.stringify(draft.body));
-    assert.equal((await getIngredient(id)).stock, 1);
-
-    const finish = () => call('PUT', `/inventories/${draft.body.data.id}`, { status_document: 'Selesai' });
-    assert.deepEqual((await Promise.all([finish(), finish()])).map((res) => res.status).sort(), [200, 400]);
-    assert.equal((await getIngredient(id)).stock, 3.5);
-    assert.equal((await call('DELETE', `/inventories/${draft.body.data.id}`)).status, 400);
-
-    const done = { ...doc, status_document: 'Selesai' };
-    assert.equal((await call('POST', '/inventories', { ...done, product_id: kue, stock: 3 })).status, 201);
-    assert.equal((await getProduct(kue)).stock, 8);
-    assert.equal((await call('POST', '/inventories', { ...done, product_id: kue, stock: 1.5 })).status, 400);
-    assert.equal((await call('POST', '/inventories', { ...done, product_id: kue, type_of_adjustment: 'Kurangi Stok', stock: 9 })).status, 400);
-    assert.equal((await call('POST', '/inventories', { ...done, product_id: kue, ingredient_id: id, stock: 1 })).status, 400);
-    assert.equal((await getProduct(kue)).stock, 8);
+    const list = await call('GET', '/inventories');
+    assert.deepEqual([list.body.data.map((row: any) => row.id), list.body.count_document_draft, list.body.count_document_selesai], [[dokumen.body.data.id], 1, 0]);
+    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 1);
+    assert.equal((await call('DELETE', `/inventories/${body.data.id}`)).status, 404);
+    assert.equal((await call('GET', `/inventories/batches/${dokumen.body.data.id}`)).status, 404);
   });
 
   it('satuan tidak sejenis dan data usaha lain ditolak, master satuan terkunci', async () => {
     const a = await setup('UsahaA');
     const b = await setup('UsahaB');
-    const sotoA = await a.product('Soto', 10000, 5);
-    const ayam = { name: 'Ayam', unit_id: a.unit('kg'), stock: 1 };
+    const produkA = await a.product('Nasi');
+    const beras = { name: 'Beras', unit_id: a.unit('kg'), stock: 10 };
+    const item = (product_id: string, unit: string) => ({ ...beras, items: [{ product_id, quantity: 1, unit_id: a.unit(unit) }] });
 
-    const mismatch = await a.call('POST', '/ingredients', { ...ayam, products: [{ product_id: sotoA, quantity: 1, unit_id: a.unit('liter') }] });
-    assert.equal(mismatch.status, 400);
-    assert.match(mismatch.body.errors[0].message, /sejenis dengan kg/);
+    assert.equal((await a.batch(item(produkA, 'ml'))).status, 400);
+    assert.equal((await b.batch(item(produkA, 'gram'))).status, 400);
+    assert.equal((await b.batch({ ...beras, company_id: a.company_id })).status, 404);
 
-    const stolen = await b.call('POST', '/ingredients', { ...ayam, products: [{ product_id: sotoA, quantity: 1, unit_id: b.unit('kg') }] });
-    assert.equal(stolen.status, 400);
-    const own = await a.call('POST', '/ingredients', ayam);
-    assert.equal((await b.call('GET', `/ingredients/${own.body.data.id}`)).status, 404);
-    assert.equal((await b.sell([{ product_id: sotoA, quantity: 1 }], 11000)).status, 404);
+    const milikA = await a.batch(item(produkA, 'gram'));
+    const route = `/inventories/batches/${milikA.body.data.id}`;
+    assert.equal((await b.call('GET', route)).status, 404);
+    assert.equal((await b.call('PUT', route, { stock: 1 })).status, 404);
+    assert.equal((await b.call('DELETE', route)).status, 404);
 
     assert.equal((await a.call('PUT', `/flex-params/${a.unit('gram')}`, { conversion: 5 })).status, 403);
     assert.equal((await a.call('DELETE', `/flex-params/${a.unit('gram')}`)).status, 403);

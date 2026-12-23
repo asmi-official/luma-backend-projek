@@ -18,8 +18,6 @@ import { findCompanyById, findCompanyByUserId } from '../company/repository';
 import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
-import type Product from './model';
-import { countSellable, getProductRecipes } from '../product-ingredients/service';
 import { OWNER_ROLE } from '../users/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
 import { CreateProductInput, UpdateProductInput } from './types';
@@ -56,21 +54,6 @@ export const resolveOwnerId = async (
   }
 
   return { owner_id, company_code };
-};
-
-// uses_ingredients: produk punya takaran bahan, jadi yang membatasi penjualan adalah stok bahannya.
-// available_stock: jumlah yang masih bisa dijual (dari stok bahan, atau stok produk kalau tanpa takaran)
-const withAvailableStock = async (products: Product[], owner_id: string, t: Transaction) => {
-  const recipes = await getProductRecipes(products.map((product) => product.id), owner_id, t);
-
-  return products.map((product) => {
-    const recipe = recipes.get(product.id);
-    return {
-      ...product.toJSON(),
-      uses_ingredients: Boolean(recipe),
-      available_stock: recipe ? countSellable(recipe) : product.stock,
-    };
-  });
 };
 
 export const createProductService = async (
@@ -179,7 +162,7 @@ export const getAllProductsService = async (
   const { active: _active, ...whereWithoutActive } = effectiveWhere as Record<string, unknown>;
   const summary = await countProductsByActive(whereWithoutActive as WhereOptions, t);
 
-  return { rows: await withAvailableStock(rows, owner_id, t), count, ...summary };
+  return { rows, count, ...summary };
 };
 
 export const getProductByIdService = async (
@@ -194,7 +177,7 @@ export const getProductByIdService = async (
     throw new NotFoundError('Produk tidak ditemukan');
   }
 
-  return (await withAvailableStock([product], owner_id, t))[0];
+  return product;
 };
 
 export const updateProductService = async (
@@ -271,7 +254,7 @@ export const updateProductService = async (
     t
   );
 
-  return getProductByIdService(id, requester, t);
+  return findProductById(id, t);
 };
 
 // sync produk yang terikat 1 promo: daftar yang dikirim jadi acuan penuh.

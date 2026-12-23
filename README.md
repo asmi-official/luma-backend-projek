@@ -68,11 +68,8 @@ luma-backend-projek/
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
 │       ├── products/                   # Produk + foto + relasi promo
-│       ├── ingredients/                # Bahan baku + stoknya
-│       ├── product-ingredients/        # Takaran bahan per produk + konversi satuan
-│       ├── inventory/                  # Penyesuaian & mutasi stok produk / bahan
-│       ├── sales/                      # Transaksi kasir, memotong stok
-│       ├── sale-items/                 # Rincian produk per transaksi
+│       ├── inventory/                  # Stok masuk (belanja) + penyesuaian stok produk
+│       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
@@ -398,53 +395,28 @@ Perilaku:
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
-- `available_stock` = jumlah yang masih bisa dijual. Untuk produk dengan takaran bahan (`uses_ingredients: true`) dihitung dari stok bahannya, selain itu sama dengan `stock`
-
-### Bahan Baku — `/api/ingredients`
-| Method | URL | Auth | Keterangan |
-|--------|-----|------|-----------|
-| POST | `/` | Bearer | Buat bahan + stok awal + produk yang memakainya |
-| GET | `/` | Bearer | List + pagination/filter/sort/search |
-| GET | `/:id` | Bearer | Detail |
-| PUT | `/:id` | Bearer | Ubah nama / produk & takarannya |
-| DELETE | `/:id` | Bearer | Hapus (soft delete), takarannya ikut dibuang |
-
-```json
-{
-  "name": "Beras", "unit_id": "<kg>", "stock": 100,
-  "products": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
-}
-```
-
-- `quantity` = bahan yang terpakai per 1 produk terjual. Satuannya boleh beda dari satuan stok selama sejenis
-- `products` bersifat **sync penuh**: produk di luar daftar baru dilepas. Tidak dikirim = tidak berubah
-- `unit_id` tidak bisa diubah setelah dibuat. Stok diubah lewat `/api/inventories`, supaya selalu tercatat
 
 ### Inventory — `/api/inventories`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| POST | `/` | Bearer | Buat penyesuaian stok produk (`product_id`) atau bahan (`ingredient_id`) |
-| GET | `/` | Bearer | List + ringkasan per status |
-| GET | `/:id` | Bearer | Detail |
-| PUT | `/:id` | Bearer | Ubah / selesaikan dokumen Draft |
-| DELETE | `/:id` | Bearer | Hapus dokumen Draft |
+| POST | `/batches` | Bearer | Catat stok masuk (belanja) + produk yang memakainya |
+| GET | `/batches` | Bearer | List + pagination/filter/sort/search |
+| GET | `/batches/:id` | Bearer | Detail |
+| PUT | `/batches/:id` | Bearer | Ubah nama, jumlah, catatan, atau produk & takarannya |
+| DELETE | `/batches/:id` | Bearer | Hapus (soft delete) |
+| CRUD | `/`, `/:id` | Bearer | Penyesuaian stok produk (catatan saja) |
 
-- `type_of_adjustment`: `Tambah Stok` atau `Kurangi Stok`
-- `Draft` belum mengubah stok. Begitu `Selesai`, stok langsung berubah dan dokumennya terkunci
-- Penjualan di kasir otomatis menulis dokumen `Selesai` dengan `sale_id` terisi
+```json
+{
+  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "items": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
+}
+```
 
-### Transaksi Kasir — `/api/sales`
-| Method | URL | Auth | Keterangan |
-|--------|-----|------|-----------|
-| POST | `/` | Bearer | Catat penjualan dan potong stoknya |
-| GET | `/` | Bearer | List + pagination/filter/sort/search + `total_sales` |
-
-Body POST: `client_reference` (uuid baru per pembayaran), `payment_method` (`cash`/`qris`/`card`), `total`, `items: [{ product_id, quantity }]`.
-
-- Produk dengan takaran mengurangi stok bahan (takaran × jumlah), selain itu mengurangi stok produk
-- Stok kurang, produk nonaktif, atau `total` berbeda dari hitungan server → 409 dan tidak ada yang berubah
-- `client_reference` yang sama mengembalikan transaksi yang sudah ada, stok tidak terpotong dua kali
-- `?start_date=&end_date=` (YYYY-MM-DD, maks 90 hari) membatasi tanggal transaksi
+- Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
+- `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
+- `items` disimpan di `inventory_items` dan bersifat **sync penuh**. `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
+- Order belum memotong `remaining_stock`
 
 ### Promos — `/api/promos`
 | Method | URL | Auth | Keterangan |

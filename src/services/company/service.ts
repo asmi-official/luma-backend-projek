@@ -75,24 +75,6 @@ const resolveOwnerId = async (
   return requesterUser?.header_id ?? null;
 };
 
-// cabang tempat requester bekerja; owner dan karyawan tanpa cabang memakai pusat.
-// dipakai untuk dokumen yang cabangnya tidak dipilih user (transaksi kasir, stok awal bahan)
-export const resolveCompanyId = async (
-  requester: { user_id: string },
-  owner_id: string,
-  t: Transaction
-): Promise<string> => {
-  const user = await findUserById(requester.user_id, t);
-  if (user?.company_id) {
-    const company = await findCompanyById(user.company_id, t);
-    if (company?.owner_id === owner_id) return company.id;
-  }
-
-  const pusat = await findPusatByOwner(owner_id, t);
-  if (!pusat) throw new NotFoundError('Cabang tidak ditemukan');
-  return pusat.id;
-};
-
 export const createCompanyService = async (
   input: CreateCompanyInput,
   requester: { user_id: string; role: string },
