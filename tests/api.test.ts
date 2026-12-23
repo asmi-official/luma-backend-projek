@@ -17,16 +17,24 @@ let output = '';
 // pengganti Middleware AI: akun otomatis, lalu chat yang isinya dicatat supaya bisa diperiksa
 const AI_PORT = 4998;
 let lastChat: any;
+const chats: any[] = [];
 let aiAnswer = 'Jawaban AI';
+const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
+const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 const fakeMiddleware = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
-  if (req.url === '/v1/chat/completions') lastChat = body;
+  if (req.url === '/v1/chat/completions') {
+    chats.push(body);
+    // worker pemasaran juga memakai AI di belakang layar, kapan saja
+    if (isChatAI(body)) lastChat = body;
+  }
+  const isChat = req.url === '/v1/chat/completions';
   const data: Record<string, unknown> = {
     '/api/auth/register': { data: { access_token: 'token' } },
     '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
-    '/v1/chat/completions': { choices: [{ message: { content: aiAnswer } }] },
+    '/v1/chat/completions': { choices: [{ message: { content: isChat && isSummary(body) ? 'RINGKASAN' : aiAnswer } }] },
   };
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
 });
@@ -64,6 +72,15 @@ const register = async (name: string) => {
   const body = (await res.json()) as { data: { access_token: string } };
   assert.equal(res.status, 201, JSON.stringify(body));
   return { account, token: body.data.access_token };
+};
+
+const api = (token: string) => async (method: string, route: string, body?: unknown) => {
+  const res = await fetch(`${URL}/api${route}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as any };
 };
 
 before(async () => {
@@ -269,15 +286,6 @@ describe('inventory terhubung dengan produk', () => {
 });
 
 describe('akses karyawan mengikuti role dan cabang', () => {
-  const api = (token: string) => async (method: string, route: string, body?: unknown) => {
-    const res = await fetch(`${URL}/api${route}`, {
-      method,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { status: res.status, body: (await res.json()) as any };
-  };
-
   // satu usaha: pusat + 2 cabang, dan bantuan untuk membuat role serta karyawan yang bisa login
   const setup = async (name: string) => {
     const { token } = await register(name);
@@ -598,54 +606,105 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
 describe('Chat AI', () => {
   const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
-  const ask = async (token: string, messages: unknown, files: [name: string, content: Buffer][] = []) => {
+  const ask = async (token: string, input: Record<string, unknown>, files: [name: string, content: Buffer][] = []) => {
     const form = new FormData();
-    form.append('messages', JSON.stringify(messages));
+    Object.entries(input).forEach(([key, value]) => form.append(key, typeof value === 'string' ? value : JSON.stringify(value)));
     files.forEach(([name, content]) => form.append('files', new Blob([new Uint8Array(content)]), name));
     const res = await fetch(`${URL}/api/ai-analyst/chat`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
     return { status: res.status, body: (await res.json()) as any };
   };
 
-  it('meneruskan foto dan dokumen bersama pesan yang membawanya', async () => {
+  it('melanjutkan obrolan dari server, dengan lampiran lama yang dikirim ulang', async () => {
     const { token } = await register('Chat');
-    const res = await ask(
-      token,
-      [
-        { role: 'user', content: 'Baca ini', file_count: 2 },
-        { role: 'assistant', content: 'x'.repeat(5000) },
-        { role: 'user', content: '', file_count: 1 },
-      ],
-      [['nota.png', PNG], ['Daftar harga é.md', Buffer.from('# Kopi')], ['stok.csv', Buffer.from('a,b')]]
-    );
-    assert.deepEqual([res.status, res.body.data?.answer], [200, 'Jawaban AI'], JSON.stringify(res.body));
-
-    const [, first, answer, last] = lastChat.messages;
-    assert.deepEqual(first.content, [
+    const files: [string, Buffer][] = [['nota.png', PNG], ['Daftar harga é.md', Buffer.from('# Kopi')]];
+    const first = await ask(token, { content: 'Baca ini' }, files);
+    assert.deepEqual([first.status, first.body.data?.message.answer], [200, 'Jawaban AI'], JSON.stringify(first.body));
+    assert.deepEqual(first.body.data.message.attachments, ['nota.png', 'Daftar harga é.md']);
+    const sent = [
       { type: 'text', text: 'Baca ini' },
       { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } },
       { type: 'file', file: { filename: 'Daftar harga é.md', file_data: `data:text/markdown;base64,${Buffer.from('# Kopi').toString('base64')}` } },
-    ]);
-    assert.equal(answer.content.length, 5000);
+    ];
+    assert.deepEqual(lastChat.messages[1].content, sent);
+
+    const { chat_id, message } = first.body.data;
+    const next = await ask(token, { chat_id, content: '', file_message_ids: [message.id, message.id, ''] }, [...files, ['stok.csv', Buffer.from('a,b')]]);
+    assert.equal(next.body.data.chat_id, chat_id);
+    const [, question, answer, last] = lastChat.messages;
+    assert.deepEqual([question.content, answer.content], [sent, 'Jawaban AI']);
     assert.deepEqual([last.content[0].type, last.content[1].file.filename], ['text', 'stok.csv']);
+
+    // dibuka lagi nanti: isi lampirannya sudah tidak ada, AI hanya tahu namanya
+    await ask(token, { chat_id, content: 'Lanjut' });
+    assert.match(lastChat.messages[1].content, /^Baca ini\n\(Lampiran: nota.png, Daftar harga é.md\. Isinya/);
+    assert.equal(lastChat.messages.at(-1).content, 'Lanjut');
   });
 
-  it('tetap menerima pesan teks tanpa lampiran', async () => {
-    const { token } = await register('ChatTeks');
+  it('menyimpan riwayat milik user sendiri: daftar, cari, buka, hapus', async () => {
+    const { token } = await register('ChatRiwayat');
+    const call = api(token);
+    const orangLain = api((await register('ChatLain')).token);
     const res = await fetch(`${URL}/api/ai-analyst/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ messages: [{ role: 'user', content: 'Halo' }] }),
+      body: JSON.stringify({ content: 'Halo' }),
     });
-    assert.equal(res.status, 200);
+    const { chat_id } = ((await res.json()) as any).data;
     assert.equal(lastChat.messages[1].content, 'Halo');
+    await ask(token, { content: `Laporan 100% ${'panjang '.repeat(20)}` });
+    await ask(token, { chat_id, content: 'Lagi' });
+
+    const list = await call('GET', '/ai-analyst/chats');
+    assert.deepEqual([list.body.meta.total, list.body.data[0].title, list.body.data[1].title.length], [2, 'Halo', 60]);
+    assert.equal((await call('GET', `/ai-analyst/chats?search=${encodeURIComponent('100%')}`)).body.meta.total, 1);
+
+    const detail = (await call('GET', `/ai-analyst/chats/${chat_id}`)).body.data;
+    assert.deepEqual([detail.messages.map((m: any) => m.question), detail.has_more], [['Halo', 'Lagi'], false]);
+    const older = await call('GET', `/ai-analyst/chats/${chat_id}?before=${detail.messages[1].created_at}`);
+    assert.deepEqual(older.body.data.messages.map((m: any) => m.question), ['Halo']);
+
+    assert.equal((await orangLain('GET', '/ai-analyst/chats')).body.meta.total, 0);
+    assert.equal((await orangLain('GET', `/ai-analyst/chats/${chat_id}`)).status, 404);
+    assert.equal((await orangLain('DELETE', `/ai-analyst/chats/${chat_id}`)).status, 404);
+
+    assert.equal((await call('DELETE', `/ai-analyst/chats/${chat_id}`)).status, 200);
+    assert.equal((await call('GET', `/ai-analyst/chats/${chat_id}`)).status, 404);
+    assert.equal((await ask(token, { chat_id, content: 'Lagi' })).status, 404);
+    assert.equal((await call('GET', '/ai-analyst/chats')).body.meta.total, 1);
+  });
+
+  it('meringkas bagian lama obrolan panjang dan mengirimnya sebagai ingatan', async () => {
+    const { token } = await register('ChatPanjang');
+    aiAnswer = 'x'.repeat(14000);
+    let chat_id: string | undefined;
+    try {
+      for (const content of ['satu', 'dua', 'tiga']) {
+        chat_id = (await ask(token, { ...(chat_id && { chat_id }), content })).body.data.chat_id;
+      }
+    } finally {
+      aiAnswer = 'Jawaban AI';
+    }
+    for (let i = 0; i < 50 && !chats.some(isSummary); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const summary = chats.find(isSummary);
+    assert.equal(summary.tool_choice, 'none');
+    assert.match(summary.messages[1].content, /User: satu[\s\S]*User: dua/);
+    assert.doesNotMatch(summary.messages[1].content, /User: tiga/);
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await ask(token, { chat_id: chat_id!, content: 'empat' });
+    const [system, ...rest] = lastChat.messages;
+    assert.match(system.content, /RINGKASAN$/);
+    assert.deepEqual(rest.filter((m: any) => m.role === 'user').map((m: any) => m.content), ['tiga', 'empat']);
+    assert.equal((await api(token)('GET', `/ai-analyst/chats/${chat_id}`)).body.data.messages.length, 4);
   });
 
   it('memisahkan file yang ditulis AI dari jawabannya dan mengubahnya menjadi file asli', async () => {
     const { token } = await register('ChatFile');
     const content = '# Pengeluaran\n\n| Supplier | Total |\n|---|---|\n| Sumber | Rp 1.250.000 |';
     aiAnswer = `Ini laporannya.\n<file name="laporan.xlsx">\n${content}\n</file>`;
-    const res = await ask(token, [{ role: 'user', content: 'Buatkan laporan excel' }]).finally(() => (aiAnswer = 'Jawaban AI'));
-    assert.deepEqual(res.body.data, { answer: 'Ini laporannya.', files: [{ name: 'laporan.xlsx', content }] });
+    const res = await ask(token, { content: 'Buatkan laporan excel' }).finally(() => (aiAnswer = 'Jawaban AI'));
+    const { answer, files } = res.body.data.message;
+    assert.deepEqual({ answer, files }, { answer: 'Ini laporannya.', files: [{ name: 'laporan.xlsx', content }] });
 
     const download = (name: string, text: string, auth = token) =>
       fetch(`${URL}/api/ai-analyst/files`, {
@@ -673,18 +732,18 @@ describe('Chat AI', () => {
 
   it('menolak file yang tidak didukung, foto palsu, file terlalu besar, dan jumlah yang tidak cocok', async () => {
     const { token } = await register('ChatTolak');
-    const one = [{ role: 'user', content: 'Baca', file_count: 1 }];
-    const rejected: [unknown, [string, Buffer][], RegExp][] = [
+    const one = { content: 'Baca' };
+    const rejected: [Record<string, unknown>, [string, Buffer][], RegExp][] = [
       [one, [['program.exe', PNG]], /tidak didukung/],
       [one, [['lama.xls', PNG]], /xlsx/],
       [one, [['foto.png', Buffer.from('bukan foto')]], /bukan foto/],
       [one, [['besar.pdf', Buffer.alloc(10 * 1024 * 1024 + 1)]], /maksimal 10 MB/],
-      [one, [], /tidak lengkap/],
-      [[{ role: 'user', content: ' ' }], [], /kosong/],
-      [[{ role: 'user', content: 'x'.repeat(12001) }], [], /Maksimal 12000/],
+      [{ ...one, file_message_ids: [''] }, [], /tidak lengkap/],
+      [{ content: ' ' }, [], /kosong/],
+      [{ content: 'x'.repeat(12001) }, [], /Maksimal 12000/],
     ];
-    for (const [messages, files, message] of rejected) {
-      const res = await ask(token, messages, files);
+    for (const [input, files, message] of rejected) {
+      const res = await ask(token, input, files);
       assert.equal(res.status, 400);
       assert.match(res.body.errors[0].message, message);
     }

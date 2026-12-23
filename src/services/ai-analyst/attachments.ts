@@ -44,14 +44,16 @@ export const receiveAttachments = (req: Request, res: Response, next: NextFuncti
 
 const dataUrl = (mimeType: string, buffer: Buffer) => `data:${mimeType};base64,${buffer.toString('base64')}`;
 
+/** multer membaca nama file sebagai latin1 */
+export const attachmentName = (file: Express.Multer.File) => Buffer.from(file.originalname, 'latin1').toString('utf8');
+
 /** Foto dikirim sebagai gambar, dokumen sebagai file yang isinya dibaca middleware menjadi teks */
 export const toContentParts = (files: Express.Multer.File[]): ChatContentPart[] => {
   if (files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE) {
     throw rejectFile(`Total lampiran maksimal ${MAX_TOTAL_SIZE / MB} MB`);
   }
   return files.map((file) => {
-    // multer membaca nama file sebagai latin1
-    const filename = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const filename = attachmentName(file);
     const extension = path.extname(filename).toLowerCase();
 
     if (IMAGE_EXTENSIONS.includes(extension)) {
