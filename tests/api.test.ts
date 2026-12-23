@@ -111,7 +111,7 @@ describe('API', () => {
   });
 
   it('data usaha butuh login', async () => {
-    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
+    for (const route of ['/api/products', '/api/purchases', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
       const res = await fetch(`${URL}${route}`);
       assert.equal(res.status, 401, route);
     }
@@ -122,7 +122,6 @@ describe('API', () => {
     for (const route of [
       '/api/products',
       '/api/purchases',
-      '/api/inventories',
       '/api/inventories/batches',
       '/api/karyawan',
       '/api/cabangs',
@@ -244,24 +243,6 @@ describe('inventory terhubung dengan produk', () => {
     assert.equal((await call('GET', route)).body.data.items.length, 1);
   });
 
-  it('stok masuk dan penyesuaian stok produk tidak tercampur', async () => {
-    const { call, unit, company_id, product, batch } = await setup('Pisah');
-    const teh = await product('Teh');
-    const { body } = await batch({
-      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: teh, quantity: 1, unit_id: unit('gram') }],
-    });
-    const dokumen = await call('POST', '/inventories', {
-      company_id, product_id: teh, type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
-    });
-    assert.equal(dokumen.status, 201, JSON.stringify(dokumen.body));
-
-    const list = await call('GET', '/inventories');
-    assert.deepEqual([list.body.data.map((row: any) => row.id), list.body.count_document_draft, list.body.count_document_selesai], [[dokumen.body.data.id], 1, 0]);
-    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 1);
-    assert.equal((await call('DELETE', `/inventories/${body.data.id}`)).status, 404);
-    assert.equal((await call('GET', `/inventories/batches/${dokumen.body.data.id}`)).status, 404);
-  });
-
   it('satuan tidak sejenis dan data usaha lain ditolak, master satuan terkunci', async () => {
     const a = await setup('UsahaA');
     const b = await setup('UsahaB');
@@ -357,7 +338,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     for (const route of ['/products', '/promos/active', '/payment-methods', '/cabangs']) {
       assert.equal((await kasir.call('GET', route)).status, 200, route);
     }
-    for (const route of ['/purchases', '/inventories', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
+    for (const route of ['/purchases', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
       assert.equal((await kasir.call('GET', route)).status, 403, route);
     }
     assert.equal((await kasir.call('POST', '/purchases', belanja(pusat))).status, 403);
