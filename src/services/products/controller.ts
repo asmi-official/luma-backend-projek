@@ -25,6 +25,7 @@ const PRODUCT_FILTERABLE_KEYS = [
   'active',
   'user_id',
   'owner_id',
+  'company_id',
   'created_at',
   'created_by',
   'updated_at',
@@ -45,11 +46,9 @@ const buildProductQueryOptions = (req: Request) => {
 export const createProduct = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await createProductService(
       req.body,
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -65,13 +64,12 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
 export const getAllProducts = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildProductQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { search } = req.query as { search?: string };
 
     const { rows, count, total_active, total_inactive } = await getAllProductsService(
-      { user_id, role },
+      req.user!,
       where,
       order,
       page,
@@ -94,10 +92,9 @@ export const getAllProducts = async (req: Request, res: Response): Promise<void>
 export const getProductById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const result = await getProductByIdService(
       req.params['id'] as string,
-      { user_id, role },
+      req.user!,
       t
     );
 
@@ -112,12 +109,10 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
 export const updateProduct = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await updateProductService(
       req.params['id'] as string,
       req.body,
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -133,11 +128,9 @@ export const updateProduct = async (req: Request, res: Response): Promise<void> 
 export const deleteProduct = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     await deleteProductService(
       req.params['id'] as string,
-      { user_id, role, email },
+      req.user!,
       t
     );
 

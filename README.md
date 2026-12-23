@@ -392,6 +392,7 @@ Perilaku:
 | PUT | `/:id` | Bearer | Update (multipart) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
+- Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
@@ -422,7 +423,7 @@ Perilaku:
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat promo + produk yang dikenai |
 | GET | `/` | Bearer | List promo beserta produknya |
-| GET | `/active` | Bearer | Promo yang sedang aktif & dalam periode |
+| GET | `/active` | Bearer | Promo yang sedang aktif & dalam periode, bisa difilter |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update + sync produk |
 | PATCH | `/:id/toggle-active` | Bearer | Nonaktifkan / aktifkan kembali |

@@ -14,6 +14,7 @@ const FLEX_PARAM_FILTERABLE_KEYS = [
   'description',
   'user_id',
   'owner_id',
+  'company_id',
   'photo_id',
   'photo_url',
   'header_id',
@@ -48,14 +49,14 @@ const buildFlexParamQueryOptions = (req: Request, allowedKeys: readonly string[]
 export const createFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email, user_id } = req.user!;
 
     const result = await createFlexParamService({
       ...req.body,
       user_id,
       created_by: email,
       updated_by: email,
-    }, { user_id, role }, t, req.file);
+    }, req.user!, t, req.file);
 
     await t.commit();
     sendCreated(res, result, 'Flex param berhasil dibuat');
@@ -68,7 +69,7 @@ export const createFlexParam = async (req: Request, res: Response): Promise<void
 export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email, user_id } = req.user!;
     const files = (req.files as Express.Multer.File[]) ?? [];
 
     let items: Array<Partial<CreateFlexParamInput>>;
@@ -93,7 +94,7 @@ export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<
       updated_by: email,
     })) as CreateFlexParamInput[];
 
-    const result = await bulkCreateFlexParamService(inputs, { user_id, role }, t, files);
+    const result = await bulkCreateFlexParamService(inputs, req.user!, t, files);
 
     await t.commit();
     sendCreated(res, result, `${result.length} flex param berhasil dibuat`);
@@ -161,12 +162,12 @@ export const getFlexParamsByHeaderId = async (req: Request, res: Response): Prom
 export const updateFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email } = req.user!;
 
     const result = await updateFlexParamService(
       req.params['id'] as string,
       { ...req.body, updated_by: email },
-      { user_id, role },
+      req.user!,
       t,
       req.file
     );
@@ -182,9 +183,9 @@ export const updateFlexParam = async (req: Request, res: Response): Promise<void
 export const deleteFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email } = req.user!;
 
-    await deleteFlexParamService(req.params['id'] as string, email, { user_id, role }, t);
+    await deleteFlexParamService(req.params['id'] as string, email, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Flex param berhasil dihapus');

@@ -56,14 +56,14 @@ export const findProductById = async (id: string, t?: Transaction) => {
 
 export const findProductByName = async (
   name: string,
-  owner_id: string,
+  company_id: string | null,
   t?: Transaction,
   excludeId?: string,
 ) => {
   return Product.findOne({
     where: {
       name: { [Op.iLike]: name },
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
     },
     transaction: t,

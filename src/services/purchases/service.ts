@@ -62,10 +62,11 @@ const assertOwnedCompany = async (
 };
 
 // item boleh menunjuk produk terdaftar (product_id) atau berupa barang bebas.
-// kalau menunjuk produk, produknya wajib milik owner yang sama
+// kalau menunjuk produk, produknya wajib dari cabang yang sama
 const assertOwnedProducts = async (
   items: PurchaseItemInput[],
   owner_id: string,
+  company_id: string,
   t: Transaction
 ): Promise<void> => {
   const productIds = Array.from(
@@ -75,7 +76,7 @@ const assertOwnedProducts = async (
   if (productIds.length === 0) return;
 
   const products = await findProductsByIds(productIds, owner_id, t);
-  const foundIds = new Set(products.map((product) => product.id));
+  const foundIds = new Set(products.filter((product) => product.company_id === company_id).map((product) => product.id));
 
   const missingIds = productIds.filter((id) => !foundIds.has(id));
   if (missingIds.length > 0) {
@@ -152,7 +153,7 @@ export const createPurchaseService = async (
 
   const { owner_id, company_code } = await resolveOwnerId(requester, t);
   await assertOwnedCompany(input.company_id, owner_id, requester, t);
-  await assertOwnedProducts(input.items, owner_id, t);
+  await assertOwnedProducts(input.items, owner_id, input.company_id, t);
 
   const id = crypto.randomUUID();
   const currentYear = new Date().getFullYear();
@@ -315,7 +316,7 @@ export const updatePurchaseService = async (
   let total_amount = purchase.total_amount;
 
   if (input.items) {
-    await assertOwnedProducts(input.items, owner_id, t);
+    await assertOwnedProducts(input.items, owner_id, effectiveCompanyId, t);
 
     const built = buildItems(input.items, {
       purchase_id: id,

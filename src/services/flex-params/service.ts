@@ -6,7 +6,7 @@ import {
   updateFlexParam,
   deleteFlexParam,
 } from './repository';
-import { assertNotOwnerRole, getAllowedMenus } from '../access/service';
+import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, getAllowedMenus, resolveBranch } from '../access/service';
 import { findUserById } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
 import {
@@ -20,6 +20,8 @@ import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
 const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith('_OWNER');
+
+const CATEGORY_TYPE_PARAM = 'CATEGORY_OWNER';
 
 // master satuan dipakai semua usaha: mengubah nilai konversinya mengubah hitungan stok bahan semua orang,
 // jadi tidak bisa ditulis lewat API
@@ -47,18 +49,21 @@ const resolveOwnerId = async (
 const assertCanWrite = async (
   requester: { user_id: string; role: string },
   t: Transaction,
-  target: { type_param: string; owner_id?: string | null },
+  target: { type_param: string; owner_id?: string | null; company_id?: string | null },
   newTypeParam?: string
 ): Promise<void> => {
   if (requester.role === OWNER_ROLE) return;
 
-  const isCategory = target.type_param === 'CATEGORY_OWNER' && (newTypeParam ?? target.type_param) === 'CATEGORY_OWNER';
+  const isCategory = target.type_param === CATEGORY_TYPE_PARAM && (newTypeParam ?? target.type_param) === CATEGORY_TYPE_PARAM;
   const menus = await getAllowedMenus(requester, t);
   if (!isCategory || !menus?.includes('Kategori')) {
     throw new ForbiddenError('Role Anda tidak punya akses untuk mengubah data ini');
   }
   if (target.owner_id !== undefined && target.owner_id !== (await resolveOwnerId(requester, t))) {
     throw new NotFoundError('Flex param tidak ditemukan');
+  }
+  if (target.company_id !== undefined) {
+    await assertBranchAccess(requester, target.company_id, t, 'Flex param tidak ditemukan');
   }
 };
 
@@ -91,13 +96,19 @@ export const createFlexParamService = async (
   const id = crypto.randomUUID();
   const owner_id = await resolveOwnerId(requester, t);
   const level = await resolveLevel(input.header_id, t);
+  const company_id =
+    input.type_param === CATEGORY_TYPE_PARAM && owner_id
+      ? (await resolveBranch(requester, owner_id, input.company_id, t)).id
+      : null;
 
   if (isOwnerScopedTypeParam(input.type_param)) {
     const duplicate = await findDuplicateFlexParam(
       input.type_param,
       input.value_param,
       owner_id,
-      t
+      t,
+      undefined,
+      company_id
     );
     if (duplicate) {
       throw new ConflictError('Value param sudah digunakan untuk type param ini', [
@@ -127,6 +138,7 @@ export const createFlexParamService = async (
     ...input,
     id,
     owner_id,
+    company_id,
     level,
     photo_id,
     photo_url,
@@ -160,6 +172,7 @@ export const updateFlexParamService = async (
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
   assertNotUnit(flexParam.type_param, input.type_param);
   await assertCanWrite(requester, t, flexParam, input.type_param);
+  assertSameBranch(flexParam.company_id, input.company_id);
 
   const effectiveTypeParam = input.type_param ?? flexParam.type_param;
   const effectiveValueParam = input.value_param ?? flexParam.value_param;
@@ -183,7 +196,8 @@ export const updateFlexParamService = async (
       effectiveValueParam,
       flexParam.owner_id,
       t,
-      id
+      id,
+      flexParam.company_id
     );
     if (duplicate) {
       throw new ConflictError('Value param sudah digunakan untuk type param ini', [
@@ -218,7 +232,7 @@ export const updateFlexParamService = async (
     photo_url = doc.file_url;
   }
 
-  await updateFlexParam(id, { ...input, level, photo_id, photo_url }, t);
+  await updateFlexParam(id, { ...input, company_id: flexParam.company_id, level, photo_id, photo_url }, t);
 
   return findFlexParamById(id, t);
 };

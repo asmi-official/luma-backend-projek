@@ -9,6 +9,7 @@ export interface PromoProductInput {
 }
 
 export interface CreatePromoInput {
+  company_id?: string;           // cabang pemilik, default Pusat
   name: string;
   discount_type: 'percentage' | 'fixed' | 'special_price';
   // percentage → nilai %, fixed → nominal potongan, special_price → harga tetap
@@ -26,6 +27,7 @@ export interface CreatePromoInput {
 }
 
 export interface UpdatePromoInput {
+  company_id?: string;           // tidak bisa diubah
   name?: string;
   discount_type?: 'percentage' | 'fixed' | 'special_price';
   discount_value?: number;

@@ -105,14 +105,14 @@ export const findPromoById = async (id: string, t?: Transaction) => {
 
 export const findPromoByName = async (
   name: string,
-  owner_id: string,
+  company_id: string | null,
   t?: Transaction,
   excludeId?: string,
 ) => {
   return Promo.findOne({
     where: {
       name: { [Op.iLike]: name },
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
     },
     transaction: t,
@@ -191,13 +191,13 @@ export const findExpiredActivePromoIds = async (date: string, t?: Transaction): 
 };
 
 export const findActivePromos = async (
-  owner_id: string,
+  where: WhereOptions,
   t?: Transaction,
 ) => {
   const today = new Date().toISOString().split('T')[0];
   return Promo.findAll({
     where: {
-      owner_id,
+      ...where,
       status: 'Aktif',
       start_date: { [Op.lte]: today },
       end_date: { [Op.gte]: today },

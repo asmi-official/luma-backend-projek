@@ -5,8 +5,11 @@ import { findKaryawanByUserId } from '../karyawan/repository';
 import { findKaryawanBranchIds } from '../karyawan-branches/repository';
 import { findDuplicateFlexParam } from '../flex-params/repository';
 import FlexParam from '../flex-params/model';
+import Company from '../company/model';
+import { findCompanyById, findPusatByOwner } from '../company/repository';
 import { findRoleMenuPermissionsByRoleId } from '../role-menu-permissions/repository';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
+import { assertUuid } from '../../utils/quantity';
 
 type Requester = { user_id: string; role: string };
 
@@ -90,12 +93,42 @@ export const branchCondition = async (requester: Requester, column: string, t?: 
 /** Data cabang lain diperlakukan seperti tidak ada, sama seperti data usaha lain. */
 export const assertBranchAccess = async (
   requester: Requester,
-  company_id: string,
+  company_id: string | null,
   t: Transaction,
   message = 'Cabang tidak ditemukan'
 ): Promise<void> => {
   const branchIds = await getAllowedBranchIds(requester, t);
-  if (branchIds && !branchIds.includes(company_id)) throw new NotFoundError(message);
+  if (branchIds && (!company_id || !branchIds.includes(company_id))) throw new NotFoundError(message);
+};
+
+/**
+ * Cabang pemilik data baru. Tanpa company_id: Pusat, atau cabang pertama yang boleh dikelola peminta
+ * kalau Pusat bukan bagiannya.
+ */
+export const resolveBranch = async (
+  requester: Requester,
+  owner_id: string,
+  company_id: string | null | undefined,
+  t: Transaction
+): Promise<Company> => {
+  if (!company_id) {
+    const [branchIds, pusat] = [await getAllowedBranchIds(requester, t), await findPusatByOwner(owner_id, t)];
+    if (pusat && (!branchIds || branchIds.includes(pusat.id))) return pusat;
+    if (!branchIds?.[0]) throw new BadRequestError('Validasi gagal', [{ field: 'company_id', message: 'Cabang wajib dipilih' }]);
+    company_id = branchIds[0];
+  }
+
+  const company = await findCompanyById(assertUuid(company_id, 'company_id', 'Cabang'), t);
+  if (!company || company.owner_id !== owner_id) throw new NotFoundError('Cabang tidak ditemukan');
+  await assertBranchAccess(requester, company.id, t);
+  return company;
+};
+
+/** Produk, promo, dan kategori tetap di cabang tempat dibuat, karena saling terhubung di cabang itu. */
+export const assertSameBranch = (current: string | null, input: string | null | undefined): void => {
+  if (input && input !== current) {
+    throw new BadRequestError('Validasi gagal', [{ field: 'company_id', message: 'Cabang tidak dapat diubah setelah dibuat' }]);
+  }
 };
 
 /** Karyawan tidak bisa memberi (atau mengatur orang yang punya) akses melebihi aksesnya sendiri. */

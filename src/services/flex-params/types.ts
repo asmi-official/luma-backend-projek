@@ -1,4 +1,5 @@
 export interface CreateFlexParamInput {
+  company_id?: string | null;   // khusus CATEGORY_OWNER: cabang pemilik, default Pusat
   type_param: string;
   value_param: string;
   description?: string;
@@ -13,6 +14,7 @@ export interface CreateFlexParamInput {
 }
 
 export interface UpdateFlexParamInput {
+  company_id?: string | null;   // tidak bisa diubah
   type_param?: string;
   value_param?: string;
   description?: string;
