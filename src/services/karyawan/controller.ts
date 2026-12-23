@@ -18,17 +18,12 @@ import type {
   UpdateKaryawanInput,
 } from './types';
 
-const requesterFrom = (req: Request) => {
-  const { user_id, role, email } = req.user!;
-  return { user_id, role, email };
-};
-
 export const createKaryawan = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
     const result = await createKaryawanService(
       req.body as CreateKaryawanInput,
-      requesterFrom(req),
+      req.user!,
       t,
     );
     await t.commit();
@@ -45,7 +40,7 @@ export const getAllKaryawans = async (req: Request, res: Response): Promise<void
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count, total_active, total_inactive } = await getAllKaryawansService(
       req.query as KaryawanListQuery,
-      requesterFrom(req),
+      req.user!,
       page,
       limit,
       t,
@@ -66,7 +61,7 @@ export const getKaryawanById = async (req: Request, res: Response): Promise<void
   try {
     const result = await getKaryawanByIdService(
       req.params['id'] as string,
-      requesterFrom(req),
+      req.user!,
       t,
     );
     await t.commit();
@@ -83,7 +78,7 @@ export const updateKaryawan = async (req: Request, res: Response): Promise<void>
     const result = await updateKaryawanService(
       req.params['id'] as string,
       req.body as UpdateKaryawanInput,
-      requesterFrom(req),
+      req.user!,
       t,
     );
     await t.commit();
@@ -99,7 +94,7 @@ export const toggleKaryawanActive = async (req: Request, res: Response): Promise
   try {
     const result = await toggleKaryawanActiveService(
       req.params['id'] as string,
-      requesterFrom(req),
+      req.user!,
       t,
     );
     await t.commit();
@@ -120,7 +115,7 @@ export const resetKaryawanPassword = async (req: Request, res: Response): Promis
     await resetKaryawanPasswordService(
       req.params['id'] as string,
       req.body as ResetKaryawanPasswordInput,
-      requesterFrom(req),
+      req.user!,
       t,
     );
     await t.commit();
@@ -134,7 +129,7 @@ export const resetKaryawanPassword = async (req: Request, res: Response): Promis
 export const deleteKaryawan = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    await deleteKaryawanService(req.params['id'] as string, requesterFrom(req), t);
+    await deleteKaryawanService(req.params['id'] as string, req.user!, t);
     await t.commit();
     sendSuccess(res, null, 'Karyawan berhasil dihapus');
   } catch (err) {

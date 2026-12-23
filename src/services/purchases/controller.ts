@@ -74,11 +74,10 @@ const buildPurchaseQueryOptions = (req: Request) => {
 export const createPurchase = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
     const result = await createPurchaseService(
       parseBody(req.body),
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -94,7 +93,6 @@ export const createPurchase = async (req: Request, res: Response): Promise<void>
 export const getAllPurchases = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildPurchaseQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { search } = req.query as { search?: string };
@@ -106,7 +104,7 @@ export const getAllPurchases = async (req: Request, res: Response): Promise<void
       count_selesai,
       count_void,
       total_belanja,
-    } = await getAllPurchasesService({ user_id, role }, where, order, page, limit, t, search);
+    } = await getAllPurchasesService(req.user!, where, order, page, limit, t, search);
 
     await t.commit();
     sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil data pembelian', {
@@ -124,9 +122,8 @@ export const getAllPurchases = async (req: Request, res: Response): Promise<void
 export const getPurchaseById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
 
-    const result = await getPurchaseByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getPurchaseByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail pembelian');
@@ -139,12 +136,11 @@ export const getPurchaseById = async (req: Request, res: Response): Promise<void
 export const updatePurchase = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
     const result = await updatePurchaseService(
       req.params['id'] as string,
       parseBody(req.body),
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -160,9 +156,8 @@ export const updatePurchase = async (req: Request, res: Response): Promise<void>
 export const deletePurchase = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
-    await deletePurchaseService(req.params['id'] as string, { user_id, role, email }, t);
+    await deletePurchaseService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Pembelian berhasil dihapus');

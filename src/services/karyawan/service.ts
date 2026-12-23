@@ -1,11 +1,11 @@
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/bcrypt';
-import { assertBranchAccess, assertCanGrant, assertNotOwnerRole, branchCondition } from '../access/service';
-import { findKaryawanBranchIds, syncKaryawanBranches } from '../karyawan-branches/repository';
+import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds } from '../access/service';
+import { karyawanIdsInBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
 import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
-import { findCompanyById } from '../company/repository';
+import { countOwnedCompanies } from '../company/repository';
 import { findDuplicateFlexParam, findFlexParamById } from '../flex-params/repository';
 import {
   createUser,
@@ -115,9 +115,8 @@ const ensureOwnedRole = async (
 
 // tempat kerja karyawan = baris companies milik owner.
 // pusat (company_cabang = false) ikut valid, karena karyawan bisa ditempatkan di pusat
-const ensureOwnedBranch = async (branchId: string, ownerId: string, t: Transaction) => {
-  const branch = await findCompanyById(branchId, t);
-  if (!branch || branch.owner_id !== ownerId) {
+const ensureOwnedBranches = async (branchIds: string[], ownerId: string, t: Transaction) => {
+  if ((await countOwnedCompanies(branchIds, ownerId, t)) !== branchIds.length) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
 };
@@ -134,9 +133,13 @@ const parseBranchIds = async (
   }
 
   const ids = Array.from(new Set([branchId, ...((value as string[] | undefined) ?? [])]));
-  for (const id of ids) await ensureOwnedBranch(id, ownerId, t);
+  await ensureOwnedBranches(ids, ownerId, t);
   return ids;
 };
+
+// cabang yang ikut dimuat findKaryawanById
+const accessBranchIds = (karyawan: Karyawan): string[] =>
+  ((karyawan.toJSON() as KaryawanWithBranch).access_branches ?? []).map((row) => row.company_id);
 
 // karyawan milik usaha peminta, dan aksesnya tidak melebihi akses peminta
 const getManageableKaryawan = async (id: string, requester: Requester, t: Transaction): Promise<Karyawan> => {
@@ -146,7 +149,7 @@ const getManageableKaryawan = async (id: string, requester: Requester, t: Transa
 
   await assertCanGrant(
     requester,
-    { owner_id, role_id: await findRoleId(karyawan, t), branch_ids: await findKaryawanBranchIds(id, t) },
+    { owner_id, role_id: await findRoleId(karyawan, t), branch_ids: accessBranchIds(karyawan) },
     t,
   );
   return karyawan;
@@ -344,6 +347,10 @@ export const createKaryawanService = async (
   return toEmployeeResponse((await findKaryawanById(created.id, t))!);
 };
 
+// karyawan terlihat dari semua cabang yang dipegangnya, bukan hanya cabang utamanya. null = tanpa batas
+const inBranches = (companyIds: string[] | null): WhereOptions =>
+  companyIds ? { id: { [Op.in]: karyawanIdsInBranches(companyIds) } } : {};
+
 export const getAllKaryawansService = async (
   query: KaryawanListQuery,
   requester: Requester,
@@ -363,10 +370,9 @@ export const getAllKaryawansService = async (
   const where: WhereOptions = {
     owner_id,
     ...(role && { role }),
-    ...(branchId && { branch_id: branchId }),
     ...(status === 'active' && { active: true }),
     ...(status === 'inactive' && { active: false }),
-    [Op.and]: [await branchCondition(requester, 'branch_id', t)],
+    [Op.and]: [inBranches(await getAllowedBranchIds(requester, t)), inBranches(branchId ? [branchId] : null)],
     ...(search && {
       [Op.or]: [
         { name: { [Op.iLike]: `%${search}%` } },
@@ -395,7 +401,10 @@ export const getKaryawanByIdService = async (
   const { owner_id } = await resolveOwnerId(requester, t);
   const karyawan = await findKaryawanById(id, t);
   if (!karyawan || karyawan.owner_id !== owner_id) throw new NotFoundError('Karyawan tidak ditemukan');
-  await assertBranchAccess(requester, karyawan.branch_id, t, 'Karyawan tidak ditemukan');
+  const allowed = await getAllowedBranchIds(requester, t);
+  if (allowed && !accessBranchIds(karyawan).some((branchId) => allowed.includes(branchId))) {
+    throw new NotFoundError('Karyawan tidak ditemukan');
+  }
   return toEmployeeResponse(karyawan);
 };
 
@@ -432,12 +441,20 @@ export const updateKaryawanService = async (
   if (password) assertPassword(password);
   // cabangIds tidak dikirim: akses lama tetap, hanya tempat kerjanya yang mengikuti
   const branchIds = await parseBranchIds(
-    rawInput.cabangIds ?? (await findKaryawanBranchIds(id, t)).filter((company_id) => company_id !== karyawan.branch_id),
+    rawInput.cabangIds ?? accessBranchIds(karyawan).filter((company_id) => company_id !== karyawan.branch_id),
     branchId,
     owner_id,
     t,
   );
-  await ensureUniqueKaryawan(owner_id, { employeeId, email }, t, id);
+  await ensureUniqueKaryawan(
+    owner_id,
+    {
+      ...(employeeId !== karyawan.employee_id && { employeeId }),
+      ...(email !== karyawan.email && { email }),
+    },
+    t,
+    id,
+  );
 
   // role divalidasi ulang hanya kalau id-nya berubah, nama role ikut disinkronkan
   const roleParam = flexParamsRoleId && flexParamsRoleId !== karyawan.flex_params_role_id
@@ -505,7 +522,7 @@ export const updateKaryawanService = async (
   );
   await syncKaryawanBranches(karyawan, branchIds, requester, t);
 
-  return getKaryawanByIdService(id, requester, t);
+  return toEmployeeResponse((await findKaryawanById(id, t))!);
 };
 
 export const toggleKaryawanActiveService = async (

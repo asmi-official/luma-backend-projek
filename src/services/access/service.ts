@@ -13,6 +13,23 @@ type Requester = { user_id: string; role: string };
 const MENU_TYPE_PARAM = 'MENU_APP_LUMA';
 const ROLE_TYPE_PARAM = 'ROLE_OWNER';
 
+// akses peminta dibaca sekali per request: middleware dan service memakai objek req.user yang sama,
+// dan request berikutnya membawa objek baru, jadi perubahan akses tetap langsung berlaku
+const requestCache = new WeakMap<Requester, Map<string, Promise<unknown>>>();
+
+const oncePerRequest = <T>(requester: Requester, key: string, load: () => Promise<T>): Promise<T> => {
+  const cache = requestCache.get(requester) ?? new Map<string, Promise<unknown>>();
+  requestCache.set(requester, cache);
+  if (!cache.has(key)) cache.set(key, load());
+  return cache.get(key) as Promise<T>;
+};
+
+const findRequesterUser = (requester: Requester, t?: Transaction) =>
+  oncePerRequest(requester, 'user', () => findUserById(requester.user_id, t));
+
+const findRequesterKaryawan = (requester: Requester, t?: Transaction) =>
+  oncePerRequest(requester, 'karyawan', () => findKaryawanByUserId(requester.user_id, t));
+
 // nama role Owner membuka semua akses, jadi tidak boleh dipakai karyawan
 export const assertNotOwnerRole = (role: string | undefined, field: string): void => {
   if (role?.trim().toLowerCase() === OWNER_ROLE.toLowerCase()) {
@@ -40,26 +57,27 @@ export const getRoleMenus = async (owner_id: string, role_id: string, t?: Transa
 export const getAllowedMenus = async (requester: Requester, t?: Transaction): Promise<string[] | null> => {
   if (requester.role === OWNER_ROLE) return null;
 
-  const user = await findUserById(requester.user_id, t);
+  const user = await findRequesterUser(requester, t);
   if (!user?.header_id) return [];
+  const { header_id } = user;
 
   // id role dipakai lebih dulu, karena nama role bisa diganti owner
-  const karyawan = await findKaryawanByUserId(user.id, t);
+  const karyawan = await findRequesterKaryawan(requester, t);
   const role_id =
-    karyawan?.flex_params_role_id ?? (await findDuplicateFlexParam(ROLE_TYPE_PARAM, user.role, user.header_id, t))?.id;
+    karyawan?.flex_params_role_id ?? (await findDuplicateFlexParam(ROLE_TYPE_PARAM, user.role, header_id, t))?.id;
 
-  return role_id ? getRoleMenus(user.header_id, role_id, t) : [];
+  return role_id ? oncePerRequest(requester, `role:${role_id}`, () => getRoleMenus(header_id, role_id, t)) : [];
 };
 
 /** Id cabang yang boleh dikelola peminta; null berarti semua cabang usahanya (Owner). */
 export const getAllowedBranchIds = async (requester: Requester, t?: Transaction): Promise<string[] | null> => {
   if (requester.role === OWNER_ROLE) return null;
 
-  const karyawan = await findKaryawanByUserId(requester.user_id, t);
-  if (karyawan) return findKaryawanBranchIds(karyawan.id, t);
+  const karyawan = await findRequesterKaryawan(requester, t);
+  if (karyawan) return oncePerRequest(requester, 'branches', () => findKaryawanBranchIds(karyawan.id, t));
 
   // akun pengelola cabang tidak punya data karyawan, cabangnya ada di users.company_id
-  const user = await findUserById(requester.user_id, t);
+  const user = await findRequesterUser(requester, t);
   return user?.company_id ? [user.company_id] : [];
 };
 
@@ -92,7 +110,8 @@ export const assertCanGrant = async (
     throw new ForbiddenError('Karyawan ini punya akses ke cabang yang tidak Anda kelola. Minta Owner yang mengaturnya.');
   }
   if (menus && target.role_id) {
-    const targetMenus = await getRoleMenus(target.owner_id, target.role_id, t);
+    const { owner_id, role_id } = target;
+    const targetMenus = await oncePerRequest(requester, `role:${role_id}`, () => getRoleMenus(owner_id, role_id, t));
     if (targetMenus.some((menu) => !menus.includes(menu))) {
       throw new ForbiddenError('Role ini punya akses melebihi akses Anda. Minta Owner yang mengaturnya.');
     }
