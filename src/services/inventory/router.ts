@@ -6,11 +6,25 @@ import {
   updateInventory,
   deleteInventory,
 } from './controller';
+import {
+  createBatch,
+  deleteBatch,
+  getAllBatches,
+  getBatchById,
+  updateBatch,
+} from './batch-controller';
 import { authenticate } from '../../middlewares/authenticate';
 
 const router = Router();
 
 router.use(authenticate);
+
+// stok masuk (belanja) yang terhubung ke banyak produk. didaftarkan sebelum '/:id'
+router.post('/batches', createBatch);
+router.get('/batches', getAllBatches);
+router.get('/batches/:id', getBatchById);
+router.put('/batches/:id', updateBatch);
+router.delete('/batches/:id', deleteBatch);
 
 router.post('/', createInventory);
 router.get('/', getAllInventories);

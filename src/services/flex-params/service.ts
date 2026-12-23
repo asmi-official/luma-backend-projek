@@ -13,12 +13,20 @@ import {
   updateDocumentService,
   deleteDocumentService,
 } from '../documents/service';
-import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
-import { FlexParamCreationAttributes } from './model';
+import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
+import { FlexParamCreationAttributes, UNIT_TYPE_PARAM } from './model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
 const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith('_OWNER');
+
+// master satuan dipakai semua usaha: mengubah nilai konversinya mengubah hitungan stok bahan semua orang,
+// jadi tidak bisa ditulis lewat API
+const assertNotUnit = (...type_params: (string | undefined)[]): void => {
+  if (type_params.includes(UNIT_TYPE_PARAM)) {
+    throw new ForbiddenError('Master satuan tidak dapat diubah lewat API');
+  }
+};
 
 // owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
 // - kalau requester owner → owner_id = user_id-nya sendiri
@@ -55,6 +63,8 @@ export const createFlexParamService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
+  assertNotUnit(input.type_param);
+
   const id = crypto.randomUUID();
   const owner_id = await resolveOwnerId(requester, t);
   const level = await resolveLevel(input.header_id, t);
@@ -124,6 +134,7 @@ export const updateFlexParamService = async (
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
+  assertNotUnit(flexParam.type_param, input.type_param);
 
   const effectiveTypeParam = input.type_param ?? flexParam.type_param;
   const effectiveValueParam = input.value_param ?? flexParam.value_param;
@@ -188,6 +199,7 @@ export const updateFlexParamService = async (
 export const deleteFlexParamService = async (id: string, deleted_by: string, t: Transaction) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
+  assertNotUnit(flexParam.type_param);
 
   // jika ada photo → hapus document + file fisik dari disk dulu
   if (flexParam.photo_id) {

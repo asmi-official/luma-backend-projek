@@ -68,6 +68,8 @@ luma-backend-projek/
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
 │       ├── products/                   # Produk + foto + relasi promo
+│       ├── inventory/                  # Stok masuk (belanja) + penyesuaian stok produk
+│       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
@@ -307,7 +309,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -319,6 +321,11 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update, opsional ganti foto |
 | DELETE | `/:id` | Bearer | Hapus + hapus foto |
+
+`UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
+
+- Satuan turunan menunjuk satuan dasarnya lewat `header_id`, dan `conversion` menyimpan aturannya: 1 satuan ini = `conversion` × satuan dasar (gram → `0.001` kg)
+- Hanya bisa dibaca lewat API (tulis → 403). Menambah satuan baru lewat migration
 
 ### Company — `/api/companies`
 | Method | URL | Auth | Keterangan |
@@ -388,6 +395,28 @@ Perilaku:
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
+
+### Inventory — `/api/inventories`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/batches` | Bearer | Catat stok masuk (belanja) + produk yang memakainya |
+| GET | `/batches` | Bearer | List + pagination/filter/sort/search |
+| GET | `/batches/:id` | Bearer | Detail |
+| PUT | `/batches/:id` | Bearer | Ubah nama, jumlah, catatan, atau produk & takarannya |
+| DELETE | `/batches/:id` | Bearer | Hapus (soft delete) |
+| CRUD | `/`, `/:id` | Bearer | Penyesuaian stok produk (catatan saja) |
+
+```json
+{
+  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "items": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
+}
+```
+
+- Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
+- `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
+- `items` disimpan di `inventory_items` dan bersifat **sync penuh**: produk di luar daftar baru dilepas (soft delete, `deleted_by` terisi). `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
+- Order belum memotong `remaining_stock`
 
 ### Promos — `/api/promos`
 | Method | URL | Auth | Keterangan |

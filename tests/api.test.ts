@@ -82,7 +82,7 @@ describe('API', () => {
   });
 
   it('data usaha butuh login', async () => {
-    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/karyawan', '/api/cabangs']) {
+    for (const route of ['/api/products', '/api/purchases', '/api/inventories', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
       const res = await fetch(`${URL}${route}`);
       assert.equal(res.status, 401, route);
     }
@@ -94,6 +94,7 @@ describe('API', () => {
       '/api/products',
       '/api/purchases',
       '/api/inventories',
+      '/api/inventories/batches',
       '/api/karyawan',
       '/api/cabangs',
       '/api/promos',
@@ -104,5 +105,126 @@ describe('API', () => {
       const res = await fetch(`${URL}${route}`, { headers: { Authorization: `Bearer ${token}` } });
       assert.equal(res.status, 200, `${route}: ${await res.text()}`);
     }
+  });
+});
+
+describe('inventory terhubung dengan produk', () => {
+  // satu usaha dengan bantuan panggilan API dan data yang dipakai semua skenario
+  const setup = async (name: string) => {
+    const { token } = await register(name);
+    const call = async (method: string, route: string, body?: unknown) => {
+      const res = await fetch(`${URL}/api${route}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    const units = await call('GET', '/flex-params/type/UNIT?limit=100');
+    const unit = (value: string): string => units.body.data.find((row: any) => row.value_param === value).id;
+    const company_id: string = (await call('GET', '/cabangs')).body.data[0].id;
+    const category = await call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' });
+    const product = async (productName: string): Promise<string> => {
+      const res = await call('POST', '/products', {
+        name: productName, category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id;
+    };
+    const batch = (body: Record<string, unknown>) => call('POST', '/inventories/batches', { company_id, ...body });
+
+    return { call, unit, company_id, product, batch };
+  };
+
+  it('satu belanja dipakai banyak produk, dan belanja berikutnya mengantre di belakangnya', async () => {
+    const { call, unit, product, batch } = await setup('Warung');
+    const nasiGoreng = await product('Nasi Goreng');
+    const nasiUduk = await product('Nasi Uduk');
+    const items = [
+      { product_id: nasiGoreng, quantity: 150, unit_id: unit('gram') },
+      { product_id: nasiUduk, quantity: 0.2, unit_id: unit('kg') },
+    ];
+
+    const lama = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 100, items });
+    assert.equal(lama.status, 201, JSON.stringify(lama.body));
+    const baru = await batch({ name: 'beras', unit_id: unit('kg'), stock: 50.5, items });
+    assert.equal((await batch({ name: 'Telur', unit_id: unit('butir'), stock: 30 })).body.data.queue_position, 1);
+
+    const list = await call('GET', '/inventories/batches?search=beras');
+    assert.deepEqual(
+      list.body.data.map((row: any) => [row.stock, row.remaining_stock, row.queue_position, row.items.length]).sort((a: any, b: any) => a[2] - b[2]),
+      [[100, 100, 1, 2], [50.5, 50.5, 2, 2]]
+    );
+    assert.deepEqual(
+      lama.body.data.items.map((item: any) => [item.product.name, item.quantity, item.unit.value_param]).sort(),
+      [['Nasi Goreng', 150, 'gram'], ['Nasi Uduk', 0.2, 'kg']]
+    );
+
+    // yang lama hilang, yang baru naik ke depan
+    assert.equal((await call('DELETE', `/inventories/batches/${lama.body.data.id}`)).status, 200);
+    assert.equal((await call('GET', `/inventories/batches/${baru.body.data.id}`)).body.data.queue_position, 1);
+    // menghubungkan produk tidak menyentuh stok produknya
+    assert.equal((await call('GET', `/products/${nasiGoreng}`)).body.data.stock, 5);
+  });
+
+  it('jumlah dan produknya bisa dikoreksi, satuannya tidak', async () => {
+    const { call, unit, product, batch } = await setup('Koreksi');
+    const nasi = await product('Nasi');
+    const { body } = await batch({
+      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: nasi, quantity: 1, unit_id: unit('ons') }],
+    });
+    const route = `/inventories/batches/${body.data.id}`;
+
+    // produk yang sama diperbarui di baris yang sama, bukan dihapus lalu dibuat ulang
+    const takaran = await call('PUT', route, { items: [{ product_id: nasi, quantity: 2, unit_id: unit('ons') }] });
+    assert.deepEqual(
+      takaran.body.data.items.map((item: any) => [item.id, item.quantity]),
+      [[body.data.items[0].id, 2]]
+    );
+
+    const diubah = await call('PUT', route, { stock: 12.5, items: [] });
+    assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items], [12.5, 12.5, []]);
+    // yang sudah dilepas bisa dihubungkan lagi
+    const kembali = await call('PUT', route, { items: [{ product_id: nasi, quantity: 3, unit_id: unit('ons') }] });
+    assert.deepEqual([kembali.status, kembali.body.data.items.length], [200, 1]);
+    assert.equal((await call('PUT', route, { unit_id: unit('gram') })).status, 400);
+  });
+
+  it('stok masuk dan penyesuaian stok produk tidak tercampur', async () => {
+    const { call, unit, company_id, product, batch } = await setup('Pisah');
+    const { body } = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 10 });
+    const dokumen = await call('POST', '/inventories', {
+      company_id, product_id: await product('Teh'), type_of_adjustment: 'Tambah Stok', stock: 3, reason: 'Restock',
+    });
+    assert.equal(dokumen.status, 201, JSON.stringify(dokumen.body));
+
+    const list = await call('GET', '/inventories');
+    assert.deepEqual([list.body.data.map((row: any) => row.id), list.body.count_document_draft, list.body.count_document_selesai], [[dokumen.body.data.id], 1, 0]);
+    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 1);
+    assert.equal((await call('DELETE', `/inventories/${body.data.id}`)).status, 404);
+    assert.equal((await call('GET', `/inventories/batches/${dokumen.body.data.id}`)).status, 404);
+  });
+
+  it('satuan tidak sejenis dan data usaha lain ditolak, master satuan terkunci', async () => {
+    const a = await setup('UsahaA');
+    const b = await setup('UsahaB');
+    const produkA = await a.product('Nasi');
+    const beras = { name: 'Beras', unit_id: a.unit('kg'), stock: 10 };
+    const item = (product_id: string, unit: string) => ({ ...beras, items: [{ product_id, quantity: 1, unit_id: a.unit(unit) }] });
+
+    assert.equal((await a.batch(item(produkA, 'ml'))).status, 400);
+    assert.equal((await b.batch(item(produkA, 'gram'))).status, 400);
+    assert.equal((await b.batch({ ...beras, company_id: a.company_id })).status, 404);
+
+    const milikA = await a.batch(item(produkA, 'gram'));
+    const route = `/inventories/batches/${milikA.body.data.id}`;
+    assert.equal((await b.call('GET', route)).status, 404);
+    assert.equal((await b.call('PUT', route, { stock: 1 })).status, 404);
+    assert.equal((await b.call('DELETE', route)).status, 404);
+
+    assert.equal((await a.call('PUT', `/flex-params/${a.unit('gram')}`, { conversion: 5 })).status, 403);
+    assert.equal((await a.call('DELETE', `/flex-params/${a.unit('gram')}`)).status, 403);
+    assert.equal((await a.call('POST', '/flex-params', { type_param: 'UNIT', value_param: 'x' })).status, 403);
   });
 });

@@ -111,8 +111,10 @@ export const getAllInventoriesService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [
+    // stok masuk punya daftarnya sendiri (batch-service)
+    [Op.and]: [
+      { product_id: { [Op.ne]: null } },
+      ...(keyword ? [
         {
           [Op.or]: [
             { reason: { [Op.iLike]: '%' + keyword + '%' } },
@@ -122,8 +124,8 @@ export const getAllInventoriesService = async (
             { '$company.company_name$': { [Op.iLike]: '%' + keyword + '%' } },
           ],
         },
-      ],
-    }),
+      ] : []),
+    ],
   };
 
   const { rows, count } = await findAllInventories(effectiveWhere, order, page, limit, t);
@@ -147,7 +149,7 @@ export const getInventoryByIdService = async (
   const { owner_id } = await resolveOwnerId(requester, t);
   const inventory = await findInventoryById(id, t);
 
-  if (!inventory || inventory.owner_id !== owner_id) {
+  if (!inventory || inventory.owner_id !== owner_id || !inventory.product_id) {
     throw new NotFoundError('Data inventory tidak ditemukan');
   }
 
@@ -174,7 +176,7 @@ export const updateInventoryService = async (
     ]);
   }
 
-  const effectiveProductId = input.product_id ?? inventory.product_id;
+  const effectiveProductId = input.product_id ?? inventory.product_id!;
   const effectiveCompanyId = input.company_id ?? inventory.company_id;
 
   if (input.product_id || input.company_id) {
