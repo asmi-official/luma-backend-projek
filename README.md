@@ -68,6 +68,11 @@ luma-backend-projek/
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
 │       ├── products/                   # Produk + foto + relasi promo
+│       ├── ingredients/                # Bahan baku + stoknya
+│       ├── product-ingredients/        # Takaran bahan per produk + konversi satuan
+│       ├── inventory/                  # Penyesuaian & mutasi stok produk / bahan
+│       ├── sales/                      # Transaksi kasir, memotong stok
+│       ├── sale-items/                 # Rincian produk per transaksi
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
@@ -307,7 +312,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -319,6 +324,11 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update, opsional ganti foto |
 | DELETE | `/:id` | Bearer | Hapus + hapus foto |
+
+`UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
+
+- Satuan turunan menunjuk satuan dasarnya lewat `header_id`, dan `conversion` menyimpan aturannya: 1 satuan ini = `conversion` × satuan dasar (gram → `0.001` kg)
+- Hanya bisa dibaca lewat API (tulis → 403). Menambah satuan baru lewat migration
 
 ### Company — `/api/companies`
 | Method | URL | Auth | Keterangan |
@@ -388,6 +398,53 @@ Perilaku:
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
+- `available_stock` = jumlah yang masih bisa dijual. Untuk produk dengan takaran bahan (`uses_ingredients: true`) dihitung dari stok bahannya, selain itu sama dengan `stock`
+
+### Bahan Baku — `/api/ingredients`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Buat bahan + stok awal + produk yang memakainya |
+| GET | `/` | Bearer | List + pagination/filter/sort/search |
+| GET | `/:id` | Bearer | Detail |
+| PUT | `/:id` | Bearer | Ubah nama / produk & takarannya |
+| DELETE | `/:id` | Bearer | Hapus (soft delete), takarannya ikut dibuang |
+
+```json
+{
+  "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "products": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
+}
+```
+
+- `quantity` = bahan yang terpakai per 1 produk terjual. Satuannya boleh beda dari satuan stok selama sejenis
+- `products` bersifat **sync penuh**: produk di luar daftar baru dilepas. Tidak dikirim = tidak berubah
+- `unit_id` tidak bisa diubah setelah dibuat. Stok diubah lewat `/api/inventories`, supaya selalu tercatat
+
+### Inventory — `/api/inventories`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Buat penyesuaian stok produk (`product_id`) atau bahan (`ingredient_id`) |
+| GET | `/` | Bearer | List + ringkasan per status |
+| GET | `/:id` | Bearer | Detail |
+| PUT | `/:id` | Bearer | Ubah / selesaikan dokumen Draft |
+| DELETE | `/:id` | Bearer | Hapus dokumen Draft |
+
+- `type_of_adjustment`: `Tambah Stok` atau `Kurangi Stok`
+- `Draft` belum mengubah stok. Begitu `Selesai`, stok langsung berubah dan dokumennya terkunci
+- Penjualan di kasir otomatis menulis dokumen `Selesai` dengan `sale_id` terisi
+
+### Transaksi Kasir — `/api/sales`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Catat penjualan dan potong stoknya |
+| GET | `/` | Bearer | List + pagination/filter/sort/search + `total_sales` |
+
+Body POST: `client_reference` (uuid baru per pembayaran), `payment_method` (`cash`/`qris`/`card`), `total`, `items: [{ product_id, quantity }]`.
+
+- Produk dengan takaran mengurangi stok bahan (takaran × jumlah), selain itu mengurangi stok produk
+- Stok kurang, produk nonaktif, atau `total` berbeda dari hitungan server → 409 dan tidak ada yang berubah
+- `client_reference` yang sama mengembalikan transaksi yang sudah ada, stok tidak terpotong dua kali
+- `?start_date=&end_date=` (YYYY-MM-DD, maks 90 hari) membatasi tanggal transaksi
 
 ### Promos — `/api/promos`
 | Method | URL | Auth | Keterangan |

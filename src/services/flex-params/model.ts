@@ -1,6 +1,10 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
+// master satuan (kg, gram, liter, ...). global untuk semua usaha dan diisi lewat migration.
+// satuan turunan menunjuk satuan dasarnya lewat header_id: 1 satuan ini = conversion x satuan dasar
+export const UNIT_TYPE_PARAM = 'UNIT';
+
 export interface FlexParamAttributes {
   id: string;
   type_param: string;
@@ -12,6 +16,7 @@ export interface FlexParamAttributes {
   photo_url?: string | null;
   header_id?: string | null;
   level: number;
+  conversion?: string | null;   // khusus UNIT (DECIMAL → string)
   icon?: string | null;
   color_icon?: string | null;
   color_bg_icon?: string | null;
@@ -25,7 +30,7 @@ export interface FlexParamAttributes {
 }
 
 export interface FlexParamCreationAttributes
-  extends Optional<FlexParamAttributes, 'id' | 'description' | 'owner_id' | 'photo_id' | 'photo_url' | 'header_id' | 'level' | 'icon' | 'color_icon' | 'color_bg_icon' | 'deleted_at' | 'deleted_by' | 'active'> {}
+  extends Optional<FlexParamAttributes, 'id' | 'description' | 'owner_id' | 'photo_id' | 'photo_url' | 'header_id' | 'level' | 'conversion' | 'icon' | 'color_icon' | 'color_bg_icon' | 'deleted_at' | 'deleted_by' | 'active'> {}
 
 class FlexParam extends Model<FlexParamAttributes, FlexParamCreationAttributes> implements FlexParamAttributes {
   declare id: string;
@@ -38,6 +43,7 @@ class FlexParam extends Model<FlexParamAttributes, FlexParamCreationAttributes> 
   declare photo_url: string | null;
   declare header_id: string | null;
   declare level: number;
+  declare conversion: string | null;
   declare icon: string | null;
   declare color_icon: string | null;
   declare color_bg_icon: string | null;
@@ -110,6 +116,11 @@ FlexParam.init(
       type: DataTypes.INTEGER,
       allowNull: false,
       defaultValue: 1,
+    },
+    conversion: {
+      type: DataTypes.DECIMAL(18, 8),
+      allowNull: true,
+      defaultValue: null,
     },
     icon: {
       type: DataTypes.TEXT,
