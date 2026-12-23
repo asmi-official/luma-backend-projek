@@ -58,9 +58,8 @@ const buildInventoryQueryOptions = (req: Request) => {
 export const createInventory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
-    const result = await createInventoryService(req.body, { user_id, role, email }, t);
+    const result = await createInventoryService(req.body, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Penyesuaian stok berhasil dicatat');
@@ -73,7 +72,6 @@ export const createInventory = async (req: Request, res: Response): Promise<void
 export const getAllInventories = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildInventoryQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { search } = req.query as { search?: string };
@@ -85,7 +83,7 @@ export const getAllInventories = async (req: Request, res: Response): Promise<vo
       count_document_selesai,
       count_product,
     } = await getAllInventoriesService(
-      { user_id, role },
+      req.user!,
       where,
       order,
       page,
@@ -109,9 +107,8 @@ export const getAllInventories = async (req: Request, res: Response): Promise<vo
 export const getInventoryById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
 
-    const result = await getInventoryByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getInventoryByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail inventory');
@@ -124,12 +121,11 @@ export const getInventoryById = async (req: Request, res: Response): Promise<voi
 export const updateInventory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
     const result = await updateInventoryService(
       req.params['id'] as string,
       req.body,
-      { user_id, role, email },
+      req.user!,
       t
     );
 
@@ -144,9 +140,8 @@ export const updateInventory = async (req: Request, res: Response): Promise<void
 export const deleteInventory = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
 
-    await deleteInventoryService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteInventoryService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Data inventory berhasil dihapus');

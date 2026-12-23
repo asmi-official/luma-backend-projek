@@ -2,7 +2,7 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/bcrypt';
 import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds } from '../access/service';
-import { findKaryawanBranchIds, findKaryawanIdsByBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
+import { karyawanIdsInBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
 import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { countOwnedCompanies } from '../company/repository';
@@ -137,6 +137,10 @@ const parseBranchIds = async (
   return ids;
 };
 
+// cabang yang ikut dimuat findKaryawanById
+const accessBranchIds = (karyawan: Karyawan): string[] =>
+  ((karyawan.toJSON() as KaryawanWithBranch).access_branches ?? []).map((row) => row.company_id);
+
 // karyawan milik usaha peminta, dan aksesnya tidak melebihi akses peminta
 const getManageableKaryawan = async (id: string, requester: Requester, t: Transaction): Promise<Karyawan> => {
   const { owner_id } = await resolveOwnerId(requester, t);
@@ -145,7 +149,7 @@ const getManageableKaryawan = async (id: string, requester: Requester, t: Transa
 
   await assertCanGrant(
     requester,
-    { owner_id, role_id: await findRoleId(karyawan, t), branch_ids: await findKaryawanBranchIds(id, t) },
+    { owner_id, role_id: await findRoleId(karyawan, t), branch_ids: accessBranchIds(karyawan) },
     t,
   );
   return karyawan;
@@ -344,8 +348,8 @@ export const createKaryawanService = async (
 };
 
 // karyawan terlihat dari semua cabang yang dipegangnya, bukan hanya cabang utamanya. null = tanpa batas
-const inBranches = async (companyIds: string[] | null, t: Transaction): Promise<WhereOptions> =>
-  companyIds ? { id: { [Op.in]: await findKaryawanIdsByBranches(companyIds, t) } } : {};
+const inBranches = (companyIds: string[] | null): WhereOptions =>
+  companyIds ? { id: { [Op.in]: karyawanIdsInBranches(companyIds) } } : {};
 
 export const getAllKaryawansService = async (
   query: KaryawanListQuery,
@@ -368,9 +372,7 @@ export const getAllKaryawansService = async (
     ...(role && { role }),
     ...(status === 'active' && { active: true }),
     ...(status === 'inactive' && { active: false }),
-    [Op.and]: await Promise.all(
-      [await getAllowedBranchIds(requester, t), branchId ? [branchId] : null].map((ids) => inBranches(ids, t)),
-    ),
+    [Op.and]: [inBranches(await getAllowedBranchIds(requester, t)), inBranches(branchId ? [branchId] : null)],
     ...(search && {
       [Op.or]: [
         { name: { [Op.iLike]: `%${search}%` } },
@@ -400,7 +402,7 @@ export const getKaryawanByIdService = async (
   const karyawan = await findKaryawanById(id, t);
   if (!karyawan || karyawan.owner_id !== owner_id) throw new NotFoundError('Karyawan tidak ditemukan');
   const allowed = await getAllowedBranchIds(requester, t);
-  if (allowed && !(await findKaryawanBranchIds(id, t)).some((branchId) => allowed.includes(branchId))) {
+  if (allowed && !accessBranchIds(karyawan).some((branchId) => allowed.includes(branchId))) {
     throw new NotFoundError('Karyawan tidak ditemukan');
   }
   return toEmployeeResponse(karyawan);
@@ -439,12 +441,20 @@ export const updateKaryawanService = async (
   if (password) assertPassword(password);
   // cabangIds tidak dikirim: akses lama tetap, hanya tempat kerjanya yang mengikuti
   const branchIds = await parseBranchIds(
-    rawInput.cabangIds ?? (await findKaryawanBranchIds(id, t)).filter((company_id) => company_id !== karyawan.branch_id),
+    rawInput.cabangIds ?? accessBranchIds(karyawan).filter((company_id) => company_id !== karyawan.branch_id),
     branchId,
     owner_id,
     t,
   );
-  await ensureUniqueKaryawan(owner_id, { employeeId, email }, t, id);
+  await ensureUniqueKaryawan(
+    owner_id,
+    {
+      ...(employeeId !== karyawan.employee_id && { employeeId }),
+      ...(email !== karyawan.email && { email }),
+    },
+    t,
+    id,
+  );
 
   // role divalidasi ulang hanya kalau id-nya berubah, nama role ikut disinkronkan
   const roleParam = flexParamsRoleId && flexParamsRoleId !== karyawan.flex_params_role_id
@@ -512,7 +522,7 @@ export const updateKaryawanService = async (
   );
   await syncKaryawanBranches(karyawan, branchIds, requester, t);
 
-  return getKaryawanByIdService(id, requester, t);
+  return toEmployeeResponse((await findKaryawanById(id, t))!);
 };
 
 export const toggleKaryawanActiveService = async (
