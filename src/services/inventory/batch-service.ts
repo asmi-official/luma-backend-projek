@@ -35,15 +35,15 @@ const findUnits = async (ids: string[], t: Transaction): Promise<Map<string, Fle
 // satuan sejenis punya satuan dasar yang sama (gram & ons → kg)
 const baseUnitId = (unit: FlexParam): string => unit.header_id ?? unit.id;
 
-// hubungkan stok masuk ke produk-produk yang memakainya (sync penuh)
+// hubungkan stok masuk ke produk-produk yang memakainya (sync penuh), minimal 1 dan tidak boleh ada yang sama
 const syncItems = async (
   inventory: { id: string; unit_id: string },
-  items: BatchItemInput[],
+  items: BatchItemInput[] | undefined,
   owner_id: string,
   email: string,
   t: Transaction
 ): Promise<void> => {
-  if (!Array.isArray(items)) throw invalid('items', 'items harus berupa array');
+  if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Pilih minimal 1 produk yang memakai barang ini');
 
   const productIds = items.map((item, i) => assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk'));
   const unitIds = items.map((item, i) => assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan'));
@@ -115,7 +115,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
     t
   );
 
-  if (input.items) await syncItems({ id: created.id, unit_id }, input.items, owner_id, requester.email, t);
+  await syncItems({ id: created.id, unit_id }, input.items, owner_id, requester.email, t);
 
   return findBatch({ id: created.id }, t);
 };
