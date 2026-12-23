@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { registerService, loginService, createEmployeeService, getEmployeeByIdService, deleteEmployeeService, updateProfileService } from './service';
 import { findUserById } from './repository';
+import { getAllowedMenus } from '../access/service';
 import { refreshAccessToken } from '../../utils/jwt';
 import { sendCreated, sendSuccess, sendUnauthorized } from '../../utils/api-response';
 import { handleError, NotFoundError } from '../../utils/app-error';
@@ -56,7 +57,10 @@ export const getProfile = async (req: Request, res: Response): Promise<void> => 
     const user = await findUserById(user_id);
     if (!user) throw new NotFoundError('User tidak ditemukan');
 
-    sendSuccess(res, user, 'Berhasil mengambil profil');
+    // null = semua (Owner). dipakai frontend untuk menampilkan menu yang boleh dibuka
+    const menus = await getAllowedMenus({ user_id, role: req.user!.role });
+
+    sendSuccess(res, { ...user.toJSON(), menus }, 'Berhasil mengambil profil');
   } catch (err) {
     handleError(err, res);
   }

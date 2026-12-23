@@ -3,7 +3,8 @@ export interface CreateKaryawanInput {
   email: string;
   nomorHp: string;
   idKaryawan?: string;
-  cabangId: string;
+  cabangId: string;                   // tempat kerja
+  cabangIds?: string[];               // cabang yang boleh dikelola; cabangId selalu ikut
   role: string;
   flexParamsRoleId?: string | null;   // id role di flex_params (type_param = ROLE_OWNER)
   loginAccess: boolean;
@@ -17,6 +18,7 @@ export interface UpdateKaryawanInput {
   nomorHp?: string;
   idKaryawan?: string;
   cabangId?: string;
+  cabangIds?: string[];
   role?: string;
   flexParamsRoleId?: string | null;
   loginAccess?: boolean;

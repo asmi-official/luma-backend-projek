@@ -11,6 +11,7 @@ import {
   socialOAuthCallback,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { MARKETING_MENUS, requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 
@@ -19,6 +20,7 @@ const router = Router();
 router.get('/oauth/:platform/callback', socialOAuthCallback);
 
 router.use(authenticate);
+router.use(requireMenu({ read: MARKETING_MENUS, write: ['Akun Sosial Media'] }));
 
 // sebelum /:id supaya "platforms" & "oauth" tidak dianggap id
 router.get('/platforms', getSocialPlatforms);

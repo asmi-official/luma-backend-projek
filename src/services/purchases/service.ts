@@ -11,6 +11,7 @@ import {
   bulkCreatePurchaseItems,
   deleteItemsByPurchaseId,
 } from '../purchase-items/repository';
+import { assertBranchAccess, branchCondition } from '../access/service';
 import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
@@ -49,6 +50,7 @@ const toAmount = (value: unknown, field: string): string => {
 const assertOwnedCompany = async (
   company_id: string,
   owner_id: string,
+  requester: { user_id: string; role: string },
   t: Transaction
 ): Promise<void> => {
   const company = await findCompanyById(company_id, t);
@@ -56,6 +58,7 @@ const assertOwnedCompany = async (
   if (!company || company.owner_id !== owner_id) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
+  await assertBranchAccess(requester, company_id, t);
 };
 
 // item boleh menunjuk produk terdaftar (product_id) atau berupa barang bebas.
@@ -148,7 +151,7 @@ export const createPurchaseService = async (
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
 
   const { owner_id, company_code } = await resolveOwnerId(requester, t);
-  await assertOwnedCompany(input.company_id, owner_id, t);
+  await assertOwnedCompany(input.company_id, owner_id, requester, t);
   await assertOwnedProducts(input.items, owner_id, t);
 
   const id = crypto.randomUUID();
@@ -235,8 +238,9 @@ export const getAllPurchasesService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [
+    [Op.and]: [
+      await branchCondition(requester, 'company_id', t),
+      ...(keyword ? [
         {
           [Op.or]: [
             { purchase_number: { [Op.iLike]: '%' + keyword + '%' } },
@@ -244,8 +248,8 @@ export const getAllPurchasesService = async (
             { note: { [Op.iLike]: '%' + keyword + '%' } },
           ],
         },
-      ],
-    }),
+      ] : []),
+    ],
   };
 
   const { rows, count } = await findAllPurchases(effectiveWhere, order, page, limit, t);
@@ -269,6 +273,7 @@ export const getPurchaseByIdService = async (
   if (!purchase || purchase.owner_id !== owner_id) {
     throw new NotFoundError('Pembelian tidak ditemukan');
   }
+  await assertBranchAccess(requester, purchase.company_id, t, 'Pembelian tidak ditemukan');
 
   return purchase;
 };
@@ -303,7 +308,7 @@ export const updatePurchaseService = async (
   const effectiveCompanyId = input.company_id ?? purchase.company_id;
 
   if (input.company_id) {
-    await assertOwnedCompany(input.company_id, owner_id, t);
+    await assertOwnedCompany(input.company_id, owner_id, requester, t);
   }
 
   // rincian dikirim = sync penuh: baris lama dibuang, ditulis ulang dari input

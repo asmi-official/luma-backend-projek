@@ -6,6 +6,7 @@ import {
   updateFlexParam,
   deleteFlexParam,
 } from './repository';
+import { assertNotOwnerRole, getAllowedMenus } from '../access/service';
 import { findUserById } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
 import {
@@ -41,6 +42,26 @@ const resolveOwnerId = async (
   return requesterUser?.header_id ?? null;
 };
 
+// karyawan hanya boleh menulis kategori produk usahanya, lewat menu Kategori.
+// role, menu, dan master lain menentukan akses semua orang, jadi hanya owner yang boleh mengubahnya
+const assertCanWrite = async (
+  requester: { user_id: string; role: string },
+  t: Transaction,
+  target: { type_param: string; owner_id?: string | null },
+  newTypeParam?: string
+): Promise<void> => {
+  if (requester.role === OWNER_ROLE) return;
+
+  const isCategory = target.type_param === 'CATEGORY_OWNER' && (newTypeParam ?? target.type_param) === 'CATEGORY_OWNER';
+  const menus = await getAllowedMenus(requester, t);
+  if (!isCategory || !menus?.includes('Kategori')) {
+    throw new ForbiddenError('Role Anda tidak punya akses untuk mengubah data ini');
+  }
+  if (target.owner_id !== undefined && target.owner_id !== (await resolveOwnerId(requester, t))) {
+    throw new NotFoundError('Flex param tidak ditemukan');
+  }
+};
+
 // level tidak pernah dikirim/dipercaya dari client, selalu dihitung dari header_id:
 // - tidak punya header_id → level 1 (root)
 // - punya header_id → level = level milik header + 1, header_id wajib valid (exist)
@@ -64,6 +85,8 @@ export const createFlexParamService = async (
   file?: Express.Multer.File
 ) => {
   assertNotUnit(input.type_param);
+  await assertCanWrite(requester, t, { type_param: input.type_param });
+  if (input.type_param === 'ROLE_OWNER') assertNotOwnerRole(input.value_param, 'value_param');
 
   const id = crypto.randomUUID();
   const owner_id = await resolveOwnerId(requester, t);
@@ -129,15 +152,19 @@ export const bulkCreateFlexParamService = async (
 export const updateFlexParamService = async (
   id: string,
   input: UpdateFlexParamInput,
+  requester: { user_id: string; role: string },
   t: Transaction,
   file?: Express.Multer.File
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
   assertNotUnit(flexParam.type_param, input.type_param);
+  await assertCanWrite(requester, t, flexParam, input.type_param);
 
   const effectiveTypeParam = input.type_param ?? flexParam.type_param;
   const effectiveValueParam = input.value_param ?? flexParam.value_param;
+
+  if (effectiveTypeParam === 'ROLE_OWNER') assertNotOwnerRole(effectiveValueParam, 'value_param');
 
   // level dihitung ulang hanya kalau header_id ikut diubah, dan tidak boleh menjadikan dirinya sendiri sebagai header
   let level = flexParam.level;
@@ -196,10 +223,16 @@ export const updateFlexParamService = async (
   return findFlexParamById(id, t);
 };
 
-export const deleteFlexParamService = async (id: string, deleted_by: string, t: Transaction) => {
+export const deleteFlexParamService = async (
+  id: string,
+  deleted_by: string,
+  requester: { user_id: string; role: string },
+  t: Transaction
+) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
   assertNotUnit(flexParam.type_param);
+  await assertCanWrite(requester, t, flexParam);
 
   // jika ada photo → hapus document + file fisik dari disk dulu
   if (flexParam.photo_id) {

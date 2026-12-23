@@ -9,10 +9,12 @@ import {
   deletePromo,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireMenu({ read: 'any', write: ['Event Promo', 'Event & Promo'] }));
 
 router.post('/', createPromo);                        // buat promo baru
 router.get('/', getAllPromos);                         // list semua promo (paginated)

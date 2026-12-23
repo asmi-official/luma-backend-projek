@@ -14,10 +14,12 @@ import {
   updateBatch,
 } from './batch-controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireMenu({ write: ['Inventory'] }));
 
 // stok masuk (belanja) yang terhubung ke banyak produk. didaftarkan sebelum '/:id'
 router.post('/batches', createBatch);

@@ -10,11 +10,13 @@ import {
   deleteBriefAsset,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { MARKETING_MENUS, requireMenu } from '../../middlewares/require-menu';
 import upload from '../../config/multer';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireMenu({ read: MARKETING_MENUS, write: ['Brief & Aset'] }));
 
 router.post('/', createBrief);
 router.get('/', getAllBriefs);

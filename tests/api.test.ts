@@ -255,3 +255,172 @@ describe('inventory terhubung dengan produk', () => {
     assert.equal((await a.call('POST', '/flex-params', { type_param: 'UNIT', value_param: 'x' })).status, 403);
   });
 });
+
+describe('akses karyawan mengikuti role dan cabang', () => {
+  const api = (token: string) => async (method: string, route: string, body?: unknown) => {
+    const res = await fetch(`${URL}/api${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  // satu usaha: pusat + 2 cabang, dan bantuan untuk membuat role serta karyawan yang bisa login
+  const setup = async (name: string) => {
+    const { token } = await register(name);
+    const owner = api(token);
+
+    // menu tidak dibuat oleh migration, jadi disiapkan di sini (nama grup dan menunya sama seperti di aplikasi)
+    const menu = async (value_param: string, header_id?: string): Promise<string> => {
+      const list = await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100');
+      const found = list.body.data.find((row: any) => row.value_param === value_param);
+      return found?.id ?? (await owner('POST', '/flex-params', { type_param: 'MENU_APP_LUMA', value_param, header_id })).body.data.id;
+    };
+    const dataMaster = await menu('Data Master', await menu('BISNIS'));
+    await menu('Kategori', dataMaster);
+    await menu('Role Pengguna', dataMaster);
+
+    const pusat: string = (await owner('GET', '/cabangs')).body.data[0].id;
+    const cabang = async (company_name: string): Promise<string> => {
+      const res = await owner('POST', '/cabangs', { company_name, address: 'Jl. A', phone: '081', open_time: '08:00', close_time: '20:00' });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id;
+    };
+    const role = async (role_name: string, menus: string[]): Promise<string> => {
+      const ids: string[] = [];
+      for (const value of menus) ids.push(await menu(value));
+      const res = await owner('POST', '/role-menu-permissions', { role_name, flex_param_menu_id: ids });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data[0].flex_param_role_id;
+    };
+    const payload = (flexParamsRoleId: string, cabangId: string, cabangIds?: string[]) => {
+      const unique = `k${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+      return {
+        namaLengkap: 'Karyawan', email: `${unique}@example.com`, nomorHp: `08${Math.floor(1e9 + Math.random() * 9e9)}`,
+        cabangId, cabangIds, role: 'x', flexParamsRoleId, loginAccess: true, username: unique, password: 'Rahasia123!',
+      };
+    };
+    const karyawan = async (...args: Parameters<typeof payload>) => {
+      const input = payload(...args);
+      const res = await owner('POST', '/karyawan', input);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const login = await post('/api/users/login', { email: input.email, password: input.password });
+      const { data } = (await login.json()) as { data: { access_token: string } };
+      return { id: res.body.data.id as string, data: res.body.data, call: api(data.access_token) };
+    };
+    const belanja = (company_id: string) => ({
+      company_id, purchase_date: '2026-12-23', items: [{ item_name: 'Beras', quantity: 1, unit: 'kg', unit_price: 1000 }],
+    });
+
+    return { owner, pusat, cabang, role, payload, karyawan, belanja };
+  };
+
+  it('menu di luar role ditolak, menu yang diberikan ikut membuka turunannya', async () => {
+    const { owner, pusat, role, karyawan, belanja } = await setup('Menu');
+    const kasir = await karyawan(await role('Kasir', ['Kasir', 'Data Master']), pusat);
+
+    const profil = (await kasir.call('GET', '/users/profile')).body.data;
+    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Kasir', 'Kategori', 'Role Pengguna']);
+    assert.equal((await owner('GET', '/users/profile')).body.data.menus, null);
+
+    // data yang dipakai layar Kasir tetap terbaca
+    for (const route of ['/products', '/promos/active', '/payment-methods', '/cabangs']) {
+      assert.equal((await kasir.call('GET', route)).status, 200, route);
+    }
+    for (const route of ['/purchases', '/inventories', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
+      assert.equal((await kasir.call('GET', route)).status, 403, route);
+    }
+    assert.equal((await kasir.call('POST', '/purchases', belanja(pusat))).status, 403);
+    assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
+  });
+
+  it('Kasir boleh mengurangi stok produk tapi tidak mengubah produknya', async () => {
+    const { owner, pusat, role, karyawan } = await setup('Stok');
+    const category = await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' });
+    const product = await owner('POST', '/products', {
+      name: 'Nasi', category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
+    });
+    const route = `/products/${product.body.data.id}`;
+    const kasir = await karyawan(await role('Kasir', ['Kasir']), pusat);
+
+    assert.equal((await kasir.call('PUT', route, { stock: 4 })).status, 200);
+    assert.equal((await kasir.call('PUT', route, { stock: 4, sell_price: 1 })).status, 403);
+    assert.equal((await kasir.call('DELETE', route)).status, 403);
+    const { stock, sell_price } = (await owner('GET', route)).body.data;
+    assert.deepEqual([stock, Number(sell_price)], [4, 10000]);
+  });
+
+  it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {
+    const { owner, cabang, role, karyawan, belanja } = await setup('Cabang');
+    const [a, b, c] = [await cabang('A'), await cabang('B'), await cabang('C')];
+    const milikA = (await owner('POST', '/purchases', belanja(a))).body.data.id;
+    const milikC = (await owner('POST', '/purchases', belanja(c))).body.data.id;
+    const staf = await karyawan(await role('Staf', ['Pengeluaran']), a, [b]);
+    assert.deepEqual(staf.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'B']);
+
+    const cabangs = await staf.call('GET', '/cabangs?limit=100');
+    assert.deepEqual(cabangs.body.data.map((row: any) => row.company_name).sort(), ['A', 'B']);
+    const ids = async () => (await staf.call('GET', '/purchases')).body.data.map((row: any) => row.id);
+    assert.deepEqual(await ids(), [milikA]);
+    // filter dari client tidak bisa membuka cabang lain
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: c }]));
+    assert.equal((await staf.call('GET', `/purchases?filter=${filter}`)).body.meta.total, 0);
+
+    assert.equal((await staf.call('GET', `/purchases/${milikC}`)).status, 404);
+    assert.equal((await staf.call('DELETE', `/purchases/${milikC}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/purchases/${milikA}`, { company_id: c })).status, 404);
+    assert.equal((await staf.call('POST', '/purchases', belanja(c))).status, 404);
+    assert.equal((await staf.call('POST', '/purchases', belanja(b))).status, 201);
+
+    // owner mengganti izinnya: langsung berlaku tanpa login ulang, tempat kerja selalu ikut
+    const diubah = await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [c] });
+    assert.deepEqual(diubah.body.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'C']);
+    assert.deepEqual((await ids()).sort(), [milikA, milikC].sort());
+    // tidak dikirim berarti tidak berubah
+    await owner('PUT', `/karyawan/${staf.id}`, { namaLengkap: 'Staf Baru' });
+    assert.equal((await ids()).length, 2);
+  });
+
+  it('karyawan tidak bisa menaikkan aksesnya sendiri atau orang lain', async () => {
+    const { owner, pusat, cabang, role, payload, karyawan } = await setup('Naik');
+    const a = await cabang('A');
+    const hrd = await role('HRD', ['Karyawan', 'Data Master']);
+    const gudang = await role('Gudang', ['Inventory']);
+    const staf = await karyawan(hrd, a);
+    const diPusat = await karyawan(hrd, pusat);
+    const orangGudang = await karyawan(gudang, a);
+
+    assert.equal((await staf.call('POST', '/karyawan', payload(hrd, a))).status, 201);
+    assert.equal((await staf.call('POST', '/karyawan', payload(hrd, a, [pusat]))).status, 403);
+    assert.equal((await staf.call('POST', '/karyawan', payload(gudang, a))).status, 403);
+    assert.equal((await staf.call('PUT', `/karyawan/${staf.id}`, { cabangIds: [pusat] })).status, 403);
+    assert.equal((await staf.call('PATCH', `/karyawan/${orangGudang.id}/reset-password`, { password: 'Rahasia999!' })).status, 403);
+    assert.equal((await staf.call('GET', `/karyawan/${diPusat.id}`)).status, 404);
+
+    const menuId = (await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100')).body.data[0].id;
+    assert.equal((await staf.call('PUT', `/role-menu-permissions/${hrd}`, { flex_param_menu_id: [menuId] })).status, 403);
+    assert.equal((await staf.call('PUT', `/flex-params/${hrd}`, { value_param: 'Bos' })).status, 403);
+    assert.equal((await staf.call('DELETE', `/companies/${a}`)).status, 403);
+    assert.equal((await staf.call('DELETE', `/cabangs/${a}`)).status, 403);
+
+    const profil = await staf.call('PUT', '/users/profile', { full_name: 'Baru', role: 'Owner', company_id: pusat });
+    assert.deepEqual([profil.status, profil.body.data.full_name, profil.body.data.role], [200, 'Baru', 'HRD']);
+    assert.equal((await owner('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'owner' })).status, 400);
+  });
+
+  it('pengelola cabang hanya memegang cabangnya', async () => {
+    const { owner, cabang, role, belanja } = await setup('Kelola');
+    await role('Pengelola', ['Pengeluaran']);
+    const lain = await cabang('Lain');
+    const unique = `m${Date.now()}`;
+    const manager = { username: unique, full_name: 'Mira', email: `${unique}@example.com`, password: 'Rahasia123!', role: 'Pengelola', phone: `08${Date.now()}` };
+    const res = await owner('POST', '/cabangs', { company_name: 'Sendiri', address: 'x', phone: '081', open_time: '08:00', close_time: '20:00', manager });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const login = await post('/api/users/login', { email: manager.email, password: manager.password });
+    const call = api(((await login.json()) as any).data.access_token);
+
+    assert.equal((await call('POST', '/purchases', belanja(res.body.data.id))).status, 201);
+    assert.equal((await call('POST', '/purchases', belanja(lain))).status, 404);
+  });
+});
