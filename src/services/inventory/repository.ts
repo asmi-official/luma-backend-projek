@@ -82,6 +82,11 @@ export const findBatch = async (where: WhereOptions, t: Transaction) => {
   return Inventory.findOne({ where, attributes: batchAttributes, include: batchInclude(), transaction: t });
 };
 
+export const findBatchProductIds = async (inventory_id: string, t: Transaction): Promise<string[]> => {
+  const items = await InventoryItem.findAll({ where: { inventory_id }, attributes: ['product_id'], transaction: t });
+  return items.map((item) => item.product_id);
+};
+
 // daftar yang dikirim jadi acuan penuh: produk yang masih ada diperbarui, yang baru ditambah,
 // yang tidak disebut dihapus (soft delete) supaya tetap tercatat siapa yang membuat dan menghapusnya
 export const syncBatchItems = async (

@@ -1,5 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
-import { createBatch, deleteInventory, findAllBatches, findBatch, syncBatchItems, updateInventory } from './repository';
+import { createBatch, deleteInventory, findAllBatches, findBatch, findBatchProductIds, syncBatchItems, updateInventory } from './repository';
 import { assertBranchAccess, branchCondition } from '../access/service';
 import { resolveOwnerId } from '../products/service';
 import { findProductsByIds } from '../products/repository';
@@ -34,7 +34,7 @@ const baseUnitId = (unit: FlexParam): string => unit.header_id ?? unit.id;
 
 // hubungkan stok masuk ke produk-produk yang memakainya (sync penuh), minimal 1 dan tidak boleh ada yang sama
 const syncItems = async (
-  inventory: { id: string; unit_id: string },
+  inventory: { id: string; unit_id: string; company_id: string },
   items: BatchItemInput[] | undefined,
   owner_id: string,
   email: string,
@@ -45,13 +45,19 @@ const syncItems = async (
   const productIds = items.map((item, i) => assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk'));
   const unitIds = items.map((item, i) => assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan'));
 
+  // produknya dari cabang yang sama, kecuali yang sudah tersambung sebelum produk dibagi per cabang
   const products = await findProductsByIds(productIds, owner_id, t);
-  const ownedIds = new Set(products.map((product) => product.id));
+  const attachedIds = await findBatchProductIds(inventory.id, t);
+  const allowedIds = new Set(
+    products
+      .filter((product) => product.company_id === inventory.company_id || attachedIds.includes(product.id))
+      .map((product) => product.id)
+  );
   const units = await findUnits([inventory.unit_id, ...unitIds], t);
   const stockUnit = units.get(inventory.unit_id)!;
 
   const rows = items.map((item, i) => {
-    if (!ownedIds.has(item.product_id)) throw invalid(`items[${i}].product_id`, 'Produk tidak ditemukan');
+    if (!allowedIds.has(item.product_id)) throw invalid(`items[${i}].product_id`, 'Produk tidak ditemukan');
     if (productIds.indexOf(item.product_id) !== i) {
       throw invalid(`items[${i}].product_id`, 'Produk sudah ada di daftar');
     }
@@ -110,7 +116,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
     t
   );
 
-  await syncItems({ id: created.id, unit_id }, input.items, owner_id, requester.email, t);
+  await syncItems({ id: created.id, unit_id, company_id }, input.items, owner_id, requester.email, t);
 
   return findBatch({ id: created.id }, t);
 };
@@ -176,7 +182,7 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
     t
   );
   if (input.items !== undefined) {
-    await syncItems({ id, unit_id }, input.items, batch.owner_id, requester.email, t);
+    await syncItems({ id, unit_id, company_id: batch.company_id }, input.items, batch.owner_id, requester.email, t);
   }
 
   return findBatch({ id }, t);

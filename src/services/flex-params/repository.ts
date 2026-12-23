@@ -29,20 +29,22 @@ export const findFlexParamsByIds = async (ids: string[], t?: Transaction) => {
   return FlexParam.findAll({ where: { id: ids }, transaction: t });
 };
 
-// cek duplikat value_param dalam type_param+owner_id yang sama, exclude id tertentu (untuk update)
+// cek duplikat value_param dalam type_param+owner_id (kategori: +cabang) yang sama, exclude id tertentu (untuk update)
 // value_param dicocokkan case-insensitive (ILIKE) supaya "Makanan" dan "makanan" dianggap sama
 export const findDuplicateFlexParam = async (
   type_param: string,
   value_param: string,
   owner_id: string | null,
   t?: Transaction,
-  excludeId?: string
+  excludeId?: string,
+  company_id: string | null = null
 ) => {
   return FlexParam.findOne({
     where: {
       type_param,
       value_param: { [Op.iLike]: value_param },
       owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
     },
     transaction: t,

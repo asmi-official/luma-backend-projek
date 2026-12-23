@@ -13,6 +13,7 @@ import {
   toggleActivePromo,
   deletePromo,
 } from "./repository";
+import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch } from "../access/service";
 import { findUserById } from "../users/repository";
 import { syncProductPromoService } from "../products/service";
 import {
@@ -223,9 +224,10 @@ export const createPromoService = async (
   validateDiscountInput(input, true);
 
   const owner_id = await resolveOwnerId(requester, t);
+  const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
 
   // cek nama duplikat
-  const duplicateName = await findPromoByName(input.name, owner_id, t);
+  const duplicateName = await findPromoByName(input.name, company_id, t);
   if (duplicateName) {
     throw new ConflictError("Nama promo sudah digunakan", [
       { field: "name", message: "Nama promo sudah digunakan" },
@@ -257,6 +259,7 @@ export const createPromoService = async (
         resolveStatusFromPeriod(input.start_date, input.end_date),
       user_id: requester.user_id,
       owner_id,
+      company_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -264,7 +267,7 @@ export const createPromoService = async (
   );
 
   // pasang promo ini ke produk-produk yang dipilih
-  await syncProductPromoService(id, input.products, requester, t);
+  await syncProductPromoService({ id, owner_id, company_id }, input.products, requester, t);
 
   // dibaca ulang supaya produknya ikut lewat include
   return findPromoById(id, t);
@@ -287,9 +290,10 @@ export const getAllPromosService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [{ name: { [Op.iLike]: `%${keyword}%` } }],
-    }),
+    [Op.and]: [
+      await branchCondition(requester, "company_id", t),
+      ...(keyword ? [{ name: { [Op.iLike]: `%${keyword}%` } }] : []),
+    ],
   };
 
   // produk ikut lewat include di repository, jadi tidak perlu digabung manual
@@ -327,18 +331,22 @@ export const getPromoByIdService = async (
     throw new NotFoundError("Promo tidak ditemukan");
   }
 
+  await assertBranchAccess(requester, promo.company_id, t, "Promo tidak ditemukan");
+
   // produk ikut lewat include di findPromoById
   return promo;
 };
 
 export const getActivePromosService = async (
   requester: { user_id: string; role: string },
+  where: WhereOptions,
   t: Transaction,
 ) => {
   const owner_id = await resolveOwnerId(requester, t);
+  const branches = await branchCondition(requester, "company_id", t);
 
   // produk ikut lewat include di findActivePromos
-  return findActivePromos(owner_id, t);
+  return findActivePromos({ ...where, owner_id, [Op.and]: [branches] }, t);
 };
 
 export const updatePromoService = async (
@@ -347,12 +355,9 @@ export const updatePromoService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
-  const promo = await findPromoById(id, t);
+  const promo = await getPromoByIdService(id, requester, t);
 
-  if (!promo || promo.owner_id !== owner_id) {
-    throw new NotFoundError("Promo tidak ditemukan");
-  }
+  assertSameBranch(promo.company_id, input.company_id);
 
   // promo yang masa berlakunya sudah berakhir tidak boleh diubah lagi
   if (promo.status === "Selesai") {
@@ -366,7 +371,7 @@ export const updatePromoService = async (
 
   // cek nama duplikat jika nama diubah
   if (input.name && input.name !== promo.name) {
-    const duplicateName = await findPromoByName(input.name, owner_id, t, id);
+    const duplicateName = await findPromoByName(input.name, promo.company_id, t, id);
     if (duplicateName) {
       throw new ConflictError("Nama promo sudah digunakan", [
         { field: "name", message: "Nama promo sudah digunakan" },
@@ -460,7 +465,7 @@ export const updatePromoService = async (
   );
 
   // sync penuh: produk di luar daftar ini dilepas dari promo
-  await syncProductPromoService(id, input.products, requester, t);
+  await syncProductPromoService(promo, input.products, requester, t);
 
   return getPromoByIdService(id, requester, t);
 };
@@ -471,12 +476,7 @@ export const togglePromoActiveService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
-  const promo = await findPromoById(id, t);
-
-  if (!promo || promo.owner_id !== owner_id) {
-    throw new NotFoundError("Promo tidak ditemukan");
-  }
+  const promo = await getPromoByIdService(id, requester, t);
 
   // Nonaktif → kembali mengikuti periode (Aktif/Terjadwal/Selesai),
   // status lainnya → dimatikan jadi Nonaktif
@@ -494,16 +494,11 @@ export const deletePromoService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
-  const promo = await findPromoById(id, t);
-
-  if (!promo || promo.owner_id !== owner_id) {
-    throw new NotFoundError("Promo tidak ditemukan");
-  }
+  const promo = await getPromoByIdService(id, requester, t);
 
   // lepas dulu promo dari produk-produknya, kalau tidak promo_id & promo_discount
   // akan tetap menempel dan menunjuk promo yang sudah dihapus
-  const attachedProducts = await findProductsByPromoId(id, owner_id, t);
+  const attachedProducts = await findProductsByPromoId(id, promo.owner_id, t);
   if (attachedProducts.length > 0) {
     await bulkUpdateProductPromo(
       attachedProducts.map((product) => ({

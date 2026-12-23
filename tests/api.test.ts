@@ -361,6 +361,71 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([stock, Number(sell_price)], [4, 10000]);
   });
 
+  it('produk, kategori, dan promo milik satu cabang', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('Katalog');
+    const b = await cabang('B');
+    const kategori = (company_id?: string) =>
+      owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id });
+    const produk = (category_id: string, company_id?: string, call = owner) =>
+      call('POST', '/products', {
+        name: 'Nasi', category: 'Makanan', category_id, company_id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
+      });
+    const promo = (product_id: string, company_id: string) =>
+      owner('POST', '/promos', {
+        name: 'Hemat', discount_type: 'fixed', discount_value: 1000, start_date: '2099-01-01', end_date: '2099-01-02',
+        company_id, products: [{ id: product_id, promo_discount: 1000 }],
+      });
+
+    // nama yang sama boleh dipakai di cabang lain, tidak di cabang yang sama; tanpa cabang masuk Pusat
+    const katPusat = await kategori();
+    const katB = await kategori(b);
+    assert.deepEqual([katPusat.body.data.company_id, katB.body.data.company_id], [pusat, b]);
+    assert.equal((await kategori(b)).status, 409);
+    const nasiPusat = await produk(katPusat.body.data.id);
+    const nasiB = await produk(katB.body.data.id, b);
+    assert.deepEqual([nasiPusat.body.data.company_id, nasiB.body.data.company_id], [pusat, b]);
+    assert.equal((await produk(katB.body.data.id, b)).status, 409);
+    assert.equal((await produk(katPusat.body.data.id, b)).status, 404);
+
+    // promo hanya untuk produk cabangnya
+    const [idPusat, idB] = [nasiPusat.body.data.id, nasiB.body.data.id];
+    assert.equal((await promo(idPusat, b)).status, 404);
+    const promoB = await promo(idB, b);
+    assert.equal(promoB.status, 201, JSON.stringify(promoB.body));
+    assert.equal((await promo(idPusat, pusat)).status, 201);
+
+    // stok masuk juga hanya untuk produk cabangnya
+    const kg = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'kg').id;
+    const beras = (product_id: string) =>
+      owner('POST', '/inventories/batches', {
+        company_id: b, name: 'Beras', unit_id: kg, stock: 10, items: [{ product_id, quantity: 1, unit_id: kg }],
+      });
+    assert.equal((await beras(idPusat)).status, 400);
+    assert.equal((await beras(idB)).status, 201);
+
+    // cabang tidak bisa dipindah
+    assert.equal((await owner('PUT', `/products/${idB}`, { company_id: pusat })).status, 400);
+    assert.equal((await owner('PUT', `/flex-params/${katB.body.data.id}`, { company_id: pusat })).status, 400);
+
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: b }]));
+    for (const route of ['/products', '/promos', '/flex-params/type/CATEGORY_OWNER']) {
+      const { data } = (await owner('GET', `${route}?filter=${filter}`)).body;
+      assert.deepEqual(data.map((row: any) => row.company_id), [b], route);
+    }
+
+    // karyawan cabang B hanya melihat dan mengubah data cabang B
+    const staf = await karyawan(await role('Staf', ['Produk', 'Kategori', 'Event Promo']), b);
+    for (const [route, id] of [['/products', idB], ['/promos', promoB.body.data.id]]) {
+      assert.deepEqual((await staf.call('GET', route!)).body.data.map((row: any) => row.id), [id], route);
+    }
+    assert.equal((await staf.call('GET', `/products/${idPusat}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/products/${idPusat}`, { stock: 1 })).status, 404);
+    assert.equal((await staf.call('PUT', `/flex-params/${katPusat.body.data.id}`, { value_param: 'x' })).status, 404);
+    assert.equal((await produk(katPusat.body.data.id, pusat, staf.call)).status, 404);
+    const kopi = await staf.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Kopi' });
+    assert.equal(kopi.body.data.company_id, b);
+  });
+
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {
     const { owner, cabang, role, karyawan, belanja } = await setup('Cabang');
     const [a, b, c] = [await cabang('A'), await cabang('B'), await cabang('C')];

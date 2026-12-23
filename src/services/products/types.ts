@@ -1,4 +1,5 @@
 export interface CreateProductInput {
+  company_id?: string;   // cabang pemilik, default Pusat
   name: string;
   category: string;
   category_id: string;
@@ -11,6 +12,7 @@ export interface CreateProductInput {
 }
 
 export interface UpdateProductInput {
+  company_id?: string;   // tidak bisa diubah
   name?: string;
   category?: string;
   category_id?: string | null;
