@@ -53,10 +53,11 @@ export const createPromoEndingNotifications = (end_date: string) =>
  */
 export const createFeedbackNotifications = () =>
   sequelize.query(
-    `INSERT INTO notifications (id, type, title, message, menu, reference_id, owner_id, user_id, created_at)
+    `INSERT INTO notifications (id, type, title, message, menu, reference_id, details, owner_id, user_id, created_at)
      SELECT gen_random_uuid(), 'FEEDBACK_STATUS', 'Laporan Anda ' || s.label,
             '"' || f.title || '" ' || s.label || '.' || COALESCE(' ' || NULLIF(TRIM(h.note), ''), ''),
-            'Bantuan & Feedback', h.id, f.owner_id, f.user_id, now()
+            'Bantuan & Feedback', h.id, jsonb_build_object('feedback_id', f.id),
+            f.owner_id, f.user_id, now()
      FROM feedback_status_histories h
      JOIN feedbacks f ON f.id = h.feedback_id AND f.deleted_at IS NULL
      JOIN (VALUES ('reviewing', 'sedang ditinjau'), ('in_progress', 'sedang diproses'),

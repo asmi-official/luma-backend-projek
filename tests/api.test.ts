@@ -844,6 +844,13 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const admin = (await karyawan(await role('Riwayat', ['Riwayat Transaksi']), await cabang('B'))).call;
     assert.equal((await admin('GET', '/cashier-shifts')).body.meta.total, 0);
 
+    // dibuka dari notifikasi
+    const detail = (await owner('GET', `/cashier-shifts/${shift.id}`)).body.data;
+    assert.deepEqual([detail.id, detail.expected_cash, detail.difference], [shift.id, 133000, -3000]);
+    assert.deepEqual([(await admin('GET', `/cashier-shifts/${shift.id}`)).status, (await kasir('GET', `/cashier-shifts/${shift.id}`)).status], [404, 403]);
+    const asing = await setupKasir('ShiftAsing');
+    assert.equal((await asing.owner('GET', `/cashier-shifts/${shift.id}`)).status, 404);
+
     const kabar = (await owner('GET', '/notifications')).body.data.filter((row: any) => row.type === 'SHIFT_DIFFERENCE').map((row: any) => row.message);
     assert.ok(kabar.includes('Kasir Karyawan ditutup dengan uang kurang Rp3.000. Catatan: Beli es'), JSON.stringify(kabar));
   });
@@ -1536,6 +1543,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const promoBesok = ['PROMO_ENDING', 'Promo "Hemat" berakhir besok. Perpanjang kalau masih ingin dijalankan.'];
     const tayang = ['CONTENT_FAILED', 'Konten tidak jadi tayang: Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.'];
     assert.deepEqual(await isi(owner), [tayang, ['FEEDBACK_STATUS', '"Kasir lambat" sudah selesai. Sudah diperbaiki.'], promoBesok]);
+    const status = (await owner('GET', '/notifications')).body.data.find((row: any) => row.type === 'FEEDBACK_STATUS');
+    assert.deepEqual(status.details, { feedback_id: laporan });
     assert.deepEqual(await isi(staf.call), [tayang, promoBesok], 'status laporan hanya untuk pelapornya');
     const lain = await karyawan(await role('Lain', ['Event Promo']), await cabang('B'));
     assert.deepEqual(await isi(lain.call), []);

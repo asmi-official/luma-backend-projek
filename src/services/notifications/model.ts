@@ -31,6 +31,9 @@ export type NotificationType =
   | 'CONTENT_FAILED'
   | 'FEEDBACK_STATUS';
 
+/** Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */
+export type NotificationDetails = CopyProgress | CopyReport | { feedback_id: string };
+
 export interface NotificationAttributes {
   id: string;
   type: NotificationType;
@@ -42,7 +45,7 @@ export interface NotificationAttributes {
   owner_id: string;
   user_id: string | null; // null = semua yang boleh membuka menu dan cabangnya
   read_by: string[];
-  details: CopyProgress | CopyReport | null; // laporan yang dibuka dari notifikasinya
+  details: NotificationDetails | null;
   created_at?: Date;
 }
 
@@ -63,7 +66,7 @@ class Notification
   declare owner_id: string;
   declare user_id: string | null;
   declare read_by: string[];
-  declare details: CopyProgress | CopyReport | null;
+  declare details: NotificationDetails | null;
   declare created_at: Date;
 
   static associate(models: Record<string, any>): void {
