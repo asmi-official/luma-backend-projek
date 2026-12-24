@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy backend Luma di VPS, dijalankan CI/CD lewat SSH (lihat .github/workflows):
-#   tarik image -> backup database -> migration -> nyalakan versi baru -> tunggu sehat.
+#   samakan koneksi luma-mcp -> tarik image -> backup database -> migration -> nyalakan versi baru -> tunggu sehat.
 # Versi baru tidak sehat = versi sebelumnya dinyalakan lagi, dan script tetap gagal supaya run-nya merah.
 #
 # Variabel wajib: APP_DIR, IMAGE_TAG, CONTAINER_PREFIX, BACKEND_PORT. Opsional: GHCR_USER + GHCR_TOKEN,
@@ -104,6 +104,34 @@ backup_database() {
   find deploy/logs -name '*.log' | sort -r | tail -n +21 | xargs -r rm -f
 }
 
+# Menulis satu nilai ke .env.docker hanya bila berbeda. Tanda kutip tunggal supaya compose tidak mengartikan `$`.
+set_env() {
+  local line="$1='$2'" rest
+  if grep -qxF -- "$line" .env.docker; then return 0; fi
+  rest=$(grep -v "^$1=" .env.docker || true)
+  # lewat file sementara: gagal menulis (mis. disk penuh) tidak merusak pengaturan yang ada
+  { cp -p .env.docker .env.docker.new && printf '%s\n%s\n' "$rest" "$line" > .env.docker.new \
+    && mv .env.docker.new .env.docker; } || return 1
+  echo "Pengaturan $1 diperbarui"
+}
+
+# luma-mcp jalan di VPS yang sama, jadi key-nya diambil langsung dari container-nya: ganti key di sana cukup diikuti
+# deploy ulang di sini. Yang dicetak hanya nama pengaturannya. Tanpa luma-mcp, isi .env.docker dibiarkan.
+sync_luma_mcp() {
+  local settings api_key secret
+  settings=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' luma-mcp 2>/dev/null) || {
+    echo "luma-mcp tidak ditemukan, koneksinya tidak diubah"
+    return 0
+  }
+  api_key=$(sed -n 's/^MCP_USER_API_KEY=//p' <<< "$settings")
+  secret=$(sed -n 's/^LUMA_CONTEXT_SECRET=//p' <<< "$settings")
+  if [ -n "$api_key" ]; then
+    set_env LUMA_MCP_URL http://luma-mcp:8090/mcp || return 1
+    set_env LUMA_MCP_API_KEY "$api_key" || return 1
+  fi
+  if [ -n "$secret" ]; then set_env LUMA_CONTEXT_SECRET "$secret" || return 1; fi
+}
+
 export IMAGE_TAG CONTAINER_PREFIX BACKEND_PORT
 for net in proxy-net data-net; do docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null; done
 
@@ -115,6 +143,7 @@ if [ -n "${GHCR_TOKEN:-}" ]; then
   docker logout ghcr.io >/dev/null
 fi
 
+sync_luma_mcp || stop_deploy "Pengaturan luma-mcp tidak bisa ditulis ke .env.docker"
 backup_database || stop_deploy "Backup database gagal"
 
 # Migration dengan image baru dulu: gagal = deploy berhenti, container lama tetap jalan.
