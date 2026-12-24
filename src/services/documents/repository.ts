@@ -17,6 +17,10 @@ export const deleteDocument = async (id: string, t?: Transaction) => {
   return File.destroy({ where: { id }, transaction: t });
 };
 
+export const deleteDocuments = async (ids: string[], t?: Transaction) => {
+  return File.destroy({ where: { id: ids }, transaction: t });
+};
+
 export const findDocumentByIds = async (ids: string[], t?: Transaction) => {
   return File.findAll({ where: { id: ids }, transaction: t });
 };

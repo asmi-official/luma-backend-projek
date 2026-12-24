@@ -149,3 +149,20 @@ export const updateFlexParam = async (id: string, data: Partial<FlexParamCreatio
 export const deleteFlexParam = async (id: string, t?: Transaction) => {
   return FlexParam.destroy({ where: { id }, transaction: t });
 };
+
+/** Kategori produk milik beberapa cabang sekaligus */
+export const findBranchCategories = async (company_ids: string[], t: Transaction) => {
+  return FlexParam.findAll({ where: { type_param: 'CATEGORY_OWNER', company_id: company_ids }, transaction: t });
+};
+
+export const bulkCreateFlexParams = async (data: FlexParamCreationAttributes[], t: Transaction) => {
+  return FlexParam.bulkCreate(data, { transaction: t });
+};
+
+const COPIED_FIELDS = ['value_param', 'description', 'icon', 'color_icon', 'color_bg_icon', 'source_param_id', 'updated_by'] as const;
+
+/** Nilainya beda-beda per kategori, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
+export const bulkUpdateCopiedFlexParams = async (items: FlexParamCreationAttributes[], t: Transaction) => {
+  if (items.length === 0) return [];
+  return FlexParam.bulkCreate(items, { updateOnDuplicate: [...COPIED_FIELDS], transaction: t });
+};

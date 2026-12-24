@@ -331,6 +331,7 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat flex param, opsional foto |
 | POST | `/bulk` | Bearer | Buat banyak sekaligus |
+| POST | `/categories/copy` | Bearer | Salin kategori produk ke cabang lain |
 | GET | `/` | Bearer | List semua |
 | GET | `/type/:type_param` | Bearer | List by type |
 | GET | `/header/:header_id` | Bearer | List by header id |
@@ -339,6 +340,8 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 | DELETE | `/:id` | Bearer | Hapus + hapus foto |
 
 Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usaha itu. Selain itu master bersama: semua usaha bisa membacanya, dan mengubahnya hanya lewat migration atau database (tulis → 403).
+
+`POST /categories/copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `category_ids` (kosongkan untuk semua), dan `update_existing`. Salinan menyimpan id kategori asal di `source_param_id`, dengan aturan yang sama seperti salin produk: yang sudah ada dilewati, atau dengan `update_existing: true` disamakan nama, deskripsi, dan ikonnya; status aktifnya tetap. Balasannya `copied`, `updated`, dan `skipped` per cabang. Mengganti nama kategori ikut mengganti `products.category` milik produknya.
 
 `UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
 
@@ -483,6 +486,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat produk (multipart, field foto: `photo`) |
+| POST | `/copy` | Bearer | Salin produk ke cabang lain |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
 | GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
@@ -490,6 +494,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
+- `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, kategori dicocokkan dari kategori asalnya lalu namanya, dan dibuat bila belum ada, promo tidak ikut. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Balasannya `copied`, `updated`, dan `skipped` per cabang. Maksimal 1.000 salinan sekali kirim
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil

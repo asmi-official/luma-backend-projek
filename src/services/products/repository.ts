@@ -1,4 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
+import sequelize from "../../databases";
 import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
 export const createProduct = async (
@@ -127,6 +128,57 @@ export const findProductsByIds = async (
     where: { id: ids, owner_id },
     transaction: t,
   });
+};
+
+/** Produk satu cabang, semuanya atau hanya id yang diminta */
+export const findBranchProducts = async (company_id: string, ids: string[] | undefined, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id, ...(ids && { id: ids }) },
+    order: [['created_at', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
+/** Yang diperlukan untuk mengenali produk yang sudah ada di beberapa cabang */
+export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
+  return Product.findAll({
+    where: { company_id: company_ids },
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url'],
+    transaction: t,
+  });
+};
+
+export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: Transaction) => {
+  return Product.bulkCreate(data, { transaction: t });
+};
+
+const COPIED_FIELDS = [
+  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price'] as const;
+
+/** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
+export const bulkUpdateCopiedProducts = async (
+  items: (Pick<ProductCreationAttributes, (typeof COPIED_FIELDS | typeof PRICE_FIELDS)[number]> & { id: string })[],
+  with_price: boolean,
+  t: Transaction,
+) => {
+  if (items.length === 0) return [];
+  return Product.bulkCreate(items as ProductCreationAttributes[], {
+    updateOnDuplicate: with_price ? [...COPIED_FIELDS, ...PRICE_FIELDS] : [...COPIED_FIELDS],
+    transaction: t,
+  });
+};
+
+/** products.category menyimpan nama kategorinya, jadi disamakan setiap kali kategorinya berganti nama */
+export const syncProductCategoryNames = async (category_ids: string[], t: Transaction): Promise<void> => {
+  if (category_ids.length === 0) return;
+  await sequelize.query(
+    `UPDATE products p SET category = f.value_param
+     FROM flex_params f
+     WHERE f.id = p.category_id AND p.category_id IN (:category_ids) AND p.category IS DISTINCT FROM f.value_param`,
+    { replacements: { category_ids }, transaction: t }
+  );
 };
 
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
