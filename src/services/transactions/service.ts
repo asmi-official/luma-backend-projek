@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
@@ -23,14 +23,17 @@ import {
 import { findActivePromos } from '../promos/repository';
 import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
 import { decrypt } from '../../utils/encryption';
+import { getPublicBaseUrl } from '../../utils/public-url';
 import { assertUuid } from '../../utils/quantity';
 import {
   createTransaction,
   findAllTransactions,
+  findPendingTransaction,
   findPendingTransactions,
   findTransactionById,
   lockProducts,
   lockTransaction,
+  markPendingTransaction,
   reduceProductStock,
   searchCondition,
   summarizeTransactions,
@@ -145,16 +148,22 @@ export const createTransactionService = async (input: CreateTransactionInput, re
   // kunci stok dan koneksi database sudah dilepas sebelum menunggu Midtrans.
   // disimpan sebelum QR-nya dikirim ke Kasir, jadi tidak ada QR yang bisa dibayar tanpa catatan
   const { data, items, serverKey } = draft;
-  const qris = await createMidtransQris(serverKey, data.transaction_no, data.total);
+  const id = randomUUID();
+  const base = getPublicBaseUrl();
+  const callbackUrl = base && `${base}/api/transactions/${id}/midtrans-callback`;
+  const qris = await createMidtransQris(serverKey, data.transaction_no, data.total, callbackUrl);
   const transaction = await sequelize.transaction(async (t) => {
-    const { id } = await createTransaction({ ...data, status: 'pending' }, items, t);
+    await createTransaction({ ...data, id, status: 'pending' }, items, t);
     return findTransactionById(id, t);
   });
   return { transaction, qris };
 };
 
+const EXPIRED_NOTE = 'QRIS tidak dibayar sampai batas waktunya';
+const CANCELLED_NOTE = 'QRIS dibatalkan di Kasir';
+
 /** Mencatat hasil dari Midtrans. Aman dipanggil berkali-kali: hanya transaksi yang masih pending yang berubah */
-const applyPayment = async (id: string, payment: MidtransPayment, updated_by: string, closedNote: string): Promise<void> => {
+const applyPayment = async (id: string, payment: MidtransPayment, updated_by: string): Promise<void> => {
   if (payment.status === 'pending') return;
 
   await sequelize.transaction(async (t) => {
@@ -162,7 +171,7 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
     if (transaction?.status !== 'pending') return;
 
     if (payment.status === 'closed') {
-      await updateTransaction(id, { status: 'cancelled', status_note: closedNote, payment_proof: payment.proof, updated_by }, t);
+      await updateTransaction(id, { status: 'cancelled', status_note: transaction.status_note ?? EXPIRED_NOTE, payment_proof: payment.proof, updated_by }, t);
       return;
     }
     // uangnya sudah diterima, jadi transaksinya tetap lunas walaupun stoknya ternyata kurang
@@ -180,9 +189,6 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
     );
   });
 };
-
-const EXPIRED_NOTE = 'QRIS tidak dibayar sampai batas waktunya';
-const CANCELLED_NOTE = 'QRIS dibatalkan di Kasir';
 
 const getServerKey = async (owner_id: string): Promise<string> => {
   const gateway = await findPaymentGatewayByOwner(owner_id, 'MIDTRANS');
@@ -208,11 +214,27 @@ export const checkPaymentService = async (id: string, requester: Requester, { ca
   if (transaction.status !== 'pending') return transaction;
 
   const serverKey = await getServerKey(transaction.owner_id);
-  if (cancel) await expireMidtransQris(serverKey, transaction.transaction_no);
+  if (cancel) {
+    // dicatat sebelum QR ditutup, karena callback Midtrans bisa tiba sebelum balasannya
+    await markPendingTransaction(id, CANCELLED_NOTE);
+    await expireMidtransQris(serverKey, transaction.transaction_no);
+  }
   // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
   const payment = await getMidtransPayment(serverKey, transaction.transaction_no);
-  await applyPayment(id, payment, requester.email, cancel ? CANCELLED_NOTE : EXPIRED_NOTE);
+  await applyPayment(id, payment, requester.email);
   return findOwnTransaction(id, requester);
+};
+
+/**
+ * Midtrans memberi tahu bahwa status pembayaran berubah. Isi callback sengaja tidak dipakai karena siapa pun bisa
+ * mengirimnya; statusnya dibaca ulang dari Midtrans, jadi callback palsu tidak bisa membuat transaksi lunas.
+ */
+export const midtransCallbackService = async (id: string): Promise<void> => {
+  assertUuid(id, 'id', 'Transaksi');
+  const transaction = await findPendingTransaction(id);
+  if (!transaction) return;
+  const payment = await getMidtransPayment(await getServerKey(transaction.owner_id), transaction.transaction_no);
+  await applyPayment(id, payment, 'midtrans');
 };
 
 const MINUTE_MS = 60 * 1000;
@@ -230,7 +252,7 @@ export const syncPendingPaymentsService = async (): Promise<number> => {
       const serverKey = await getServerKey(owner_id);
       for (const { id, transaction_no } of pending.filter((transaction) => transaction.owner_id === owner_id)) {
         try {
-          await applyPayment(id, await getMidtransPayment(serverKey, transaction_no), 'system', EXPIRED_NOTE);
+          await applyPayment(id, await getMidtransPayment(serverKey, transaction_no), 'system');
         } catch (err) {
           // satu transaksi yang tidak dikenal Midtrans tidak menahan yang lain
           if (!(err instanceof NotFoundError)) throw err;

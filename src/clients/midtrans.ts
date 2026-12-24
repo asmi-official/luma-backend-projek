@@ -109,14 +109,15 @@ const request = async (
   method: 'GET' | 'POST',
   path: string,
   serverKey: string,
-  data?: unknown
+  data?: unknown,
+  headers?: Record<string, string>
 ): Promise<{ code: number; body: MidtransTransaction }> => {
   try {
     const res = await axios.request<MidtransTransaction>({
       method,
       url: `${getBaseUrl()}/v2/${path}`,
       data,
-      headers: { Authorization: buildAuthHeader(serverKey), Accept: 'application/json' },
+      headers: { Authorization: buildAuthHeader(serverKey), Accept: 'application/json', ...headers },
       timeout: REQUEST_TIMEOUT_MS,
       validateStatus: () => true,
     });
@@ -140,11 +141,17 @@ const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
   return Number.isNaN(time.getTime()) ? fallback : time;
 };
 
-export const createMidtransQris = async (serverKey: string, order_id: string, amount: number): Promise<MidtransQris> => {
+/** `callbackUrl` dipanggil Midtrans tiap status pembayaran ini berubah, jadi Owner tidak perlu mengaturnya di dashboard Midtrans */
+export const createMidtransQris = async (
+  serverKey: string,
+  order_id: string,
+  amount: number,
+  callbackUrl: string | null
+): Promise<MidtransQris> => {
   const { code, body } = await request('POST', 'charge', serverKey, {
     payment_type: 'qris',
     transaction_details: { order_id, gross_amount: amount },
-  });
+  }, callbackUrl ? { 'X-Override-Notification': callbackUrl } : undefined);
 
   const qr_url = body.actions?.find((action) => action.name === 'generate-qr-code')?.url;
   if (code !== 201 || !qr_url) {

@@ -14,6 +14,7 @@ import { findPublicationById, updatePublication } from './repository';
 import { findContentById } from '../marketing-contents/repository';
 import { getUsableAccessTokenService } from '../marketing-social-accounts/service';
 import { readDocumentFile } from '../documents/service';
+import { getPublicBaseUrl } from '../../utils/public-url';
 import { AppError } from '../../utils/app-error';
 import type MarketingContent from '../marketing-contents/model';
 
@@ -52,20 +53,13 @@ const detectMime = (buffer: Buffer, mediaType: string): string => {
   return buffer[0] === 0xff && buffer[1] === 0xd8 ? 'image/jpeg' : buffer[0] === 0x89 && buffer[1] === 0x50 ? 'image/png' : 'image/webp';
 };
 
-/**
- * Alamat publik file Luma: Instagram mengambil gambar sendiri dari internet. PUBLIC_BASE_URL, lalu
- * OAUTH_REDIRECT_BASE_URL (tunnel), lalu BASE_URL; alamat lokal ditolak dengan pesan yang jelas.
- */
+/** Alamat publik file Luma: Instagram mengambil gambar sendiri dari internet */
 const publicFileUrl = (fileUrl: string): string => {
-  const base = [process.env.PUBLIC_BASE_URL, process.env.OAUTH_REDIRECT_BASE_URL, process.env.BASE_URL]
-    .map((value) => value?.trim().replace(/\/+$/, ''))
-    .find(Boolean);
-  if (!base) throw new AppError('Isi PUBLIC_BASE_URL di .env dengan alamat publik backend Luma', 500);
-  const url = new URL(new URL(fileUrl).pathname, `${base}/`);
-  if (url.protocol !== 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname)) {
+  const base = getPublicBaseUrl();
+  if (!base) {
     throw new AppError('Instagram mengambil file dari alamat publik HTTPS: isi PUBLIC_BASE_URL di .env (atau jalankan tunnel)', 400);
   }
-  return url.toString();
+  return new URL(new URL(fileUrl).pathname, `${base}/`).toString();
 };
 
 // posting per platform (value_param SOCIAL_PLATFORMS, huruf kecil). Platform lain = unggah manual

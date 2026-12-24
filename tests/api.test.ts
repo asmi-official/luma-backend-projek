@@ -42,6 +42,8 @@ const fakeMiddleware = http.createServer(async (req, res) => {
 // pengganti Midtrans: hanya SERVER-KEY-TES yang diterima, status tiap order bisa diubah dari tes
 const MIDTRANS_PORT = 4997;
 const qrisOrders = new Map<string, string>();
+let callbackOnExpire: (() => Promise<unknown>) | null = null;
+const qrisCallbacks = new Map<string, string | undefined>();
 const fakeMidtrans = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -54,6 +56,7 @@ const fakeMidtrans = http.createServer(async (req, res) => {
     const { order_id, gross_amount } = body.transaction_details;
     if (body.payment_type !== 'qris' || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
     qrisOrders.set(order_id, 'pending');
+    qrisCallbacks.set(order_id, req.headers['x-override-notification'] as string | undefined);
     return void send(201, {
       transaction_status: 'pending', expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: `http://qr.test/${order_id}` }],
     });
@@ -64,6 +67,7 @@ const fakeMidtrans = http.createServer(async (req, res) => {
   if (action === 'expire') {
     if (status !== 'pending') return void send(412);
     qrisOrders.set(order, 'expire');
+    await callbackOnExpire?.();
     return void send(407, { transaction_status: 'expire' });
   }
   send(200, {
@@ -74,6 +78,7 @@ const fakeMidtrans = http.createServer(async (req, res) => {
 
 const aiEnv = {
   MIDTRANS_BASE_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
+  PUBLIC_BASE_URL: 'https://api.luma.test/',
   MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
   NINEROUTER_URL: 'http://127.0.0.1:1/v1',
   NINEROUTER_KEY: 'tes',
@@ -569,6 +574,46 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     const lain = await setup('QrisLain');
     assert.equal((await lain.owner('POST', `/transactions/${transaction.id}/check-payment`)).status, 404);
+  });
+
+  it('callback Midtrans menyelesaikan QRIS, dan callback palsu tidak', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Callback');
+    const aktif = await metode('QRIS');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    await aktif(true);
+    const nasi = await produk('Nasi', 10000, 5);
+    const buat = async () =>
+      (await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }] })).body.data.transaction;
+    const callback = async (transaction_no: string) => {
+      const url = qrisCallbacks.get(transaction_no) ?? '';
+      assert.ok(url.startsWith('https://api.luma.test/api/transactions/'), url);
+      return (await post(new globalThis.URL(url).pathname, { order_id: transaction_no, transaction_status: 'settlement' })).status;
+    };
+    const status = async ({ id }: { id: string }) => (await owner('GET', `/transactions/${id}`)).body.data.status;
+
+    const satu = await buat();
+    assert.equal(await callback(satu.transaction_no), 200);
+    assert.deepEqual([await status(satu), await stok(nasi)], ['pending', 5], 'mengaku lunas padahal belum dibayar');
+
+    qrisOrders.set(satu.transaction_no, 'settlement');
+    // Midtrans bisa mengirim callback yang sama lebih dari sekali
+    assert.deepEqual(await Promise.all([callback(satu.transaction_no), callback(satu.transaction_no)]), [200, 200]);
+    assert.equal(await callback(satu.transaction_no), 200);
+    assert.deepEqual([await status(satu), await stok(nasi)], ['paid', 4]);
+
+    const dua = await buat();
+    qrisOrders.set(dua.transaction_no, 'expire');
+    await callback(dua.transaction_no);
+    // dibatalkan Kasir: catatannya tetap benar walaupun callback Midtrans tiba lebih dulu
+    const tiga = await buat();
+    callbackOnExpire = () => callback(tiga.transaction_no);
+    const batal = (await kasir('POST', `/transactions/${tiga.id}/cancel-payment`)).body.data;
+    callbackOnExpire = null;
+    assert.deepEqual([batal.status, batal.status_note], ['cancelled', 'QRIS dibatalkan di Kasir']);
+    assert.deepEqual([await status(dua), await stok(nasi)], ['cancelled', 4]);
+
+    assert.equal((await post('/api/transactions/bukan-uuid/midtrans-callback', {})).status, 400);
+    assert.equal((await post('/api/transactions/00000000-0000-4000-8000-000000000000/midtrans-callback', {})).status, 200);
   });
 
   it('QRIS yang dibayar setelah layar Kasir ditutup diselesaikan worker', async () => {
