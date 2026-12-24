@@ -108,7 +108,8 @@ const summarize = (branches: Company[], copies: Copy[], total: number) =>
 
 /**
  * Menyalin produk satu cabang ke cabang lain. Produk yang sudah ada di cabang tujuan dilewati, atau disamakan dengan
- * asalnya bila update_existing. Stok dan status aktifnya tidak ikut diubah, karena itu urusan tiap cabang.
+ * asalnya bila update_existing. Stok dan status aktifnya tidak pernah ikut diubah, dan harganya hanya bila update_price,
+ * karena harga bisa berbeda tiap wilayah.
  */
 export const copyProductsService = async (input: CopyProductsInput, requester: Actor, t: Transaction) => {
   const owner_id = await resolveOwnerId(requester, t);
@@ -139,11 +140,10 @@ export const copyProductsService = async (input: CopyProductsInput, requester: A
     };
   };
 
-  await bulkUpdateCopiedProducts(copies.filter((copy) => copy.target).map(sharedFields), t);
+  await bulkUpdateCopiedProducts(copies.filter((copy) => copy.target).map(sharedFields), input.update_price === true, t);
   await bulkCreateProducts(
     created.map((copy) => ({
-      ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.product.active,
-      stock: input.copy_stock === true ? copy.product.stock : 0,
+      ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.product.active, stock: copy.product.stock,
       owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
     })),
     t

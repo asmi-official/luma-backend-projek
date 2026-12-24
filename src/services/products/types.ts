@@ -29,5 +29,5 @@ export interface CopyProductsInput {
   company_ids: string[];    // cabang tujuan
   product_ids?: string[];   // tidak dikirim = semua produk cabang asal
   update_existing?: boolean; // produk yang sudah ada disamakan dengan asalnya, default dilewati
-  copy_stock?: boolean;     // khusus produk baru, default mulai dari 0
+  update_price?: boolean;    // harga produk yang sudah ada ikut disamakan, default tetap harga cabangnya
 }

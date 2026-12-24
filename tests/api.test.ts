@@ -1601,14 +1601,14 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const foto = await fetch(`${URL}/api/products/${mie}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: form });
     assert.equal(foto.status, 200, await foto.text());
 
-    // semua produk ke dua cabang: yang namanya sudah ada dilewati, stok mulai dari 0
+    // semua produk ke dua cabang: yang namanya sudah ada dilewati, harga dan stok ikut
     const res = await salin({ company_ids: [b, c] });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const hasil = new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.skipped]]));
     assert.deepEqual([hasil.get(b), hasil.get(c)], [[1, 1], [2, 0]]);
     const [[mieB, nasiB], isiC] = [await isi(b), await isi(c)];
     assert.deepEqual([mieB.name, nasiB.stock, isiC.map((row) => row.name)], ['Mie', 7, ['Mie', 'Nasi']]);
-    assert.deepEqual([mieB.stock, Number(mieB.sell_price), Number(mieB.cost_price), mieB.category_id], [0, 10000, 6000, makananB]);
+    assert.deepEqual([mieB.stock, Number(mieB.sell_price), Number(mieB.cost_price), mieB.category_id], [7, 10000, 6000, makananB]);
     const kategoriC = (await owner('GET', `/flex-params/${isiC[0].category_id}`)).body.data;
     assert.deepEqual([kategoriC.company_id, kategoriC.value_param, kategoriC.icon], [c, 'Makanan', 'soup']);
     assert.equal(isiC[1].category_id, isiC[0].category_id, 'kategori yang sama hanya dibuat sekali');
@@ -1619,9 +1619,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('DELETE', `/products/${mie}`)).status, 200);
     assert.deepEqual([await gambar(mieB), await gambar(isiC[0])], ['gambar mie', 'gambar mie']);
 
-    // hanya yang dipilih, dengan stoknya; menyalin ulang tidak menggandakan
+    // hanya yang dipilih; menyalin ulang tidak menggandakan
     const d = await cabang('D');
-    assert.equal((await salin({ company_ids: [d], product_ids: [nasi], copy_stock: true })).status, 201);
+    assert.equal((await salin({ company_ids: [d], product_ids: [nasi] })).status, 201);
     assert.deepEqual((await isi(d)).map((row) => [row.name, row.stock]), [['Nasi', 7]]);
     assert.deepEqual((await salin({ company_ids: [d] })).body.data.map((row: any) => [row.copied, row.skipped]), [[0, 1]]);
 
@@ -1636,20 +1636,22 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual(dariC.map((row: any) => [row.copied, row.skipped]), [[1, 1], [1, 1]], 'hanya Mie yang belum ada');
     assert.equal((await isi(d)).find((row) => row.name === 'Mie').source_product_id, mie);
 
-    // update_existing: yang sudah ada disamakan dengan asalnya, tetapi stok dan statusnya tetap
+    // update_existing: yang sudah ada disamakan dengan asalnya, harganya hanya bila diminta, stok dan statusnya selalu tetap
     await owner('PUT', `/products/${nasi}`, { name: 'Nasi Uduk', sell_price: 12000 });
     await owner('PUT', `/products/${nasiD.id}`, { stock: 3, active: false });
     await produk('Teh', makanan, pusat);
     const fotoBaru = new FormData();
     fotoBaru.append('photo', new Blob(['gambar nasi'], { type: 'image/png' }), 'nasi.png');
     await fetch(`${URL}/api/products/${nasi}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: fotoBaru });
-    const samakan = async () => (await salin({ company_ids: [d], update_existing: true })).body.data.map((row: any) => [row.copied, row.updated, row.skipped]);
+    const samakan = async (isian = {}) => (await salin({ company_ids: [d], update_existing: true, ...isian })).body.data.map((row: any) => [row.copied, row.updated, row.skipped]);
     assert.deepEqual(await samakan(), [[1, 2, 0]]);
     const uduk = (await isi(d)).find((row) => row.id === nasiD.id);
-    assert.deepEqual([uduk.name, Number(uduk.sell_price), uduk.stock, uduk.active, uduk.sku], ['Nasi Uduk', 12000, 3, false, nasiD.sku]);
+    assert.deepEqual([uduk.name, Number(uduk.sell_price), uduk.stock, uduk.active, uduk.sku], ['Nasi Uduk', 10000, 3, false, nasiD.sku]);
     assert.equal(await gambar(uduk), 'gambar nasi');
-    assert.deepEqual(await samakan(), [[0, 3, 0]]);
-    assert.equal((await isi(d)).find((row) => row.id === uduk.id).photo_url, uduk.photo_url, 'foto yang sama tidak digandakan lagi');
+    assert.deepEqual(await samakan({ update_price: true }), [[0, 3, 0]]);
+    const seharga = (await isi(d)).find((row) => row.id === uduk.id);
+    assert.deepEqual([Number(seharga.sell_price), seharga.stock], [12000, 3]);
+    assert.equal(seharga.photo_url, uduk.photo_url, 'foto yang sama tidak digandakan lagi');
 
     // disalin balik: produk paling awal ikut diperbarui, bukan digandakan
     await owner('PUT', `/products/${uduk.id}`, { name: 'Nasi Kuning' });

@@ -152,17 +152,21 @@ export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: T
 };
 
 const COPIED_FIELDS = [
-  'name', 'category', 'category_id', 'unit', 'cost_price', 'sell_price', 'description',
-  'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'source_product_id', 'updated_by',
 ] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price'] as const;
 
 /** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
 export const bulkUpdateCopiedProducts = async (
-  items: (Pick<ProductCreationAttributes, (typeof COPIED_FIELDS)[number]> & { id: string })[],
+  items: (Pick<ProductCreationAttributes, (typeof COPIED_FIELDS | typeof PRICE_FIELDS)[number]> & { id: string })[],
+  with_price: boolean,
   t: Transaction,
 ) => {
   if (items.length === 0) return [];
-  return Product.bulkCreate(items as ProductCreationAttributes[], { updateOnDuplicate: [...COPIED_FIELDS], transaction: t });
+  return Product.bulkCreate(items as ProductCreationAttributes[], {
+    updateOnDuplicate: with_price ? [...COPIED_FIELDS, ...PRICE_FIELDS] : [...COPIED_FIELDS],
+    transaction: t,
+  });
 };
 
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
