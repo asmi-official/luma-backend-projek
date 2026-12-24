@@ -641,7 +641,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // di tanggal 1, kemarin sudah termasuk bulan lalu
     const kali = kemarin.slice(0, 7) === today.slice(0, 7) ? 1 : 0;
     assert.deepEqual([month.sales_total, month.expense_total], [22000 + 11000 * kali, 1000 + 1000 * kali]);
-    assert.deepEqual([low_stock.count, low_stock.items], [1, [{ id: teh, name: 'Teh', stock: 3, unit: 'porsi' }]]);
+    assert.deepEqual([low_stock.count, low_stock.items], [1, [{ id: teh, name: 'Teh', category: 'Makanan', stock: 3, unit: 'porsi' }]]);
     assert.deepEqual(activities.map((aktivitas: any) => aktivitas.type).sort(), ['expense', 'expense', 'sale', 'sale', 'sale']);
     assert.ok(activities.every((aktivitas: any) => aktivitas.user_name && aktivitas.amount > 0));
     const waktu = activities.map((aktivitas: any) => aktivitas.created_at);
@@ -659,6 +659,162 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const pengelola = (await karyawan(await role('Pengelola', ['Cabang']), cabangLain)).call;
     assert.equal((await pengelola('GET', `/cabangs/${pusat}/summary`)).status, 404);
     assert.deepEqual((await pengelola('GET', '/cabangs/today-totals')).body.data.map((row: any) => row.company_id), [cabangLain]);
+  });
+
+  it('Dashboard menghitung penjualan, laba, produk, dan aktivitas dari data asli', async () => {
+    const { owner, pusat, cabang, role, karyawan, belanja, kasir, produk, metode } = await setupKasir('Dashboard');
+    await (await metode('TUNAI'))(true);
+    const cabangLain = await cabang('B');
+    // harga modal setiap produk 4.000
+    const [nasi, teh, roti] = [await produk('Nasi 100%', 10000, 99), await produk('Teh', 5000, 99), await produk('Roti', 5000, 40)];
+    const db = openDatabase();
+    const today = wibDate(new Date());
+    const hari = (daysAgo: number) => wibDate(new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000));
+    const jual = async (items: [string, number][], total: number, paid_at: string, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: items.map(([product_id, quantity]) => ({ product_id, quantity })) });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      await db.query('UPDATE transactions SET status = :status, paid_at = :paid_at, created_at = :paid_at WHERE id = :id', {
+        replacements: { status, paid_at, id: res.body.data.transaction.id },
+      });
+    };
+    for (let i = 0; i < 3; i += 1) await jual([[nasi, 2], [teh, 1]], 27500, `${hari(1)}T12:15:00+07:00`);
+    await jual([[teh, 1]], 5500, `${hari(1)}T08:00:00+07:00`);
+    await jual([[teh, 1]], 5500, `${hari(1)}T23:30:00+07:00`);
+    await jual([[nasi, 9]], 99000, `${hari(2)}T12:00:00+07:00`, 'cancelled');
+    // 7 hari sebelumnya
+    await jual([[roti, 6]], 33000, `${hari(9)}T10:00:00+07:00`);
+    await jual([[teh, 2]], 11000, `${hari(9)}T10:00:00+07:00`);
+    await db.close();
+    await owner('PUT', `/products/${roti}`, { stock: 4 });
+    assert.equal((await owner('POST', '/purchases', { ...belanja(pusat), supplier_name: 'Pasar', status: 'Selesai' })).status, 201);
+
+    const dashboard = async (query: string, call = owner) => call('GET', `/dashboard?${query}`);
+    const { status, body } = await dashboard(`company_id=${pusat}`);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { period, totals, series, hours, top_products, growing_product, dropping_product, product_pair, low_stock, activities } = body.data;
+    assert.deepEqual(period, { from: hari(6), to: today, unit: 'day' });
+    // laba: 6 x 6.000 + 5 x 1.000
+    assert.deepEqual(totals, {
+      sales: { value: 93500, growth_percent: 112.5 },
+      profit: { value: 41000, growth_percent: 412.5 },
+      transactions: { value: 5, growth_percent: 150 },
+      average_transaction: { value: 18700, growth_percent: -15 },
+    });
+    assert.equal(series.length, 7);
+    assert.deepEqual(series.at(-2), { date: hari(1), revenue: 93500, count: 5 });
+    assert.deepEqual([hours[0].hour, hours.at(-1).hour, hours.find((jam: any) => jam.hour === 12).count], [8, 23, 3]);
+    assert.deepEqual(top_products.map((item: any) => [item.rank, item.id, item.sold, item.revenue, item.growth_percent]), [
+      [1, nasi, 6, 60000, null], [2, teh, 5, 25000, 150],
+    ]);
+    assert.equal(growing_product, null, 'pembanding di bawah 5 terjual belum disebut tren');
+    assert.deepEqual([dropping_product.id, dropping_product.sold, dropping_product.growth_percent], [roti, 0, -100]);
+    assert.deepEqual(product_pair, { product: 'Nasi 100%', other_product: 'Teh', together: 3, product_transactions: 3, normal_price: 15000 });
+    assert.deepEqual([low_stock.count, low_stock.items[0].id], [1, roti]);
+    assert.equal(activities.length, 5);
+
+    for (const [query, unit, points] of [['period=today', 'hour', 0], ['period=30d', 'day', 30], ['period=3m', 'week', 13], ['period=6m', 'month', 6]] as const) {
+      const { data } = (await dashboard(query)).body;
+      assert.deepEqual([data.period.unit, data.series.length], [unit, points], query);
+    }
+    assert.equal((await dashboard('period=year')).status, 200);
+    const kemarin = (await dashboard(`period=custom&start_date=${hari(1)}&end_date=${hari(1)}`)).body.data;
+    assert.deepEqual([kemarin.totals.sales, kemarin.period.unit], [{ value: 93500, growth_percent: null }, 'hour']);
+    for (const query of ['period=besok', 'period=custom', `period=custom&start_date=${today}&end_date=2099-01-01`, 'period=custom&start_date=2026-02-31&end_date=2026-03-01', 'company_id=x']) {
+      assert.equal((await dashboard(query)).status, 400, query);
+    }
+
+    // daftar lengkapnya: peringkat tetap sama saat dicari atau diurutkan
+    const daftar = async (query: string) => {
+      const res = await owner('GET', `/dashboard/products?company_id=${pusat}&${query}`);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return [res.body.meta.total, res.body.data.map((item: any) => item.rank), res.body.categories];
+    };
+    assert.deepEqual(await daftar('limit=1&page=2'), [2, [2], ['Makanan']]);
+    assert.deepEqual(await daftar('search=TEH'), [1, [2], ['Makanan']]);
+    assert.deepEqual(await daftar(`search=${encodeURIComponent('0%')}`), [1, [1], ['Makanan']]);
+    assert.deepEqual(await daftar('sort=growth&order=desc'), [2, [2, 1], ['Makanan']]);
+    assert.deepEqual(await daftar('category=Minuman'), [0, [], ['Makanan']]);
+    assert.equal((await owner('GET', '/dashboard/products?sort=id')).status, 400);
+    const detail = (await owner('GET', `/dashboard/products/${roti}?period=30d`)).body.data;
+    assert.deepEqual([detail.sold, detail.series.length, detail.hours], [6, 30, [{ hour: 10, revenue: 30000, count: 6 }]]);
+
+    const aktivitas = async (query: string) => (await owner('GET', `/dashboard/activities?${query}`)).body;
+    const semua = await aktivitas('limit=2&page=2');
+    assert.deepEqual([semua.meta.total, semua.data.length], [8, 2]);
+    const pengeluaran = await aktivitas('type=expense');
+    assert.deepEqual([pengeluaran.meta.total, pengeluaran.data[0].detail, pengeluaran.data[0].amount], [1, 'Pasar', 1000]);
+    const penjualan = await aktivitas('type=sale&search=TRX');
+    assert.equal(penjualan.meta.total, 7);
+    assert.ok(penjualan.data.some((item: any) => item.detail === 'Nasi 100% × 2, Teh × 1'));
+
+    // butuh menu Cabang, dan hanya cabang yang boleh dibuka
+    for (const route of ['', '/insight', '/products', `/products/${nasi}`, '/activities']) {
+      assert.equal((await kasir('GET', `/dashboard${route}`)).status, 403, route);
+    }
+    const pengelola = (await karyawan(await role('Pengelola', ['Cabang']), cabangLain)).call;
+    assert.equal((await dashboard(`company_id=${pusat}`, pengelola)).status, 404);
+    assert.equal((await dashboard('', pengelola)).body.data.totals.sales.value, 0);
+    assert.equal((await pengelola('GET', `/dashboard/products/${nasi}`)).status, 404);
+    const lain = await setup('DashboardLain');
+    assert.equal((await dashboard(`company_id=${pusat}`, lain.owner)).status, 404);
+  });
+
+  it('insight Dashboard ditulis AI sekali dari angka yang tampil, dan kegagalannya bisa diulang', async () => {
+    const { owner, pusat, kasir, produk, metode } = await setupKasir('Insight');
+    const insight = async (query = '') => {
+      for (let i = 0; i < 50; i += 1) {
+        const { status, body } = await owner('GET', `/dashboard/insight?company_id=${pusat}${query}`);
+        assert.equal(status, 200, JSON.stringify(body));
+        if (body.data.status !== 'processing') return body.data;
+        query = query.replace('&retry=true', '');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('insight tidak selesai');
+    };
+    const ditulis = () => chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).length;
+    const sebelum = ditulis();
+    assert.deepEqual(await insight(), { status: 'empty' });
+    assert.equal(ditulis(), sebelum, 'tanpa penjualan AI tidak dipanggil');
+
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 50);
+    assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 22000, items: [{ product_id: nasi, quantity: 2 }] })).status, 201);
+    const jawabanBiasa = aiAnswer;
+    try {
+      aiAnswer = 'Maaf, saya tidak bisa.';
+      assert.equal((await insight()).status, 'failed');
+      assert.equal((await insight()).status, 'failed');
+      assert.equal(ditulis(), sebelum + 1, 'kegagalan tidak memanggil AI terus');
+
+      aiAnswer = '```json\n{"headline":"Penjualan **mulai** jalan","summary":"Nasi terjual **2**.","recommendations":[{"topic":"aneh","title":"Jaga stok","body":"Sisa 48."},{"title":""}]}\n```';
+      const hasil = await insight('&retry=true');
+      assert.deepEqual([hasil.status, hasil.headline, hasil.summary, hasil.recommendations], [
+        'done', 'Penjualan mulai jalan', 'Nasi terjual **2**.', [{ topic: 'penjualan', title: 'Jaga stok', body: 'Sisa 48.' }],
+      ]);
+      assert.deepEqual(hasil.opportunities, [], 'belum ada peluang yang bisa dibahas');
+      await insight('&retry=true');
+      assert.equal(ditulis(), sebelum + 2, 'yang sudah jadi dipakai lagi');
+      const kiriman = chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).pop();
+      assert.equal(kiriman.tool_choice, 'none');
+      assert.match(kiriman.messages[1].content, /"penjualan_rupiah":\{"value":22000,"growth_percent":null\}/);
+
+      // Peluang Bisnis: saran AI hanya untuk peluang yang ada di data, dan yang tidak lengkap dilewati
+      const teh = await produk('Teh', 5000, 50);
+      for (let i = 0; i < 3; i += 1) {
+        const items = [{ product_id: nasi, quantity: 1 }, { product_id: teh, quantity: 1 }];
+        assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 16500, items })).status, 201);
+      }
+      const saran = { suggestion: 'Jual sebagai paket sarapan', reason: 'Sering dibeli bersama.', steps: ['Hitung modalnya', '', 'Buat promonya'] };
+      aiAnswer = JSON.stringify({
+        headline: 'Nasi dan Teh laku', summary: 'Sering dibeli bersama.', recommendations: [{ topic: 'bundling', title: 'Buat paket', body: 'Nasi dan Teh.' }],
+        opportunities: { bundling: saran, quiet_hours: saran, growing_product: { suggestion: 'Tambah stok' } },
+      });
+      assert.deepEqual((await insight('&period=30d')).opportunities, [
+        { id: 'bundling', subject: 'Nasi|Teh', suggestion: saran.suggestion, reason: saran.reason, steps: ['Hitung modalnya', 'Buat promonya'] },
+      ]);
+    } finally {
+      aiAnswer = jawabanBiasa;
+    }
   });
 
   it('riwayat bisa dicari dan disaring, dan mengikuti cabang serta usahanya', async () => {

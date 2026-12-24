@@ -2,9 +2,10 @@ import { chatCompletion, type ChatContentPart } from '../../clients/middleware-a
 import logger from '../../config/logger';
 import { AppError } from '../../utils/app-error';
 import { SCENE_MUSIC_LEVELS, type SceneMusicLevel } from '../marketing-content-scenes/model';
-import { briefSummary, parseJsonObject, requestSummary, toImagePart, type GenerationContext, type MiddlewareAuth } from './context';
+import { briefSummary, requestSummary, toImagePart, type GenerationContext, type MiddlewareAuth } from './context';
 import { VIDEO_CLIP_SEC, type ConsistencyGuide, type StoryTemplate } from './model';
 import type MarketingContent from './model';
+import { parseJsonObject } from '../../utils/parse-json';
 
 // alur cerita per template; jumlah adegan menyesuaikan durasi, adegan terakhir selalu ajakan beli
 const STORY_ARCS: Record<StoryTemplate, { arc: string[]; guidance: string }> = {

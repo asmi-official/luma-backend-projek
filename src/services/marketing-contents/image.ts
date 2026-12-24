@@ -3,7 +3,6 @@ import { AppError } from '../../utils/app-error';
 import {
   aspectLabel,
   briefSummary,
-  parseJsonObject,
   productInputs,
   requestSummary,
   toImagePart,
@@ -12,6 +11,7 @@ import {
   type MiddlewareAuth,
   type ProductAssets,
 } from './context';
+import { parseJsonObject } from '../../utils/parse-json';
 
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/png': '.png',

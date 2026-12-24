@@ -163,11 +163,11 @@ export const deleteProduct = async (
   return Product.destroy({ where: { id }, transaction: t });
 };
 
-/** Produk aktif yang stoknya menipis di satu cabang: jumlah semuanya, dan beberapa yang paling sedikit */
-export const findLowStockProducts = async (company_id: string, limit: number, t: Transaction) => {
+/** Produk aktif yang stoknya menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
+export const findLowStockProducts = async (company_id: string | string[], limit: number, t: Transaction) => {
   const { count, rows } = await Product.findAndCountAll({
     where: { company_id, active: true, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
-    attributes: ['id', 'name', 'stock', 'unit'],
+    attributes: ['id', 'name', 'category', 'stock', 'unit'],
     order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     limit,
     transaction: t,
