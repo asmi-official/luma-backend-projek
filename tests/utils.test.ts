@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
 import { wibDate, wibTime } from '../src/utils/time';
+import { classifyAIFailure } from '../src/clients/ai-error';
 import { assertStartNotPast } from '../src/services/promos/validation';
 import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
 import { parsePeriod } from '../src/services/dashboard/period';
@@ -31,6 +32,22 @@ describe('tanggal WIB', () => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-24T18:00:00Z') }); // 25 Des pukul 01.00 WIB
     assert.throws(() => assertStartNotPast('2026-12-24'), BadRequestError);
     assert.doesNotThrow(() => assertStartNotPast('2026-12-25'));
+  });
+});
+
+describe('kegagalan AI', () => {
+  it('membedakan limit, terlalu lama, gangguan, dan permintaan yang memang salah', () => {
+    const cases: [number, string, ReturnType<typeof classifyAIFailure>][] = [
+      [429, 'Too many requests', 'ai_limit'],
+      [400, 'You exceeded your current quota', 'ai_limit'],
+      [503, '9Router gagal (503): [429]: rate_limit_exceeded; akun AI juga gagal: sesi tidak berlaku', 'ai_limit'],
+      [502, '9Router gagal (502): bad gateway; akun AI juga gagal: Gemini/Toko: limit akun habis', 'ai_limit'],
+      [502, 'akun AI juga gagal: tidak ada akun AI yang bisa dipakai (belum ditambahkan, atau limitnya habis)', 'ai_unavailable'],
+      [504, '9Router tidak merespons tepat waktu', 'ai_timeout'],
+      [400, 'Upstream request failed: Model is unavailable.', 'ai_unavailable'],
+      [400, "This model's maximum context length is 128000 tokens", null],
+    ];
+    for (const [status, message, expected] of cases) assert.equal(classifyAIFailure(status, message), expected, message);
   });
 });
 

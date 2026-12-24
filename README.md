@@ -376,7 +376,7 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 - Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk PPN; laba dan angka produk sebelum PPN. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
 - Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
-- `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` diulang dengan `?retry=true`
+- `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
 | Method | URL | Auth | Keterangan |
@@ -607,6 +607,8 @@ Khusus Owner. AI bisa butuh beberapa menit, lebih lama dari batas proxy untuk sa
 | GET | `/api/ai-analyst/answers/:id` | `status: "processing"`, atau `"done"` dengan `chat_id` dan `message`. Tanyakan berkala; bila gagal, error AI keluar di sini. Tersedia 10 menit, hanya untuk yang bertanya |
 | GET / DELETE | `/api/ai-analyst/chats`, `/chats/:id` | Riwayat obrolan |
 | POST | `/api/ai-analyst/files` | File yang ditulis AI menjadi PDF, Word, Excel, CSV, atau MD |
+
+Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskannya (`clients/ai-error.ts`): `ai_limit` (429, batas pemakaian habis), `ai_timeout` (504, terlalu lama), `ai_unavailable` (502, gangguan). Pesan asli penyedia AI hanya masuk log.
 
 ## Luma MCP (`/mcp` dan `/api/mcp-connections`)
 

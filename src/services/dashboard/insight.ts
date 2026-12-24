@@ -16,11 +16,12 @@ import type { DashboardQuery, Insight, InsightState, InsightTopic, OpportunityAd
  * di memori: satu tulisan per cabang dan periode setiap hari, supaya kuota AI tidak terpakai tiap kali Dashboard dibuka.
  */
 
-type Entry = { day: string; state: InsightState };
+type Entry = { day: string; state: InsightState; failedAt?: number };
 
 const insights = new Map<string, Entry>();
 
 const TODAY_REFRESH_HOURS = 3;
+const RETRY_FAILED_MS = 60 * 60 * 1000;
 const MAX_RECOMMENDATIONS = 4;
 const MAX_STEPS = 4;
 const TOPICS: InsightTopic[] = ['penjualan', 'jam', 'produk', 'bundling', 'promo', 'stok'];
@@ -127,8 +128,10 @@ const writeInsight = async (figures: Figures, scope: DashboardScope, requester: 
   return insight;
 };
 
-const errorText = (err: unknown): string =>
-  err instanceof AppError ? (err.errors?.[0]?.message ?? err.message) : 'Insight gagal dibuat, silakan coba lagi';
+const failure = (err: unknown): InsightState =>
+  err instanceof AppError
+    ? { status: 'failed', message: err.errors?.[0]?.message ?? err.message, code: err.code }
+    : { status: 'failed', message: 'Insight gagal dibuat, silakan coba lagi' };
 
 const startWriting = (key: string, day: string, figures: Figures, scope: DashboardScope, requester: Requester): InsightState => {
   // yang dari hari sebelumnya tidak akan dibuka lagi
@@ -142,13 +145,14 @@ const startWriting = (key: string, day: string, figures: Figures, scope: Dashboa
     },
     (err: unknown) => {
       logger.warn(`Insight Dashboard gagal: ${err instanceof Error ? err.message : String(err)}`);
-      entry.state = { status: 'failed', message: errorText(err) };
+      entry.state = failure(err);
+      entry.failedAt = Date.now();
     }
   );
   return entry.state;
 };
 
-/** Kegagalan tetap diingat sampai user menekan Coba Lagi (retry), supaya AI yang sedang bermasalah tidak dipanggil terus */
+/** Kegagalan diingat satu jam atau sampai user menekan Coba Lagi (retry), supaya AI yang sedang limit tidak dipanggil terus */
 export const getInsightService = async (
   query: DashboardQuery & { retry?: unknown },
   requester: Requester,
@@ -163,8 +167,9 @@ export const getInsightService = async (
   const key = [day, part, from, to, ...[...scope.company_ids].sort()].join('|');
 
   const saved = () => {
-    const state = insights.get(key)?.state;
-    return state?.status === 'failed' && query.retry === 'true' ? undefined : state;
+    const { state, failedAt } = insights.get(key) ?? {};
+    const isStale = failedAt !== undefined && (query.retry === 'true' || Date.now() - failedAt > RETRY_FAILED_MS);
+    return isStale ? undefined : state;
   };
   const existing = saved();
   if (existing) return existing;

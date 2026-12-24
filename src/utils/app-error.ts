@@ -11,6 +11,8 @@ export class AppError extends Error {
   public statusCode: number;
   public status: string;
   public errors?: FieldError[];
+  /** Penanda untuk layar yang menampilkan error ini secara khusus, mis. `ai_limit` */
+  public code?: string;
 
   constructor(message: string, statusCode: number, errors?: FieldError[]) {
     super(message);
@@ -95,6 +97,7 @@ export const handleError = (err: unknown, res: Response): Response => {
       message: err.message,
     };
     if (err.errors) body['errors'] = err.errors;
+    if (err.code) body['code'] = err.code;
     return res.status(err.statusCode).json(body);
   }
 

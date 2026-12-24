@@ -36,5 +36,5 @@ export interface Insight {
 export type InsightState =
   | { status: 'empty' } // belum ada penjualan untuk dianalisis
   | { status: 'processing' }
-  | { status: 'failed'; message: string }
+  | { status: 'failed'; message: string; code?: string }
   | ({ status: 'done'; generated_at: Date } & Insight);
