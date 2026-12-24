@@ -54,9 +54,11 @@ const toGatewaySummary = (gateway: PaymentGateway) => ({
 export const CASH_VALUE_PARAM = 'TUNAI';
 export const QRIS_VALUE_PARAM = 'QRIS';
 export const VA_VALUE_PARAM = 'VA';
+export const EWALLET_VALUE_PARAM = 'E-WALLET';
 /** Nama yang dikenali untuk tiap metode, karena baris flex_params-nya dibuat sendiri lewat menu */
 const PAYMENT_METHOD_NAMES: Record<string, string[]> = {
   [VA_VALUE_PARAM]: ['VA', 'VIRTUAL ACCOUNT', 'VIRTUAL_ACCOUNT'],
+  [EWALLET_VALUE_PARAM]: ['E-WALLET', 'EWALLET', 'E WALLET', 'E_WALLET'],
 };
 export const getPaymentMethodNames = (method: string): string[] => {
   const name = method.trim().toUpperCase();

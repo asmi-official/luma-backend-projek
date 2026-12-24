@@ -109,7 +109,23 @@ export interface MidtransVa {
   proof: PaymentProof;
 }
 
+/** E-wallet yang bisa ditagih lewat Core API. DANA di Midtrans hanya lewat Snap atau BI-SNAP */
+export const EWALLETS = { gopay: 'GoPay', shopeepay: 'ShopeePay', ovo: 'OVO' } as const;
+export type Ewallet = keyof typeof EWALLETS;
+export const isEwallet = (value: unknown): value is Ewallet => typeof value === 'string' && Object.keys(EWALLETS).includes(value);
+
+export interface MidtransEwallet {
+  provider: Ewallet;
+  /** Membuka aplikasi e-wallet di HP pelanggan. Kosong untuk OVO: tagihannya langsung muncul di aplikasi OVO */
+  pay_url: string | null;
+  /** Hanya GoPay, untuk pelanggan yang memesan dari laptop */
+  qr_url: string | null;
+  expires_at: Date;
+  proof: PaymentProof;
+}
+
 interface MidtransTransaction {
+  payment_type?: string;
   status_code?: string;
   status_message?: string;
   validation_messages?: string[];
@@ -157,11 +173,14 @@ const request = async (
   }
 };
 
-// QR GoPay/QRIS berlaku 15 menit kalau tidak diatur
+// QR dan tagihan GoPay/ShopeePay berlaku 15 menit kalau tidak diatur
 const DEFAULT_EXPIRY_MS = 15 * 60 * 1000;
 
 // pelanggan membayar di depan kasir, jadi tidak perlu sampai 24 jam seperti bawaan Midtrans
 const VA_EXPIRY_MINUTES = 60;
+
+// ditentukan OVO dan tidak bisa diatur
+const OVO_EXPIRY_MS = 65 * 1000;
 
 // waktu dari Midtrans selalu WIB tanpa zona, mis. "2026-12-24 10:15:00"
 const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
@@ -183,6 +202,9 @@ const charge = async (serverKey: string, label: string, data: object, callbackUr
   return { body, fail };
 };
 
+const getActionUrl = (body: MidtransTransaction, name: string): string | null =>
+  body.actions?.find((action) => action.name === name)?.url ?? null;
+
 export const createMidtransQris = async (
   serverKey: string,
   order_id: string,
@@ -192,7 +214,7 @@ export const createMidtransQris = async (
   const { body, fail } = await charge(
     serverKey, 'QRIS', { payment_type: 'qris', transaction_details: { order_id, gross_amount: amount } }, callbackUrl
   );
-  const qr_url = body.actions?.find((action) => action.name === 'generate-qr-code')?.url;
+  const qr_url = getActionUrl(body, 'generate-qr-code');
   if (!qr_url) throw fail();
 
   return { qr_url, expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + DEFAULT_EXPIRY_MS)) };
@@ -212,7 +234,7 @@ const toProof = (body: MidtransTransaction): PaymentProof => ({
   reference_id: body.reference_id ?? null,
   transaction_status: body.transaction_status ?? 'pending',
   gross_amount: body.gross_amount ?? null,
-  issuer: body.issuer ?? null,
+  issuer: body.issuer ?? (isEwallet(body.payment_type) ? body.payment_type : null),
   acquirer: body.acquirer ?? null,
   ...getVaDetails(body),
   settlement_time: body.settlement_time ?? null,
@@ -259,6 +281,45 @@ export const createMidtransVa = async (
   };
 };
 
+const getEwalletCharge = (provider: Ewallet, phone: string | null): object => {
+  switch (provider) {
+    case 'gopay':
+      return { gopay: { enable_callback: true } };
+    case 'shopeepay':
+      return { shopeepay: {} };
+    case 'ovo':
+      return { ovo: { payer_phone_number: phone } };
+  }
+};
+
+/** Membuat tagihan e-wallet; `phone` wajib untuk OVO karena tagihannya dikirim ke nomor itu */
+export const createMidtransEwallet = async (
+  serverKey: string,
+  order_id: string,
+  amount: number,
+  provider: Ewallet,
+  phone: string | null,
+  callbackUrl: string | null
+): Promise<MidtransEwallet> => {
+  const { body, fail } = await charge(
+    serverKey,
+    EWALLETS[provider],
+    { payment_type: provider, ...getEwalletCharge(provider, phone), transaction_details: { order_id, gross_amount: amount } },
+    callbackUrl
+  );
+  const pay_url = getActionUrl(body, 'deeplink-redirect');
+  if (!pay_url && provider !== 'ovo') throw fail();
+
+  const expiryMs = provider === 'ovo' ? OVO_EXPIRY_MS : DEFAULT_EXPIRY_MS;
+  return {
+    provider,
+    pay_url,
+    qr_url: getActionUrl(body, 'generate-qr-code'),
+    expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + expiryMs)),
+    proof: toProof(body),
+  };
+};
+
 const getPaymentStatus = ({ transaction_status, fraud_status }: MidtransTransaction): MidtransPayment['status'] => {
   switch (transaction_status) {
     case 'settlement':
@@ -286,7 +347,7 @@ export const getMidtransPayment = async (serverKey: string, order_id: string): P
   };
 };
 
-/** Menutup QR atau nomor VA */
+/** Menutup QR, nomor VA, atau tagihan e-wallet */
 // hanya transaksi yang belum dibayar yang bisa ditutup; yang sudah dibayar ditolak Midtrans (412) dan tetap lunas
 export const expireMidtransPayment = async (serverKey: string, order_id: string): Promise<void> => {
   await request('POST', `${order_id}/expire`, serverKey);

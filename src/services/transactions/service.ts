@@ -3,10 +3,13 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import {
+  createMidtransEwallet,
   createMidtransQris,
   createMidtransVa,
+  EWALLETS,
   expireMidtransPayment,
   getMidtransPayment,
+  isEwallet,
   isVaBank,
   VA_BANKS,
   type MidtransPayment,
@@ -17,6 +20,7 @@ import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
 import {
   CASH_VALUE_PARAM,
+  EWALLET_VALUE_PARAM,
   getPaymentMethodNames,
   PAYMENT_METHOD_TYPE_PARAM,
   QRIS_VALUE_PARAM,
@@ -60,6 +64,13 @@ const createTransactionNo = (): string => {
 };
 
 const invalid = (field: string, message: string): BadRequestError => new BadRequestError('Validasi gagal', [{ field, message }]);
+
+/** Nomor HP Indonesia dalam bentuk 08xx, seperti yang diminta OVO */
+const parsePhone = (value: unknown): string => {
+  const phone = typeof value === 'string' ? value.replace(/[\s-]/g, '').replace(/^\+?62/, '0') : '';
+  if (!/^08\d{7,11}$/.test(phone)) throw invalid('phone', 'Nomor HP yang terdaftar di OVO wajib diisi, mis. 081234567890');
+  return phone;
+};
 
 const parseItems = (items: CreateTransactionInput['items']): Map<string, number> => {
   if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Produk wajib diisi minimal 1');
@@ -111,11 +122,14 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
 
 export const createTransactionService = async (input: CreateTransactionInput, requester: Requester) => {
   const method = typeof input?.payment_method === 'string' ? input.payment_method.trim().toUpperCase() : '';
-  if (![CASH_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM].includes(method)) {
-    throw invalid('payment_method', 'Metode pembayaran harus TUNAI, QRIS, atau VA');
+  if (![CASH_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM, EWALLET_VALUE_PARAM].includes(method)) {
+    throw invalid('payment_method', 'Metode pembayaran harus TUNAI, QRIS, VA, atau E-WALLET');
   }
   const bank = method === VA_VALUE_PARAM ? input.bank : null;
   if (bank !== null && !isVaBank(bank)) throw invalid('bank', `Bank harus salah satu dari: ${Object.keys(VA_BANKS).join(', ')}`);
+  const ewallet = method === EWALLET_VALUE_PARAM ? input.ewallet : null;
+  if (ewallet !== null && !isEwallet(ewallet)) throw invalid('ewallet', `E-wallet harus salah satu dari: ${Object.keys(EWALLETS).join(', ')}`);
+  const phone = ewallet === 'ovo' ? parsePhone(input.phone) : null;
   const quantities = parseItems(input.items);
   const isCash = method === CASH_VALUE_PARAM;
 
@@ -157,7 +171,7 @@ export const createTransactionService = async (input: CreateTransactionInput, re
   if ('transaction' in draft) return draft;
 
   // kunci stok dan koneksi database sudah dilepas sebelum menunggu Midtrans.
-  // disimpan sebelum QR atau nomor VA-nya dikirim ke Kasir, jadi tidak ada yang bisa dibayar tanpa catatan
+  // disimpan sebelum QR, nomor VA, atau tagihannya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
   const { data, items, serverKey } = draft;
   const id = randomUUID();
   const base = getPublicBaseUrl();
@@ -172,6 +186,10 @@ export const createTransactionService = async (input: CreateTransactionInput, re
     const { proof, ...va } = await createMidtransVa(serverKey, data.transaction_no, data.total, bank, callbackUrl);
     // nomor VA ikut disimpan, supaya masih bisa dilihat di Riwayat Transaksi selama belum dibayar
     return { transaction: await save(proof), va };
+  }
+  if (ewallet) {
+    const { proof, ...payment } = await createMidtransEwallet(serverKey, data.transaction_no, data.total, ewallet, phone, callbackUrl);
+    return { transaction: await save(proof), ewallet: payment };
   }
   const qris = await createMidtransQris(serverKey, data.transaction_no, data.total, callbackUrl);
   return { transaction: await save(null), qris };
@@ -226,7 +244,7 @@ const findOwnTransaction = (id: string, requester: Requester) =>
 
 export const getTransactionByIdService = findOwnTransaction;
 
-/** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR atau nomor VA-nya lebih dulu */
+/** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR, nomor VA, atau tagihannya lebih dulu */
 export const checkPaymentService = async (id: string, requester: Requester, { cancel = false } = {}) => {
   const transaction = await findOwnTransaction(id, requester);
   if (transaction.status !== 'pending') return transaction;
@@ -259,7 +277,7 @@ const MINUTE_MS = 60 * 1000;
 const PENDING_MAX_AGE_MS = 2 * 24 * 60 * MINUTE_MS;
 const PENDING_BATCH = 200;
 
-/** Dipakai worker: menyelesaikan QRIS dan VA yang layarnya sudah ditutup Kasir. Balasannya jumlah transaksi yang dicek */
+/** Dipakai worker: menyelesaikan pembayaran Midtrans yang layarnya sudah ditutup Kasir. Balasannya jumlah transaksi yang dicek */
 export const syncPendingPaymentsService = async (): Promise<number> => {
   const now = Date.now();
   // menit pertama masih dicek oleh layar pembayaran di Kasir
