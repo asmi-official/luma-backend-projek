@@ -1684,6 +1684,77 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await staf.call('POST', '/products/copy', { from_company_id: b, company_ids: [c] })).status, 404);
   });
 
+  it('salin kategori ke cabang lain, dikenali dari kategori asalnya', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('SalinKategori');
+    const [b, c] = [await cabang('B'), await cabang('C')];
+    const kategori = async (value_param: string, company_id: string, isian = {}): Promise<string> =>
+      (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param, company_id, icon: 'soup', ...isian })).body.data.id;
+    const isi = async (company_id: string): Promise<any[]> => {
+      const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: company_id }]));
+      return (await owner('GET', `/flex-params/type/CATEGORY_OWNER?limit=100&sort=value_param&order=asc&filter=${filter}`)).body.data;
+    };
+    const salin = (body: Record<string, unknown>, call = owner) => call('POST', '/flex-params/categories/copy', { from_company_id: pusat, ...body });
+    const jumlah = (res: any) => new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.updated, row.skipped]]));
+
+    const makanan = await kategori('Makanan', pusat, { description: 'Menu berat', color_icon: '#111111' });
+    const minuman = await kategori('Minuman', pusat, { active: false });
+    const makananB = await kategori('makanan', b);
+    const res = await salin({ company_ids: [b, c] });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.deepEqual([jumlah(res).get(b), jumlah(res).get(c)], [[1, 0, 1], [2, 0, 0]]);
+    const [makananC, minumanC] = await isi(c);
+    assert.deepEqual([makananC.description, makananC.color_icon, makananC.icon, makananC.source_param_id], ['Menu berat', '#111111', 'soup', makanan]);
+    assert.deepEqual([minumanC.active, minumanC.source_param_id], [false, minuman]);
+
+    // produk menyimpan nama kategorinya, jadi ikut berganti saat kategorinya berganti nama
+    const produk = async (category_id: string, company_id: string): Promise<string> =>
+      (await owner('POST', '/products', { name: 'Nasi', category: 'Makanan', category_id, company_id, unit: 'porsi', cost_price: 6000, sell_price: 10000, stock: 7 })).body.data.id;
+    const kategoriProduk = async (id: string) => (await owner('GET', `/products/${id}`)).body.data.category;
+    const [nasi, nasiC] = [await produk(makanan, pusat), await produk(makananC.id, c)];
+    await owner('PUT', `/flex-params/${makanan}`, { value_param: 'Menu Utama', source_param_id: minuman });
+    assert.equal(await kategoriProduk(nasi), 'Menu Utama');
+    assert.equal((await isi(pusat)).find((row) => row.id === makanan).source_param_id, null, 'asal tidak bisa diisi dari luar');
+
+    // yang sudah ada dilewati tanpa bekas, dan nama yang masih dipakai di sana tidak menjadi dobel
+    const makananBaru = await kategori('Makanan', pusat);
+    assert.deepEqual(jumlah(await salin({ company_ids: [c] })).get(c), [0, 0, 3]);
+    assert.deepEqual((await isi(c)).map((row) => row.value_param), ['Makanan', 'Minuman']);
+
+    // update_existing: dikenali walau namanya sudah beda, dan status aktifnya tetap
+    await owner('PUT', `/flex-params/${minuman}`, { active: true });
+    assert.deepEqual(jumlah(await salin({ company_ids: [c], update_existing: true })).get(c), [1, 2, 0]);
+    const isiC = new Map((await isi(c)).map((row) => [row.id, row]));
+    assert.deepEqual([isiC.size, isiC.get(makananC.id).value_param, isiC.get(minumanC.id).active], [3, 'Menu Utama', false]);
+    assert.equal(await kategoriProduk(nasiC), 'Menu Utama');
+    assert.ok([...isiC.values()].some((row) => row.source_param_id === makananBaru && row.value_param === 'Makanan'));
+
+    // salin produk memakai kategori yang sama walau namanya sudah diganti di cabang tujuan
+    await owner('PUT', `/flex-params/${makananC.id}`, { value_param: 'Hidangan' });
+    await owner('DELETE', `/products/${nasiC}`);
+    assert.equal((await owner('POST', '/products/copy', { from_company_id: pusat, company_ids: [c] })).status, 201);
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: c }]));
+    const [nasiBaru] = (await owner('GET', `/products?filter=${filter}`)).body.data;
+    assert.deepEqual([nasiBaru.category_id, nasiBaru.category], [makananC.id, 'Hidangan']);
+    assert.equal((await isi(c)).length, 3);
+
+    // disalin balik dan ke cabang lain: tetap menunjuk kategori paling awal
+    await salin({ from_company_id: c, company_ids: [pusat], category_ids: [makananC.id], update_existing: true });
+    const awal = (await isi(pusat)).find((row) => row.id === makanan);
+    assert.deepEqual([awal.value_param, awal.source_param_id], ['Hidangan', null]);
+
+    const lain = await setup('SalinKategoriLain');
+    const staf = await karyawan(await role('Staf', ['Kategori']), b);
+    const stafProduk = await karyawan(await role('StafProduk', ['Produk']), b);
+    assert.equal((await salin({ company_ids: [] })).body.errors[0].field, 'company_ids');
+    assert.equal((await salin({ company_ids: [pusat] })).status, 400);
+    assert.equal((await salin({ company_ids: [b], category_ids: [makananB] })).status, 404);
+    assert.equal((await salin({ company_ids: [lain.pusat] })).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, lain.owner)).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, staf.call)).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, stafProduk.call)).status, 403);
+    assert.equal((await salin({ from_company_id: await cabang('Kosong'), company_ids: [b] })).body.errors[0].message, 'Cabang asal belum punya kategori');
+  });
+
   it('promo: isian diperiksa, yang tidak dikirim tetap, dan produknya tidak bentrok', async () => {
     const { owner } = await setup('PromoIsi');
     const kategori = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' })).body.data.id;

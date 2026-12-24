@@ -25,3 +25,10 @@ export interface UpdateFlexParamInput {
   active?: boolean;
   updated_by: string;
 }
+
+export interface CopyCategoriesInput {
+  from_company_id: string;
+  company_ids: string[];     // cabang tujuan
+  category_ids?: string[];   // tidak dikirim = semua kategori cabang asal
+  update_existing?: boolean; // kategori yang sudah ada disamakan dengan asalnya, default dilewati
+}

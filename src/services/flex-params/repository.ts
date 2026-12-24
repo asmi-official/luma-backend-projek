@@ -158,3 +158,11 @@ export const findBranchCategories = async (company_ids: string[], t: Transaction
 export const bulkCreateFlexParams = async (data: FlexParamCreationAttributes[], t: Transaction) => {
   return FlexParam.bulkCreate(data, { transaction: t });
 };
+
+const COPIED_FIELDS = ['value_param', 'description', 'icon', 'color_icon', 'color_bg_icon', 'source_param_id', 'updated_by'] as const;
+
+/** Nilainya beda-beda per kategori, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
+export const bulkUpdateCopiedFlexParams = async (items: FlexParamCreationAttributes[], t: Transaction) => {
+  if (items.length === 0) return [];
+  return FlexParam.bulkCreate(items, { updateOnDuplicate: [...COPIED_FIELDS], transaction: t });
+};

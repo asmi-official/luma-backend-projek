@@ -21,6 +21,7 @@ export interface FlexParamAttributes {
   user_id: string;
   owner_id?: string | null;
   company_id?: string | null;   // khusus CATEGORY_OWNER: cabang pemiliknya
+  source_param_id?: string | null; // khusus CATEGORY_OWNER hasil salin: kategori paling awal
   photo_id?: string | null;
   photo_url?: string | null;
   header_id?: string | null;
@@ -39,7 +40,7 @@ export interface FlexParamAttributes {
 }
 
 export interface FlexParamCreationAttributes
-  extends Optional<FlexParamAttributes, 'id' | 'description' | 'owner_id' | 'company_id' | 'photo_id' | 'photo_url' | 'header_id' | 'level' | 'conversion' | 'icon' | 'color_icon' | 'color_bg_icon' | 'deleted_at' | 'deleted_by' | 'active'> {}
+  extends Optional<FlexParamAttributes, 'id' | 'description' | 'owner_id' | 'company_id' | 'source_param_id' | 'photo_id' | 'photo_url' | 'header_id' | 'level' | 'conversion' | 'icon' | 'color_icon' | 'color_bg_icon' | 'deleted_at' | 'deleted_by' | 'active'> {}
 
 class FlexParam extends Model<FlexParamAttributes, FlexParamCreationAttributes> implements FlexParamAttributes {
   declare id: string;
@@ -49,6 +50,7 @@ class FlexParam extends Model<FlexParamAttributes, FlexParamCreationAttributes> 
   declare user_id: string;
   declare owner_id: string | null;
   declare company_id: string | null;
+  declare source_param_id: string | null;
   declare photo_id: string | null;
   declare photo_url: string | null;
   declare header_id: string | null;
@@ -108,6 +110,11 @@ FlexParam.init(
       defaultValue: null,
     },
     company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    source_param_id: {
       type: DataTypes.UUID,
       allowNull: true,
       defaultValue: null,

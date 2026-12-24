@@ -14,6 +14,7 @@ import {
 } from '../documents/service';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
 import type { FlexParamCreationAttributes } from './model';
+import { syncProductCategoryNames } from '../products/repository';
 import { CONTENT_CATEGORY_TYPE } from '../marketing-contents/model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
@@ -132,6 +133,7 @@ export const createFlexParamService = async (
     id,
     owner_id,
     company_id,
+    source_param_id: null,
     level,
     photo_id: photo.id,
     photo_url: photo.url,
@@ -207,7 +209,9 @@ export const updateFlexParamService = async (
     t
   );
 
-  await updateFlexParam(id, { ...input, id, owner_id: flexParam.owner_id, company_id: flexParam.company_id, level, photo_id: photo.id, photo_url: photo.url }, t);
+  const { owner_id, company_id, source_param_id } = flexParam;
+  await updateFlexParam(id, { ...input, id, owner_id, company_id, source_param_id, level, photo_id: photo.id, photo_url: photo.url }, t);
+  if (effectiveTypeParam === CATEGORY_TYPE_PARAM && effectiveValueParam !== flexParam.value_param) await syncProductCategoryNames([id], t);
 
   return findFlexParamById(id, t);
 };

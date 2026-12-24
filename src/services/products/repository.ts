@@ -1,4 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
+import sequelize from "../../databases";
 import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
 export const createProduct = async (
@@ -167,6 +168,17 @@ export const bulkUpdateCopiedProducts = async (
     updateOnDuplicate: with_price ? [...COPIED_FIELDS, ...PRICE_FIELDS] : [...COPIED_FIELDS],
     transaction: t,
   });
+};
+
+/** products.category menyimpan nama kategorinya, jadi disamakan setiap kali kategorinya berganti nama */
+export const syncProductCategoryNames = async (category_ids: string[], t: Transaction): Promise<void> => {
+  if (category_ids.length === 0) return;
+  await sequelize.query(
+    `UPDATE products p SET category = f.value_param
+     FROM flex_params f
+     WHERE f.id = p.category_id AND p.category_id IN (:category_ids) AND p.category IS DISTINCT FROM f.value_param`,
+    { replacements: { category_ids }, transaction: t }
+  );
 };
 
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
