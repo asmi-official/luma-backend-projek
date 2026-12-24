@@ -1,4 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
+import { findFlexParamsByIds } from '../flex-params/repository';
 import PaymentMethod, { PaymentMethodCreationAttributes } from './model';
 
 export const createPaymentMethod = async (
@@ -64,4 +65,14 @@ export const deletePaymentMethod = async (
   );
 
   return PaymentMethod.destroy({ where: { id }, transaction: t });
+};
+
+/** Jenis metode (flex_params) yang sedang aktif milik satu owner */
+export const findActivePaymentMethodParams = async (owner_id: string, t?: Transaction) => {
+  const rows = await PaymentMethod.findAll({
+    where: { owner_id, active: true },
+    attributes: ['key_payment_param_id'],
+    transaction: t,
+  });
+  return findFlexParamsByIds(rows.flatMap((row) => row.key_payment_param_id ?? []), t);
 };

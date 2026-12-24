@@ -39,7 +39,38 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
 });
 
+// pengganti Midtrans: hanya SERVER-KEY-TES yang diterima, status tiap order bisa diubah dari tes
+const MIDTRANS_PORT = 4997;
+const qrisOrders = new Map<string, string>();
+const fakeMidtrans = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  const send = (code: number, data: object = {}) =>
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status_code: String(code), ...data }));
+  if (req.headers.authorization !== `Basic ${Buffer.from('SERVER-KEY-TES:').toString('base64')}`) return void res.writeHead(401).end('{}');
+
+  if (req.url === '/v2/charge') {
+    const { order_id, gross_amount } = body.transaction_details;
+    if (body.payment_type !== 'qris' || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
+    qrisOrders.set(order_id, 'pending');
+    return void send(201, {
+      transaction_status: 'pending', expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: `http://qr.test/${order_id}` }],
+    });
+  }
+  const [, , order = '', action] = (req.url ?? '').split('/');
+  const status = qrisOrders.get(order);
+  if (!status) return void res.writeHead(404).end('{}');
+  if (action === 'expire') {
+    if (status !== 'pending') return void send(412);
+    qrisOrders.set(order, 'expire');
+    return void send(407, { transaction_status: 'expire' });
+  }
+  send(200, { transaction_status: status, fraud_status: 'accept' });
+});
+
 const aiEnv = {
+  MIDTRANS_BASE_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
   MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
   NINEROUTER_URL: 'http://127.0.0.1:1/v1',
   NINEROUTER_KEY: 'tes',
@@ -86,6 +117,7 @@ const api = (token: string) => async (method: string, route: string, body?: unkn
 before(async () => {
   assertTestDatabase();
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
+  fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
     env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
   });
@@ -104,6 +136,7 @@ before(async () => {
 after(() => {
   server?.kill();
   fakeMiddleware.close();
+  fakeMidtrans.close();
 });
 
 describe('API', () => {
@@ -353,6 +386,53 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     }
     assert.equal((await kasir.call('POST', '/purchases', belanja(pusat))).status, 403);
     assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
+  });
+
+  it('QRIS Kasir dibuat di Midtrans milik owner dan statusnya mengikuti Midtrans', async () => {
+    const { owner, pusat, role, karyawan } = await setup('Qris');
+    const kasir = (await karyawan(await role('Kasir', ['Kasir']), pusat)).call;
+    const gudang = (await karyawan(await role('Gudang', ['Produk']), pusat)).call;
+    const buat = (amount: unknown, call = kasir) => call('POST', '/qris-payments', { amount });
+
+    const jenis = await owner('POST', '/flex-params', { type_param: 'PAYMENT_METHODS', value_param: 'QRIS' });
+    const qris = await owner('POST', '/payment-methods', { key_payment_param_id: jenis.body.data.id });
+    const aktif = (active: boolean) => owner('PUT', `/payment-methods/${qris.body.data.id}`, { active });
+    assert.equal((await aktif(true)).status, 400, 'QRIS butuh Midtrans');
+
+    const kunci = { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' };
+    assert.equal((await owner('POST', '/payment-gateway', { ...kunci, server_key: 'salah' })).status, 400);
+    assert.equal((await owner('POST', '/payment-gateway', kunci)).status, 201);
+    assert.match((await buat(11000)).body.message, /nonaktif/);
+    assert.equal((await aktif(true)).status, 200);
+
+    const satu = await buat(11000);
+    assert.equal(satu.status, 201, JSON.stringify(satu.body));
+    const { order_id, qr_url, expires_at } = satu.body.data;
+    assert.match(order_id, /^TRX-\d{8}-[0-9A-F]{12}$/);
+    assert.equal(qr_url, `http://qr.test/${order_id}`);
+    assert.equal(expires_at, '2030-01-01T03:15:00.000Z');
+    assert.ok(!JSON.stringify(satu.body).includes('SERVER-KEY'));
+
+    const status = async (order: string) => (await kasir('GET', `/qris-payments/${order}`)).body.data?.status;
+    assert.equal(await status(order_id), 'pending');
+    qrisOrders.set(order_id, 'settlement');
+    assert.equal(await status(order_id), 'paid');
+    // sudah dibayar: pembatalan tidak boleh menghilangkan pembayarannya
+    assert.equal((await kasir('POST', `/qris-payments/${order_id}/cancel`)).body.data.status, 'paid');
+
+    const dua = (await buat(5000)).body.data.order_id;
+    assert.equal((await kasir('POST', `/qris-payments/${dua}/cancel`)).body.data.status, 'closed');
+    assert.equal(await status(dua), 'closed');
+
+    for (const amount of [0, -1, 1.5, '11000', undefined]) assert.equal((await buat(amount)).status, 400);
+    assert.match((await buat(10_000_001)).body.message, /gross_amount terlalu besar/);
+    assert.equal((await kasir('GET', '/qris-payments/..%2Fcharge')).status, 404);
+    assert.equal((await buat(11000, gudang)).status, 403);
+
+    const lain = await setup('QrisLain');
+    assert.equal((await lain.owner('GET', `/qris-payments/${order_id}`)).status, 400, 'usaha lain memakai Midtrans-nya sendiri');
+    await aktif(false);
+    assert.equal((await buat(11000)).status, 400);
   });
 
   it('Kasir boleh mengurangi stok produk tapi tidak mengubah produknya', async () => {

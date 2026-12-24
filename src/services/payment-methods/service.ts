@@ -4,6 +4,7 @@ import {
   findAllPaymentMethods,
   findPaymentMethodById,
   findDuplicatePaymentMethod,
+  findActivePaymentMethodParams,
   updatePaymentMethod,
   deletePaymentMethod,
 } from './repository';
@@ -51,6 +52,7 @@ const toGatewaySummary = (gateway: PaymentGateway) => ({
 // TUNAI dikenali dari value_param di flex_params (type_param=PAYMENT_METHODS).
 // metode tunai tidak melewati payment gateway manapun
 const CASH_VALUE_PARAM = 'TUNAI';
+const QRIS_VALUE_PARAM = 'QRIS';
 const PAYMENT_METHOD_TYPE_PARAM = 'PAYMENT_METHODS';
 
 const isCashMethod = (value_param: string): boolean =>
@@ -69,7 +71,7 @@ const resolvePaymentMethodParam = async (key_payment_param_id: string, t: Transa
 
 // untuk metode selain TUNAI: gateway owner wajib ada DAN is_connected.
 // dipakai saat create maupun saat mengaktifkan metode lewat update
-const requireConnectedGateway = async (
+export const requireConnectedGateway = async (
   owner_id: string,
   t: Transaction
 ): Promise<PaymentGateway> => {
@@ -94,6 +96,14 @@ const requireConnectedGateway = async (
   }
 
   return gateway;
+};
+
+/** Kasir hanya boleh memakai QRIS kalau metodenya aktif di menu Metode Pembayaran */
+export const assertQrisActive = async (owner_id: string, t?: Transaction): Promise<void> => {
+  const params = await findActivePaymentMethodParams(owner_id, t);
+  if (!params.some((param) => param.value_param.trim().toUpperCase() === QRIS_VALUE_PARAM)) {
+    throw new BadRequestError('QRIS sedang nonaktif. Aktifkan di menu Metode Pembayaran');
+  }
 };
 
 export const createPaymentMethodService = async (
