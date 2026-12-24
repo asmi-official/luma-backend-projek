@@ -38,7 +38,7 @@ luma-backend-projek/
 │   │   ├── migrator.ts                 # Konfigurasi Umzug
 │   │   └── migrate.ts                  # CLI migration (up/down/status)
 │   ├── clients/
-│   │   ├── midtrans.ts                 # HTTP client Midtrans: verifikasi credential, QRIS, dan VA
+│   │   ├── midtrans.ts                 # HTTP client Midtrans: verifikasi credential, QRIS, VA, dan e-wallet
 │   │   ├── middleware-ai.ts            # HTTP client ke Middleware AI (akun Gemini, login, dll)
 │   │   ├── social-media.ts             # kontrak client sosial media + registri platform
 │   │   ├── meta.ts                     # Facebook Page & Instagram: tes token, perpanjang token
@@ -65,9 +65,9 @@ luma-backend-projek/
 │       ├── flex-params/                # Master data: kategori, menu, role, metode bayar
 │       ├── company/                    # Perusahaan + company_code (kode nomor dokumen)
 │       ├── role-menu-permissions/      # Akses menu per role
-│       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
+│       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA/E-Wallet)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
-│       ├── transactions/               # Transaksi penjualan: Kasir (Tunai, QRIS dan VA Midtrans) + riwayatnya
+│       ├── transactions/               # Transaksi penjualan: Kasir (Tunai; QRIS, VA, dan e-wallet lewat Midtrans) + riwayatnya
 │       ├── transaction-items/          # Produk di setiap transaksi
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── inventory/                  # Stok masuk (belanja)
@@ -311,7 +311,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -333,6 +333,8 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 
 - `value_param` = kode bank (`BCA`, `MANDIRI`, ...), `description` = nama bank, `photo_url` = logo dari `assets/banks` (`{BASE_URL}/assets/banks/<kode>.png`)
 - Hanya bisa dibaca lewat API (tulis → 403). Menambah bank baru lewat migration
+
+`EWALLET` = e-wallet yang didukung Midtrans (`GOPAY`, `SHOPEEPAY`, `OVO`, `DANA`), aturannya sama dengan `VA_BANK`; logonya di `assets/ewallets`
 
 ### Company — `/api/companies`
 | Method | URL | Auth | Keterangan |
@@ -396,17 +398,18 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 
 | Method | URL | Keterangan |
 |--------|-----|-----------|
-| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA", bank, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`) |
+| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`), untuk E-WALLET juga `ewallet` (`provider`, `pay_url`, `qr_url`, `expires_at`) |
 | GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
 | GET | `/:id` | Detail |
-| POST | `/:id/check-payment` | Cocokkan QRIS atau VA yang belum lunas dengan Midtrans |
+| POST | `/:id/check-payment` | Cocokkan QRIS, VA, atau e-wallet yang belum lunas dengan Midtrans |
 | POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
-| POST | `/:id/cancel-payment` | Tutup QR atau nomor VA yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
+| POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
 
 - Harga, promo, PPN, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
-- Tunai langsung `paid`. QRIS dan VA `pending` sejak QR atau nomornya dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan QR dan VA jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
+- Tunai langsung `paid`. QRIS, VA, dan e-wallet `pending` sejak dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan pembayaran jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
 - Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
 - `bank` khusus VA: `bca` (minimal Rp10.000), `bni`, `bri`, `mandiri`, `permata`, `cimb`. Nomornya berlaku 1 jam. Mandiri memakai Bill Payment, jadi pelanggan juga mengisi `biller_code`. Baris flex_params-nya boleh bernama `VA` atau `Virtual Account`
+- `ewallet` khusus E-WALLET: `gopay`, `shopeepay`, `ovo`. `pay_url` membuka aplikasinya di HP pelanggan; GoPay juga memberi `qr_url`. OVO wajib mengirim `phone`, tagihannya muncul di aplikasi OVO dan hanya berlaku 65 detik. DANA belum bisa: Midtrans hanya menyediakannya lewat Snap atau BI-SNAP
 - `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
 - Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration
 

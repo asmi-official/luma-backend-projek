@@ -1,7 +1,9 @@
 export interface CreateTransactionInput {
   company_id?: string;
-  payment_method?: string;   // nama di flex_params PAYMENT_METHODS: TUNAI, QRIS, atau VA
+  payment_method?: string;   // nama di flex_params PAYMENT_METHODS: TUNAI, QRIS, VA, atau E-WALLET
   bank?: string;             // khusus VA: bca, bni, bri, mandiri, permata, cimb
+  ewallet?: string;          // khusus E-WALLET: gopay, shopeepay, ovo
+  phone?: string;            // khusus OVO: nomor yang terdaftar di OVO
   items?: { product_id: string; quantity: number }[];
   /** Total yang dilihat kasir; ditolak kalau harga atau promonya sudah berubah */
   total?: number;

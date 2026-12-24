@@ -50,6 +50,21 @@ const vaReply = (body: any): object | null => {
   if (body.payment_type === 'permata') return { permata_va_number: '850003072869607' };
   return body.payment_type === 'bank_transfer' ? { va_numbers: [{ bank: body.bank_transfer.bank, va_number: '81277003' }] } : null;
 };
+const ewalletOrders = new Map<string, string>();
+// GoPay dan ShopeePay dibalas dengan link ke aplikasinya, OVO langsung menagih nomor HP
+const ewalletReply = (body: any): object | null => {
+  const link = { name: 'deeplink-redirect', url: `https://${body.payment_type}.test/bayar` };
+  switch (body.payment_type) {
+    case 'gopay':
+      return { expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: 'https://gopay.test/qr' }, link] };
+    case 'shopeepay':
+      return { expiry_time: '2030-01-01 10:15:00', actions: [link] };
+    case 'ovo':
+      return body.ovo.payer_phone_number === '081234567890' ? { expiry_time: '2030-01-01 10:01:05' } : null;
+    default:
+      return null;
+  }
+};
 const qrisCallbacks = new Map<string, string | undefined>();
 const fakeMidtrans = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -63,13 +78,19 @@ const fakeMidtrans = http.createServer(async (req, res) => {
     const { order_id, gross_amount } = body.transaction_details;
     const va = vaReply(body);
     if (body.bank_transfer?.bank === 'cimb') return void send(402, { status_message: 'Payment channel is not activated.' });
-    if ((body.payment_type !== 'qris' && !va) || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
+    const ewallet = ewalletReply(body);
+    if (body.payment_type === 'ovo' && !ewallet) return void send(404, { status_message: "User with requested phone number doesn't exist" });
+    if ((body.payment_type !== 'qris' && !va && !ewallet) || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
     qrisOrders.set(order_id, 'pending');
     qrisCallbacks.set(order_id, req.headers['x-override-notification'] as string | undefined);
     if (va) {
       assert.deepEqual(body.custom_expiry, { expiry_duration: 60, unit: 'minute' });
       vaReplies.set(order_id, va);
       return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, expiry_time: '2030-01-01 11:00:00', ...va });
+    }
+    if (ewallet) {
+      ewalletOrders.set(order_id, body.payment_type);
+      return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, payment_type: body.payment_type, ...ewallet });
     }
     return void send(201, {
       transaction_status: 'pending', expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: `http://qr.test/${order_id}` }],
@@ -86,8 +107,8 @@ const fakeMidtrans = http.createServer(async (req, res) => {
   }
   send(200, {
     transaction_status: status, fraud_status: 'accept', transaction_id: `mid-${order}`, gross_amount: '11000.00',
-    ...(vaReplies.get(order) ?? { acquirer: 'gopay' }),
-    ...(status === 'settlement' && { settlement_time: '2026-12-24 10:15:00', ...(!vaReplies.has(order) && { issuer: 'gopay', reference_id: 'REF-1' }) }),
+    ...(vaReplies.get(order) ?? (ewalletOrders.has(order) ? { payment_type: ewalletOrders.get(order) } : { acquirer: 'gopay' })),
+    ...(status === 'settlement' && { settlement_time: '2026-12-24 10:15:00', ...(!vaReplies.has(order) && !ewalletOrders.has(order) && { issuer: 'gopay', reference_id: 'REF-1' }) }),
   });
 });
 
@@ -670,18 +691,64 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('GET', '/transactions?payment_method=QRIS')).body.meta.total, 0);
   });
 
-  it('master bank VA berisi bank dari Midtrans beserta logonya, dan tidak bisa diubah usaha', async () => {
-    const { owner } = await setup('BankVa');
-    const filter = encodeURIComponent(JSON.stringify([{ key: 'type_param', operator: 'equal', value: 'VA_BANK' }]));
-    const banks = (await owner('GET', `/flex-params?filter=${filter}&limit=50`)).body.data as { id: string; value_param: string; photo_url: string }[];
-    assert.deepEqual(banks.map((bank) => bank.value_param).sort(),
-      ['BCA', 'BNI', 'BRI', 'BSI', 'CIMB', 'DANAMON', 'MANDIRI', 'PERMATA', 'SAQU', 'SEABANK']);
-    for (const { photo_url } of banks) {
-      const res = await fetch(`${URL}${new globalThis.URL(photo_url).pathname}`);
-      assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/png'], photo_url);
+  it('E-Wallet: GoPay, ShopeePay, dan OVO ditagih lewat Midtrans, dan lunas lewat callback', async () => {
+    const { owner, kasir, produk, stok } = await setupKasir('Ewallet');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    const nasi = await produk('Nasi', 10000, 9);
+    const buat = (ewallet?: string, phone?: string) =>
+      kasir('POST', '/transactions', { payment_method: 'E-WALLET', ewallet, phone, total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+    assert.match((await buat('gopay')).body.message, /nonaktif/);
+    // metodenya sudah ada di master tanpa dibuat usaha
+    const params = (await owner('GET', '/flex-params/type/PAYMENT_METHODS')).body.data as { id: string; value_param: string; owner_id: string | null }[];
+    const jenis = params.find((param) => param.value_param === 'E-Wallet' && param.owner_id === null);
+    assert.ok(jenis);
+    assert.equal((await owner('POST', '/payment-methods', { key_payment_param_id: jenis.id, active: true })).status, 201);
+
+    assert.equal((await buat()).status, 400);
+    assert.equal((await buat('dana')).status, 400);
+    assert.equal((await buat('ovo')).status, 400);
+    assert.match((await buat('ovo', '089999999999')).body.message, /tidak bisa membuat OVO/);
+
+    const expected = {
+      gopay: { pay_url: 'https://gopay.test/bayar', qr_url: 'https://gopay.test/qr', expires_at: '2030-01-01T03:15:00.000Z' },
+      shopeepay: { pay_url: 'https://shopeepay.test/bayar', qr_url: null, expires_at: '2030-01-01T03:15:00.000Z' },
+      ovo: { pay_url: null, qr_url: null, expires_at: '2030-01-01T03:01:05.000Z' },
+    };
+    for (const [provider, payment] of Object.entries(expected)) {
+      const res = await buat(provider, '+62 812-3456-7890');
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data.ewallet, { provider, ...payment });
+      const { id, transaction_no, status, payment_proof } = res.body.data.transaction;
+      assert.deepEqual([status, payment_proof.issuer], ['pending', provider]);
+
+      qrisOrders.set(transaction_no, 'settlement');
+      const url = new globalThis.URL(qrisCallbacks.get(transaction_no) ?? '');
+      assert.equal((await post(url.pathname, {})).status, 200);
+      const lunas = (await owner('GET', `/transactions/${id}`)).body.data;
+      assert.deepEqual([lunas.status, lunas.payment_proof.issuer], ['paid', provider]);
     }
-    assert.equal((await owner('POST', '/flex-params', { type_param: 'VA_BANK', value_param: 'x' })).status, 403);
-    assert.equal((await owner('DELETE', `/flex-params/${banks[0]!.id}`)).status, 403);
+    assert.equal(await stok(nasi), 6);
+    const batal = (await buat('gopay')).body.data.transaction;
+    assert.equal((await kasir('POST', `/transactions/${batal.id}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await owner('GET', '/transactions?payment_method=E-WALLET')).body.meta.total, 4);
+  });
+
+  it('master bank VA dan e-wallet dari Midtrans punya logo, dan tidak bisa diubah usaha', async () => {
+    const { owner } = await setup('BankVa');
+    const master = {
+      VA_BANK: ['BCA', 'BNI', 'BRI', 'BSI', 'CIMB', 'DANAMON', 'MANDIRI', 'PERMATA', 'SAQU', 'SEABANK'],
+      EWALLET: ['DANA', 'GOPAY', 'OVO', 'SHOPEEPAY'],
+    };
+    for (const [type_param, codes] of Object.entries(master)) {
+      const rows = (await owner('GET', `/flex-params/type/${type_param}`)).body.data as { id: string; value_param: string; photo_url: string }[];
+      assert.deepEqual(rows.map((row) => row.value_param).sort(), codes);
+      for (const { photo_url } of rows) {
+        const res = await fetch(`${URL}${new globalThis.URL(photo_url).pathname}`);
+        assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/png'], photo_url);
+      }
+      assert.equal((await owner('POST', '/flex-params', { type_param, value_param: 'x' })).status, 403);
+      assert.equal((await owner('DELETE', `/flex-params/${rows[0]!.id}`)).status, 403);
+    }
   });
 
   it('QRIS yang dibayar setelah layar Kasir ditutup diselesaikan worker', async () => {

@@ -1,7 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
-// - pending   : QRIS atau nomor VA sudah dibuat, uangnya belum diterima
+// - pending   : QRIS, nomor VA, atau tagihan e-wallet sudah dibuat, uangnya belum diterima
 // - paid      : lunas, stok produk sudah berkurang
 // - cancelled : tidak jadi dibayar
 // - refunded  : uangnya dikembalikan penuh

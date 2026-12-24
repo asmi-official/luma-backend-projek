@@ -10,6 +10,8 @@ export const TRANSACTION_SOURCE_TYPE_PARAM = 'TRANSACTION_SOURCE';
 
 // bank Virtual Account yang didukung Midtrans, beserta logonya. global dan diisi lewat migration
 export const VA_BANK_TYPE_PARAM = 'VA_BANK';
+// e-wallet yang didukung Midtrans, sama seperti VA_BANK
+export const EWALLET_TYPE_PARAM = 'EWALLET';
 
 export interface FlexParamAttributes {
   id: string;
