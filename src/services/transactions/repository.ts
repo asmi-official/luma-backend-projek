@@ -6,6 +6,7 @@ import FlexParam from '../flex-params/model';
 import Company from '../company/model';
 import User from '../users/model';
 import Product from '../products/model';
+import type { SoldProduct } from '../notifications/events';
 
 // kasir, cabang, dan metode yang sudah dihapus tetap tampil di riwayat
 const includeRelations = [
@@ -115,9 +116,9 @@ export const findPendingTransactions = async (from: Date, until: Date, limit: nu
 export const lockProducts = async (ids: string[], company_id: string, t: Transaction) =>
   Product.findAll({ where: { id: ids, company_id }, order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
 
-/** Mengurangi stok semua produk di satu transaksi. Balasannya nama produk yang stoknya kurang (stoknya jadi 0) */
-export const reduceProductStock = async (transaction_id: string, updated_by: string, t: Transaction): Promise<string[]> => {
-  const rows = await sequelize.query<{ product_name: string }>(
+/** Mengurangi stok semua produk di satu transaksi. Yang stoknya kurang menjadi 0 dan `is_short`-nya true */
+export const reduceProductStock = async (transaction_id: string, updated_by: string, t: Transaction): Promise<(SoldProduct & { is_short: boolean })[]> =>
+  sequelize.query(
     `WITH sold AS (
        SELECT i.product_id, i.product_name, i.quantity, p.stock
        FROM transaction_items i JOIN products p ON p.id = i.product_id
@@ -129,8 +130,7 @@ export const reduceProductStock = async (transaction_id: string, updated_by: str
        SET stock = GREATEST(0, sold.stock - sold.quantity), updated_by = :updated_by, updated_at = now()
        FROM sold WHERE p.id = sold.product_id
      )
-     SELECT product_name FROM sold WHERE stock < quantity ORDER BY product_name`,
+     SELECT product_id, product_name, stock AS stock_before, GREATEST(0, stock - quantity) AS stock_after, stock < quantity AS is_short
+     FROM sold ORDER BY product_name`,
     { replacements: { transaction_id, updated_by }, type: QueryTypes.SELECT, transaction: t }
   );
-  return rows.map((row) => row.product_name);
-};

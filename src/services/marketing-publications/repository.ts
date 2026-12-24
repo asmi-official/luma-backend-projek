@@ -115,12 +115,12 @@ export const claimDuePublication = async (): Promise<string | null> => {
 };
 
 // tayang yang terlalu lama "publishing" (server mati di tengah posting) ditandai gagal supaya bisa dicoba ulang
-export const failStalePublishing = async (updatedBefore: Date) => {
-  const [count] = await MarketingPublication.update(
-    { status: 'failed', error: 'Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.', updated_by: 'system' },
-    { where: { status: 'publishing', updated_at: { [Op.lt]: updatedBefore } } }
+export const failStalePublishing = async (updatedBefore: Date, error: string) => {
+  const [, rows] = await MarketingPublication.update(
+    { status: 'failed', error, updated_by: 'system' },
+    { where: { status: 'publishing', updated_at: { [Op.lt]: updatedBefore } }, returning: true }
   );
-  return count;
+  return rows;
 };
 
 /**
