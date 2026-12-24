@@ -14,7 +14,7 @@ const run = async (): Promise<void> => {
   }
 };
 
-/** Menyelesaikan transaksi QRIS yang dibayar atau kedaluwarsa setelah layar Kasir ditutup */
+/** Menyelesaikan transaksi QRIS dan VA yang dibayar atau kedaluwarsa setelah layar Kasir ditutup */
 export const pendingPaymentWorker: WorkerDefinition = {
   name: 'pending-payment',
   intervalMs: 60 * 1000,

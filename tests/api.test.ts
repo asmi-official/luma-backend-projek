@@ -43,6 +43,13 @@ const fakeMiddleware = http.createServer(async (req, res) => {
 const MIDTRANS_PORT = 4997;
 const qrisOrders = new Map<string, string>();
 let callbackOnExpire: (() => Promise<unknown>) | null = null;
+// nomor VA dibalas di kolom yang berbeda untuk tiap bank, seperti Midtrans
+const vaReplies = new Map<string, object>();
+const vaReply = (body: any): object | null => {
+  if (body.payment_type === 'echannel') return { bill_key: '778347787706', biller_code: '70012' };
+  if (body.payment_type === 'permata') return { permata_va_number: '850003072869607' };
+  return body.payment_type === 'bank_transfer' ? { va_numbers: [{ bank: body.bank_transfer.bank, va_number: '81277003' }] } : null;
+};
 const qrisCallbacks = new Map<string, string | undefined>();
 const fakeMidtrans = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -54,9 +61,16 @@ const fakeMidtrans = http.createServer(async (req, res) => {
 
   if (req.url === '/v2/charge') {
     const { order_id, gross_amount } = body.transaction_details;
-    if (body.payment_type !== 'qris' || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
+    const va = vaReply(body);
+    if (body.bank_transfer?.bank === 'cimb') return void send(402, { status_message: 'Payment channel is not activated.' });
+    if ((body.payment_type !== 'qris' && !va) || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
     qrisOrders.set(order_id, 'pending');
     qrisCallbacks.set(order_id, req.headers['x-override-notification'] as string | undefined);
+    if (va) {
+      assert.deepEqual(body.custom_expiry, { expiry_duration: 60, unit: 'minute' });
+      vaReplies.set(order_id, va);
+      return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, expiry_time: '2030-01-01 11:00:00', ...va });
+    }
     return void send(201, {
       transaction_status: 'pending', expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: `http://qr.test/${order_id}` }],
     });
@@ -71,8 +85,9 @@ const fakeMidtrans = http.createServer(async (req, res) => {
     return void send(407, { transaction_status: 'expire' });
   }
   send(200, {
-    transaction_status: status, fraud_status: 'accept', transaction_id: `mid-${order}`, gross_amount: '11000.00', acquirer: 'gopay',
-    ...(status === 'settlement' && { settlement_time: '2026-12-24 10:15:00', issuer: 'gopay', reference_id: 'REF-1' }),
+    transaction_status: status, fraud_status: 'accept', transaction_id: `mid-${order}`, gross_amount: '11000.00',
+    ...(vaReplies.get(order) ?? { acquirer: 'gopay' }),
+    ...(status === 'settlement' && { settlement_time: '2026-12-24 10:15:00', ...(!vaReplies.has(order) && { issuer: 'gopay', reference_id: 'REF-1' }) }),
   });
 });
 
@@ -556,7 +571,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     const dua = (await buat()).body.data.transaction;
     const dibatalkan = await cek(dua.id, 'cancel');
-    assert.deepEqual([dibatalkan.status, dibatalkan.status_note], ['cancelled', 'QRIS dibatalkan di Kasir']);
+    assert.deepEqual([dibatalkan.status, dibatalkan.status_note], ['cancelled', 'Dibatalkan di Kasir']);
     assert.equal(await stok(nasi), 4);
 
     // stoknya terjual habis selama menunggu: uangnya sudah masuk, jadi tetap lunas dengan catatan
@@ -609,11 +624,50 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     callbackOnExpire = () => callback(tiga.transaction_no);
     const batal = (await kasir('POST', `/transactions/${tiga.id}/cancel-payment`)).body.data;
     callbackOnExpire = null;
-    assert.deepEqual([batal.status, batal.status_note], ['cancelled', 'QRIS dibatalkan di Kasir']);
+    assert.deepEqual([batal.status, batal.status_note], ['cancelled', 'Dibatalkan di Kasir']);
     assert.deepEqual([await status(dua), await stok(nasi)], ['cancelled', 4]);
 
     assert.equal((await post('/api/transactions/bukan-uuid/midtrans-callback', {})).status, 400);
     assert.equal((await post('/api/transactions/00000000-0000-4000-8000-000000000000/midtrans-callback', {})).status, 200);
+  });
+
+  it('VA: nomor tiap bank diminta ke Midtrans, dan lunas lewat callback', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Va');
+    const aktif = await metode('Virtual Account');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    const [nasi, teh] = [await produk('Nasi', 10000, 9), await produk('Teh', 5000, 9)];
+    const buat = (bank?: string, product_id = nasi, total = 11000) =>
+      kasir('POST', '/transactions', { payment_method: 'VA', bank, total, items: [{ product_id, quantity: 1 }] });
+    assert.match((await buat('bca')).body.message, /nonaktif/);
+    assert.equal((await aktif(true)).status, 200);
+
+    assert.equal((await buat()).status, 400);
+    assert.equal((await buat('toString')).status, 400);
+    assert.match((await buat('bca', teh, 5500)).body.message, /VA BCA minimal Rp10.000/);
+    assert.match((await buat('cimb')).body.message, /VA CIMB Niaga belum aktif/);
+
+    const nomor = { bca: ['81277003', null], bni: ['81277003', null], bri: ['81277003', null], permata: ['850003072869607', null], mandiri: ['778347787706', '70012'] };
+    for (const [bank, [va_number, biller_code]] of Object.entries(nomor)) {
+      const res = await buat(bank);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data.va, { bank, va_number, biller_code, expires_at: '2030-01-01T04:00:00.000Z' });
+      const { status, payment_proof } = res.body.data.transaction;
+      assert.deepEqual([status, payment_proof.bank, payment_proof.va_number], ['pending', bank, va_number]);
+    }
+    assert.equal(await stok(nasi), 9);
+
+    const { transaction } = (await buat('mandiri')).body.data;
+    qrisOrders.set(transaction.transaction_no, 'settlement');
+    const url = new globalThis.URL(qrisCallbacks.get(transaction.transaction_no) ?? '');
+    assert.equal((await post(url.pathname, {})).status, 200);
+    const lunas = (await owner('GET', `/transactions/${transaction.id}`)).body.data;
+    assert.deepEqual([lunas.status, lunas.payment_proof.transaction_status, lunas.payment_proof.va_number, lunas.payment_proof.biller_code, await stok(nasi)],
+      ['paid', 'settlement', '778347787706', '70012', 8]);
+
+    const batal = (await buat('bni')).body.data.transaction;
+    assert.equal((await kasir('POST', `/transactions/${batal.id}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await owner('GET', '/transactions?payment_method=VA')).body.meta.total, 7);
+    assert.equal((await owner('GET', '/transactions?payment_method=QRIS')).body.meta.total, 0);
   });
 
   it('QRIS yang dibayar setelah layar Kasir ditutup diselesaikan worker', async () => {

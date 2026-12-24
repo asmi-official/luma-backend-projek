@@ -53,6 +53,15 @@ const toGatewaySummary = (gateway: PaymentGateway) => ({
 // metode tunai tidak melewati payment gateway manapun
 export const CASH_VALUE_PARAM = 'TUNAI';
 export const QRIS_VALUE_PARAM = 'QRIS';
+export const VA_VALUE_PARAM = 'VA';
+/** Nama yang dikenali untuk tiap metode, karena baris flex_params-nya dibuat sendiri lewat menu */
+const PAYMENT_METHOD_NAMES: Record<string, string[]> = {
+  [VA_VALUE_PARAM]: ['VA', 'VIRTUAL ACCOUNT', 'VIRTUAL_ACCOUNT'],
+};
+export const getPaymentMethodNames = (method: string): string[] => {
+  const name = method.trim().toUpperCase();
+  return PAYMENT_METHOD_NAMES[name] ?? [name];
+};
 export const PAYMENT_METHOD_TYPE_PARAM = 'PAYMENT_METHODS';
 
 const isCashMethod = (value_param: string): boolean =>
@@ -101,7 +110,8 @@ export const requireConnectedGateway = async (
 /** Jenis metode (flex_params) dengan nama itu; Kasir hanya boleh memakai yang aktif di menu Metode Pembayaran */
 export const requireActivePaymentMethod = async (owner_id: string, value_param: string, t?: Transaction) => {
   const params = await findActivePaymentMethodParams(owner_id, t);
-  const param = params.find((row) => row.value_param.trim().toUpperCase() === value_param);
+  const names = getPaymentMethodNames(value_param);
+  const param = params.find((row) => names.includes(row.value_param.trim().toUpperCase()));
   if (!param) throw new BadRequestError(`${value_param} sedang nonaktif. Aktifkan di menu Metode Pembayaran`);
   return param;
 };
