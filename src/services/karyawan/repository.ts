@@ -84,6 +84,12 @@ export const updateKaryawan = async (
   t: Transaction,
 ) => Karyawan.update(data, { where: { id }, transaction: t });
 
+export const updateKaryawanByUserId = async (
+  userId: string,
+  data: Partial<KaryawanCreationAttributes>,
+  t: Transaction,
+) => Karyawan.update(data, { where: { user_id: userId }, transaction: t });
+
 export const deleteKaryawan = async (
   id: string,
   deletedBy: string,
