@@ -20,15 +20,13 @@ import { removeUpcomingPublications, countActivePublicationsForContent } from '.
 import { resolvePostingAccounts } from '../marketing-publications/service';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, branchScope } from '../access/service';
-import { BadRequestError, NotFoundError } from '../../utils/app-error';
+import { NotFoundError, invalid } from '../../utils/app-error';
 import type { Requester, ScheduleInput } from './types';
 
 const MAX_TIMES = 6; // jam tayang per hari
 const MAX_THEME_LENGTH = 1000;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const toBoolean = (value: unknown, fallback: boolean): boolean => (value === undefined || value === null ? fallback : value === true || value === 'true');
 

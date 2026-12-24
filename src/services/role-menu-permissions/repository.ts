@@ -12,18 +12,6 @@ export const bulkCreateRoleMenuPermission = async (
   return RoleMenuPermission.bulkCreate(data, { transaction: t });
 };
 
-export const findRoleMenuPermission = async (
-  owner_id: string | null,
-  flex_param_role_id: string,
-  flex_param_menu_id: string,
-  t?: Transaction
-) => {
-  return RoleMenuPermission.findOne({
-    where: { owner_id, flex_param_role_id, flex_param_menu_id },
-    transaction: t,
-  });
-};
-
 // cari semua baris existing untuk owner+role tertentu yang flex_param_menu_id-nya ada di daftar ini
 // (dipakai untuk cek duplikat sekaligus banyak menu, sebelum bulkCreate)
 export const findRoleMenuPermissionsByMenuIds = async (

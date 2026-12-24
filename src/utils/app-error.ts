@@ -27,6 +27,10 @@ export class BadRequestError extends AppError {
   }
 }
 
+/** Error untuk satu isian yang salah, mis. `throw invalid('name', 'Nama wajib diisi')` */
+export const invalid = (field: string, message: string): BadRequestError =>
+  new BadRequestError('Validasi gagal', [{ field, message }]);
+
 export class UnauthorizedError extends AppError {
   constructor(message = 'Tidak terautentikasi', errors?: FieldError[]) {
     super(message, 401, errors);

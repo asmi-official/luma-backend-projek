@@ -6,13 +6,11 @@ import { findProductsByIds } from '../products/repository';
 import { findCompanyById } from '../company/repository';
 import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
 import { findFlexParamsByIdsAndType } from '../flex-params/repository';
-import { NotFoundError, BadRequestError } from '../../utils/app-error';
+import { NotFoundError, invalid } from '../../utils/app-error';
 import { assertUuid, formatQuantity, parseQuantity, roundQuantity } from '../../utils/quantity';
 import { BatchItemInput, CreateBatchInput, UpdateBatchInput } from './types';
 
 type Requester = { user_id: string; role: string; email: string };
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parseName = (value: unknown): string => {
   const name = typeof value === 'string' ? value.trim() : '';

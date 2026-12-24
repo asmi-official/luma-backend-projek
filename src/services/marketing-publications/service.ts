@@ -6,14 +6,12 @@ import FlexParam from '../flex-params/model';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, branchCondition, branchScope } from '../access/service';
 import { postsAutomatically, type ChannelAccount } from './channels';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type { MarkPublishedInput, PublicationListQuery, Requester } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ACCOUNTS = 20; // akun tujuan per jadwal / per Buat Konten
 const MAX_RANGE_DAYS = 62; // satu permintaan kalender maksimal ~2 bulan
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parseInstant = (value: string | undefined, field: string, fallback: Date): Date => {
   if (!value) return fallback;

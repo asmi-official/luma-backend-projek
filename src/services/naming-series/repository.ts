@@ -4,10 +4,6 @@ import NamingSeries, {
   TypeNamingSeries,
 } from "./model";
 
-export const findNamingSeriesById = async (id: string, t?: Transaction) => {
-  return NamingSeries.findByPk(id, { transaction: t });
-};
-
 export const findNamingSeriesByKey = async (
   type_naming_series: TypeNamingSeries,
   owner_id: string,

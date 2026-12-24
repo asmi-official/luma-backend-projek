@@ -2,29 +2,15 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
-import {
-  createMidtransEwallet,
-  createMidtransQris,
-  createMidtransVa,
-  EWALLETS,
-  expireMidtransPayment,
-  getMidtransPayment,
-  isEwallet,
-  isVaBank,
-  VA_BANKS,
-  type MidtransPayment,
-} from '../../clients/midtrans';
+import { expireMidtransPayment, getMidtransPayment, type MidtransPayment } from '../../clients/midtrans';
 import { assertBranchAccess, branchCondition, resolveBranch } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
 import {
   CASH_VALUE_PARAM,
-  EWALLET_VALUE_PARAM,
   getPaymentMethodNames,
   PAYMENT_METHOD_TYPE_PARAM,
-  QRIS_VALUE_PARAM,
-  VA_VALUE_PARAM,
   requireActivePaymentMethod,
   requireConnectedGateway,
   resolveOwnerId,
@@ -48,44 +34,18 @@ import {
   summarizeTransactions,
   updateTransaction,
 } from './repository';
+import { assertPayableAmount, requestPayment } from './payment';
 import { getPromoPrice, getTotals } from './pricing';
-import type { PaymentProof } from './model';
+import { parseItems, parsePayment, type PaymentChoice } from './validation';
 import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
 
 const LUMA_SOURCE = 'LUMA';
-const MAX_ITEMS = 200;
-const MAX_QUANTITY = 100_000;
 const NOT_FOUND = 'Transaksi tidak ditemukan';
 
 // untuk QRIS nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
 const createTransactionNo = (): string => {
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }).replace(/-/g, '');
   return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
-};
-
-const invalid = (field: string, message: string): BadRequestError => new BadRequestError('Validasi gagal', [{ field, message }]);
-
-/** Nomor HP Indonesia dalam bentuk 08xx, seperti yang diminta OVO */
-const parsePhone = (value: unknown): string => {
-  const phone = typeof value === 'string' ? value.replace(/[\s-]/g, '').replace(/^\+?62/, '0') : '';
-  if (!/^08\d{7,11}$/.test(phone)) throw invalid('phone', 'Nomor HP yang terdaftar di OVO wajib diisi, mis. 081234567890');
-  return phone;
-};
-
-const parseItems = (items: CreateTransactionInput['items']): Map<string, number> => {
-  if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Produk wajib diisi minimal 1');
-  if (items.length > MAX_ITEMS) throw invalid('items', `Maksimal ${MAX_ITEMS} produk per transaksi`);
-
-  const quantities = new Map<string, number>();
-  items.forEach((item, i) => {
-    const id = assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk').toLowerCase();
-    if (quantities.has(id)) throw invalid(`items[${i}].product_id`, 'Produk yang sama tidak boleh dua kali');
-    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > MAX_QUANTITY) {
-      throw invalid(`items[${i}].quantity`, 'Jumlah harus bilangan bulat lebih dari 0');
-    }
-    quantities.set(id, item.quantity);
-  });
-  return quantities;
 };
 
 /** Harga, promo, dan stok dibaca dari server; dari client hanya produk dan jumlahnya */
@@ -120,23 +80,14 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
   });
 };
 
-export const createTransactionService = async (input: CreateTransactionInput, requester: Requester) => {
-  const method = typeof input?.payment_method === 'string' ? input.payment_method.trim().toUpperCase() : '';
-  if (![CASH_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM, EWALLET_VALUE_PARAM].includes(method)) {
-    throw invalid('payment_method', 'Metode pembayaran harus TUNAI, QRIS, VA, atau E-WALLET');
-  }
-  const bank = method === VA_VALUE_PARAM ? input.bank : null;
-  if (bank !== null && !isVaBank(bank)) throw invalid('bank', `Bank harus salah satu dari: ${Object.keys(VA_BANKS).join(', ')}`);
-  const ewallet = method === EWALLET_VALUE_PARAM ? input.ewallet : null;
-  if (ewallet !== null && !isEwallet(ewallet)) throw invalid('ewallet', `E-wallet harus salah satu dari: ${Object.keys(EWALLETS).join(', ')}`);
-  const phone = ewallet === 'ovo' ? parsePhone(input.phone) : null;
+/** Kunci stok dan koneksi database dilepas di sini, sebelum menunggu Midtrans */
+const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoice, requester: Requester) => {
   const quantities = parseItems(input.items);
-  const isCash = method === CASH_VALUE_PARAM;
 
-  const draft = await sequelize.transaction(async (t) => {
+  return sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
     const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
-    const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
+    const paymentMethod = await requireActivePaymentMethod(owner_id, payment.method, t);
     const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [LUMA_SOURCE], t);
     if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
 
@@ -157,42 +108,37 @@ export const createTransactionService = async (input: CreateTransactionInput, re
       created_by: requester.email,
       updated_by: requester.email,
     };
-    if (isCash) {
+    if (payment.method === CASH_VALUE_PARAM) {
       const { id } = await createTransaction({ ...data, status: 'paid', paid_at: new Date() }, items, t);
       await reduceProductStock(id, requester.email, t);
       return { transaction: await findTransactionById(id, t) };
     }
-    if (totals.total < 1) throw new BadRequestError('Total Rp0 hanya bisa dibayar Tunai');
-    if (bank && totals.total < VA_BANKS[bank].min) {
-      throw new BadRequestError(`VA ${VA_BANKS[bank].label} minimal Rp${VA_BANKS[bank].min.toLocaleString('id-ID')}. Pilih bank atau metode lain`);
-    }
-    return { data, items, serverKey: decrypt((await requireConnectedGateway(owner_id, t)).server_key) };
+    assertPayableAmount(payment, totals.total);
+    return { data, items, payment, serverKey: decrypt((await requireConnectedGateway(owner_id, t)).server_key) };
   });
+};
+
+/** Tunai langsung lunas; metode lain disimpan pending beserta cara membayarnya dari Midtrans */
+export const createTransactionService = async (input: CreateTransactionInput, requester: Requester) => {
+  const draft = await prepareTransaction(input, parsePayment(input), requester);
   if ('transaction' in draft) return draft;
 
-  // kunci stok dan koneksi database sudah dilepas sebelum menunggu Midtrans.
-  // disimpan sebelum QR, nomor VA, atau tagihannya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
-  const { data, items, serverKey } = draft;
+  const { data, items, payment, serverKey } = draft;
   const id = randomUUID();
   const base = getPublicBaseUrl();
-  const callbackUrl = base && `${base}/api/transactions/${id}/midtrans-callback`;
-  const save = (payment_proof: PaymentProof | null) =>
-    sequelize.transaction(async (t) => {
-      await createTransaction({ ...data, id, status: 'pending', payment_proof }, items, t);
-      return findTransactionById(id, t);
-    });
+  const { proof, reply } = await requestPayment(payment, {
+    serverKey,
+    transaction_no: data.transaction_no,
+    total: data.total,
+    callbackUrl: base && `${base}/api/transactions/${id}/midtrans-callback`,
+  });
 
-  if (bank) {
-    const { proof, ...va } = await createMidtransVa(serverKey, data.transaction_no, data.total, bank, callbackUrl);
-    // nomor VA ikut disimpan, supaya masih bisa dilihat di Riwayat Transaksi selama belum dibayar
-    return { transaction: await save(proof), va };
-  }
-  if (ewallet) {
-    const { proof, ...payment } = await createMidtransEwallet(serverKey, data.transaction_no, data.total, ewallet, phone, callbackUrl);
-    return { transaction: await save(proof), ewallet: payment };
-  }
-  const qris = await createMidtransQris(serverKey, data.transaction_no, data.total, callbackUrl);
-  return { transaction: await save(null), qris };
+  // disimpan sebelum cara membayarnya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
+  const transaction = await sequelize.transaction(async (t) => {
+    await createTransaction({ ...data, id, status: 'pending', payment_proof: proof }, items, t);
+    return findTransactionById(id, t);
+  });
+  return { transaction, ...reply };
 };
 
 const EXPIRED_NOTE = 'Tidak dibayar sampai batas waktunya';

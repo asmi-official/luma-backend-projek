@@ -1,5 +1,5 @@
 import FlexParam from '../flex-params/model';
-import { BadRequestError } from '../../utils/app-error';
+import { invalid } from '../../utils/app-error';
 import { CONTENT_FORMAT_TYPE, CONTENT_MEDIA_TYPES, STORY_TEMPLATES, VIDEO_DURATIONS, type ContentMediaType, type StoryTemplate } from './model';
 
 // format hasil per platform (value_param CONTENT_FORMATS): TikTok vertikal penuh, lainnya feed 4:5.
@@ -23,7 +23,6 @@ export const formatIdFor = async (platformName: string, mediaType: ContentMediaT
 
 /** Jenis konten (gambar / video), durasi, template cerita, teks layar & backsound video dari body Buat Konten atau jadwal tayang */
 export const parseMediaChoice = (input: { media_type?: unknown; duration_sec?: unknown; story_template?: unknown; with_text_overlay?: unknown; with_music?: unknown }) => {
-  const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
   const media_type = (input.media_type ?? 'image') as ContentMediaType;
   if (!CONTENT_MEDIA_TYPES.includes(media_type)) throw invalid('media_type', 'Jenis konten harus gambar atau video');
   if (media_type === 'image') return { media_type, duration_sec: null, story_template: null, with_text_overlay: true, with_music: true };

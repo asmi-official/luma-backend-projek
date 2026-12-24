@@ -21,10 +21,8 @@ import { MEDIA_IMAGE_MIME_TYPES, MEDIA_VIDEO_MIME_TYPES } from '../../config/mul
 import { uploadDocumentService, deleteDocumentService } from '../documents/service';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type { AssetListQuery, CreateAssetFolderInput, CreateAssetInput, Requester, UpdateAssetFolderInput, UpdateAssetInput } from './types';
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const requiredText = (value: unknown, field: string, label: string, max: number): string => {
   if (typeof value !== 'string' || !value.trim()) throw invalid(field, `${label} wajib diisi`);

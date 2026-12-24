@@ -5,7 +5,7 @@ import { CONTENT_CATEGORY_TYPE } from '../marketing-contents/model';
 import { hasMenuAccess } from '../role-menu-permissions/service';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, ForbiddenError, NotFoundError, invalid } from '../../utils/app-error';
 import type { CreateContentCategoryInput, Requester, UpdateContentCategoryInput } from './types';
 
 /**
@@ -15,8 +15,6 @@ import type { CreateContentCategoryInput, Requester, UpdateContentCategoryInput 
  * Membuat & mengubah kategori: Owner, atau role yang diberi menu "Kategori Konten".
  */
 export const CONTENT_CATEGORY_MENU = 'Kategori Konten';
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parseName = (value: unknown): string => {
   if (typeof value !== 'string' || !value.trim()) throw invalid('name', 'Nama kategori wajib diisi');
