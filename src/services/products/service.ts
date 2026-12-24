@@ -13,13 +13,10 @@ import {
   deleteProduct,
 } from './repository';
 import { generateSerialNumber } from '../naming-series/service';
-import { findUserById } from '../users/repository';
-import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch } from '../access/service';
-import { findCompanyById, findCompanyByUserId } from '../company/repository';
+import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
 import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
-import { OWNER_ROLE } from '../users/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
 import { CreateProductInput, UpdateProductInput } from './types';
 
@@ -29,32 +26,6 @@ const toBoolean = (value: unknown): boolean => {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') return !['false', '0', '', 'null'].includes(value.toLowerCase().trim());
   return Boolean(value);
-};
-
-export const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<{ owner_id: string; company_code: string }> => {
-  if (requester.role === OWNER_ROLE) {
-    const company = await findCompanyByUserId(requester.user_id, t);
-    return {
-      owner_id: requester.user_id,
-      company_code: company?.company_code ?? 'COMP',
-    };
-  }
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError('User tidak ditemukan');
-
-  const owner_id = requesterUser.header_id ?? requesterUser.id;
-  let company_code = 'COMP';
-
-  if (requesterUser.company_id) {
-    const company = await findCompanyById(requesterUser.company_id, t);
-    if (company?.company_code) company_code = company.company_code;
-  }
-
-  return { owner_id, company_code };
 };
 
 // kategori harus dari cabang yang sama dengan produknya
@@ -84,7 +55,7 @@ export const createProductService = async (
   if (!input.category_id) throw new BadRequestError('Validasi gagal', [{ field: 'category_id', message: 'Category ID wajib diisi' }]);
   if (!input.unit) throw new BadRequestError('Validasi gagal', [{ field: 'unit', message: 'Satuan wajib diisi' }]);
 
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id, company_code } = await resolveBranch(requester, owner_id, input.company_id, t);
   await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
 
@@ -152,7 +123,7 @@ export const getAllProductsService = async (
   t: Transaction,
   search?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   // search dicari ke name ATAU sku (iLike = tidak peduli huruf besar/kecil).
   // digabung sebagai [Op.and] supaya tidak menimpa kondisi dari `filter`
@@ -183,7 +154,7 @@ export const getProductByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const product = await findProductById(id, t);
 
   if (!product || product.owner_id !== owner_id) {

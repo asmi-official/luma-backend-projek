@@ -13,8 +13,7 @@ import {
   findIdsWithRefreshToken,
 } from './repository';
 import { findFlexParamById } from '../flex-params/repository';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { encrypt, decrypt } from '../../utils/encryption';
@@ -161,7 +160,7 @@ const withAutoRenew = async <T extends MarketingSocialAccount>(accounts: T[], t:
 };
 
 const getOwnedAccount = async (id: string, requester: { user_id: string; role: string }, t: Transaction, withTokens = false) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const account = withTokens ? await findSocialAccountWithTokens(id, t) : await findSocialAccountById(id, t);
   if (!account || account.owner_id !== owner_id) throw new NotFoundError('Akun sosial media tidak ditemukan');
   await assertBranchAccess(requester, account.company_id, t, 'Akun sosial media tidak ditemukan');
@@ -170,7 +169,7 @@ const getOwnedAccount = async (id: string, requester: { user_id: string; role: s
 
 export const createSocialAccountService = async (input: CreateSocialAccountInput, requester: Requester, t: Transaction) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const platform = await resolvePlatform(input.platform_id, t);
   const accessToken = input.access_token?.trim();
@@ -259,7 +258,7 @@ export const getAllSocialAccountsService = async (
   search?: string,
   company_id?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   const scope = await branchScope(requester, owner_id, company_id, t);
   const keyword = search?.trim();
@@ -544,7 +543,7 @@ export const startSocialOAuthService = async (
   t: Transaction
 ) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const branch = await resolveBranch(requester, owner_id, company_id, t);
   const platform = await resolvePlatform(platform_id, t);
   const oauth = getSocialOAuth(platform.value_param);
@@ -582,7 +581,7 @@ export const completeSocialOAuthService = async (
 
   const requester: Requester = { user_id: payload.uid, role: payload.role, email: payload.email };
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, payload.cid, t);
   const platform = await resolvePlatform(payload.pid, t);
   if (platformKey(platform.value_param) !== platformKey(platformParam)) {

@@ -2,12 +2,12 @@ import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
 import { createFeedback, findAllFeedbacks, findFeedbackById, countFeedbackSummary } from './repository';
 import { createFeedbackStatusHistory } from '../feedback-status-histories/repository';
 import { FEEDBACK_TYPES } from './model';
-import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findUserById } from '../users/repository';
 import { uploadDocumentService } from '../documents/service';
 import { NotFoundError, BadRequestError } from '../../utils/app-error';
 import { CreateFeedbackInput } from './types';
+import { resolveCompanyCode, resolveOwnerId } from '../access/service';
 
 const TITLE_MAX_LENGTH = 150;
 const MODULE_MAX_LENGTH = 100;
@@ -53,7 +53,8 @@ export const createFeedbackService = async (
   file?: Express.Multer.File
 ) => {
   const { title, module, details } = validateCreateInput(input, file);
-  const { owner_id, company_code } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const company_code = await resolveCompanyCode(requester, t);
   const reporter = await findUserById(requester.user_id, t);
 
   const id = crypto.randomUUID();
@@ -120,7 +121,7 @@ export const getAllFeedbacksService = async (
   t: Transaction,
   search?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   // search mencakup nomor laporan, judul, dan modul terkait
   const keyword = search?.trim();
@@ -150,7 +151,7 @@ export const getAllFeedbacksService = async (
 };
 
 export const getFeedbackByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const feedback = await findFeedbackById(id, t);
 
   // milik owner lain diperlakukan seperti tidak ada, supaya id orang lain tidak bisa ditebak

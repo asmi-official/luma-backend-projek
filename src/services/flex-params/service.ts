@@ -6,8 +6,7 @@ import {
   updateFlexParam,
   deleteFlexParam,
 } from './repository';
-import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, getAllowedMenus, resolveBranch } from '../access/service';
-import { findUserById } from '../users/repository';
+import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, findOwnerId, getAllowedMenus, resolveBranch } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import {
   uploadDocumentService,
@@ -40,19 +39,6 @@ const assertNotLocked = (...type_params: (string | undefined)[]): void => {
   }
 };
 
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string | null> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  return requesterUser?.header_id ?? null;
-};
-
 // karyawan hanya boleh menulis kategori produk usahanya, lewat menu Kategori.
 // role, menu, dan master lain menentukan akses semua orang, jadi hanya owner yang boleh mengubahnya
 const assertCanWrite = async (
@@ -68,7 +54,7 @@ const assertCanWrite = async (
   if (!isCategory || !menus?.includes('Kategori')) {
     throw new ForbiddenError('Role Anda tidak punya akses untuk mengubah data ini');
   }
-  if (target.owner_id !== undefined && target.owner_id !== (await resolveOwnerId(requester, t))) {
+  if (target.owner_id !== undefined && target.owner_id !== (await findOwnerId(requester, t))) {
     throw new NotFoundError('Flex param tidak ditemukan');
   }
   if (target.company_id !== undefined) {
@@ -103,7 +89,7 @@ export const createFlexParamService = async (
   if (input.type_param === 'ROLE_OWNER') assertNotOwnerRole(input.value_param, 'value_param');
 
   const id = crypto.randomUUID();
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const level = await resolveLevel(input.header_id, t);
   const company_id =
     input.type_param === CATEGORY_TYPE_PARAM && owner_id

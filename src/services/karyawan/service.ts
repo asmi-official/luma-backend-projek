@@ -1,9 +1,8 @@
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/bcrypt';
-import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds } from '../access/service';
+import { assertCanGrant, assertNotOwnerRole, getAllowedBranchIds, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { karyawanIdsInBranches, syncKaryawanBranches } from '../karyawan-branches/repository';
-import { resolveOwnerId } from '../products/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { countOwnedCompanies } from '../company/repository';
 import { findDuplicateFlexParam, findFlexParamById } from '../flex-params/repository';
@@ -143,7 +142,7 @@ const accessBranchIds = (karyawan: Karyawan): string[] =>
 
 // karyawan milik usaha peminta, dan aksesnya tidak melebihi akses peminta
 const getManageableKaryawan = async (id: string, requester: Requester, t: Transaction): Promise<Karyawan> => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const karyawan = await findKaryawanById(id, t);
   if (!karyawan || karyawan.owner_id !== owner_id) throw new NotFoundError('Karyawan tidak ditemukan');
 
@@ -292,7 +291,8 @@ export const createKaryawanService = async (
   if (loginAccess && !password) throwValidation('password', 'Password wajib diisi saat akses login aktif');
   if (password) assertPassword(password);
 
-  const { owner_id, company_code } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const company_code = await resolveCompanyCode(requester, t);
   const branchIds = await parseBranchIds(rawInput.cabangIds, branchId, owner_id, t);
 
   // kalau flexParamsRoleId dikirim, nama role diambil dari value_param-nya
@@ -358,7 +358,7 @@ export const getAllKaryawansService = async (
   limit: number,
   t: Transaction,
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const search = asText(query.search);
   const role = asText(query.role);
   const branchId = asText(query.cabangId ?? query.branchId);
@@ -398,7 +398,7 @@ export const getKaryawanByIdService = async (
   requester: Requester,
   t: Transaction,
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const karyawan = await findKaryawanById(id, t);
   if (!karyawan || karyawan.owner_id !== owner_id) throw new NotFoundError('Karyawan tidak ditemukan');
   const allowed = await getAllowedBranchIds(requester, t);

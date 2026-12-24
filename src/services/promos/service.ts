@@ -14,13 +14,11 @@ import {
   deletePromo,
 } from "./repository";
 import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch } from "../access/service";
-import { findUserById } from "../users/repository";
 import { syncProductPromoService } from "../products/service";
 import {
   findProductsByPromoId,
   bulkUpdateProductPromo,
 } from "../products/repository";
-import { OWNER_ROLE } from "../users/model";
 import {
   NotFoundError,
   ConflictError,
@@ -28,18 +26,7 @@ import {
 } from "../../utils/app-error";
 import type { PromoStatus } from "./model";
 import { CreatePromoInput, UpdatePromoInput } from "./types";
-
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction,
-): Promise<string> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError("User tidak ditemukan");
-
-  return requesterUser.header_id ?? requesterUser.id;
-};
+import { resolveOwnerId } from "../access/service";
 
 // terima 'HH:mm' maupun 'HH:mm:ss', selalu disimpan sebagai 'HH:mm:ss'.
 // kosong / null → null, artinya promo berlaku kapan saja sepanjang hari

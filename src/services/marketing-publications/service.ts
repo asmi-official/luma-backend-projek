@@ -3,8 +3,7 @@ import { findPublicationById, findPublications, updatePublication } from './repo
 import MarketingPublication, { PUBLICATION_STATUSES, type PublicationStatus } from './model';
 import MarketingSocialAccount from '../marketing-social-accounts/model';
 import FlexParam from '../flex-params/model';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, branchCondition, branchScope } from '../access/service';
+import { assertBranchAccess, branchCondition, branchScope, resolveOwnerId } from '../access/service';
 import { postsAutomatically, type ChannelAccount } from './channels';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type { MarkPublishedInput, PublicationListQuery, Requester } from './types';
@@ -42,7 +41,7 @@ export const resolvePostingAccounts = async (value: unknown, company_id: string 
 };
 
 const getOwnedPublication = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const publication = await findPublicationById(id, t);
   if (!publication || publication.owner_id !== owner_id) throw new NotFoundError('Jadwal tayang tidak ditemukan');
   await assertBranchAccess(requester, publication.company_id, t, 'Jadwal tayang tidak ditemukan');
@@ -50,7 +49,7 @@ const getOwnedPublication = async (id: string, requester: Requester, t: Transact
 };
 
 export const getPublicationsService = async (requester: { user_id: string; role: string }, query: PublicationListQuery, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const now = Date.now();
   const from = parseInstant(query.from, 'from', new Date(now - DAY_MS));
   const to = parseInstant(query.to, 'to', new Date(now + 7 * DAY_MS));
@@ -155,7 +154,7 @@ export const deletePublicationsService = async (ids: unknown, requester: Request
   const unique = [...new Set(ids as string[])];
   if (unique.length > MAX_DELETE) throw invalid('ids', `Maksimal ${MAX_DELETE} tayang sekali hapus`);
 
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const rows = await MarketingPublication.findAll({
     where: { id: { [Op.in]: unique }, owner_id, ...(await branchCondition(requester, 'company_id', t)) },
     attributes: ['id', 'status'],

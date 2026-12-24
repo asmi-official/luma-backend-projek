@@ -9,7 +9,6 @@ import {
   deleteCompany,
 } from './repository';
 import {
-  findUserById,
   findUserByEmail,
   findUserByUsername,
   findUserByPhone,
@@ -18,7 +17,7 @@ import {
   updateUser,
 } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
-import { assertBranchAccess, assertNotOwnerRole, branchCondition } from '../access/service';
+import { assertBranchAccess, assertNotOwnerRole, branchCondition, findOwnerId } from '../access/service';
 import type { UserCreationAttributes } from '../users/model';
 import { hashPassword } from '../../utils/bcrypt';
 import {
@@ -63,25 +62,12 @@ const generateCompanyCode = async (t: Transaction): Promise<string> => {
   throw new InternalServerError('Gagal membuat kode perusahaan, silakan coba lagi');
 };
 
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string | null> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  return requesterUser?.header_id ?? null;
-};
-
 export const createCompanyService = async (
   input: CreateCompanyInput,
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const company_code = await generateCompanyCode(t);
 
   return createCompany({ ...input, owner_id, company_code } as CompanyCreationAttributes, t);
@@ -285,7 +271,7 @@ export const getAllCabangsService = async (
   search?: string
 ) => {
   // karyawan hanya melihat cabang yang diizinkan owner untuknya
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const branches = await branchCondition(requester, 'id', t);
 
   // semua company milik owner ikut (pusat + cabang).
@@ -315,7 +301,7 @@ export const getCabangByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const cabang = await findCompanyById(id, t);
 
   // pusat maupun cabang sama-sama bisa dibuka, asal milik owner yang sama

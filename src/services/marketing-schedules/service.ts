@@ -18,8 +18,7 @@ import { parseMediaChoice } from '../marketing-contents/formats';
 import { findContentById, deleteContent } from '../marketing-contents/repository';
 import { removeUpcomingPublications, countActivePublicationsForContent } from '../marketing-publications/repository';
 import { resolvePostingAccounts } from '../marketing-publications/service';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, branchScope } from '../access/service';
+import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { NotFoundError, invalid } from '../../utils/app-error';
 import type { Requester, ScheduleInput } from './types';
 
@@ -103,7 +102,7 @@ const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Tran
 };
 
 const getOwnedSchedule = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const schedule = await findScheduleById(id, t);
   if (!schedule || schedule.owner_id !== owner_id) throw new NotFoundError('Jadwal tidak ditemukan');
   await assertBranchAccess(requester, schedule.company_id, t, 'Jadwal tidak ditemukan');
@@ -154,7 +153,7 @@ export const getAllSchedulesService = async (
   search?: string,
   company_id?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const keyword = search?.trim();
   const { rows, count } = await findAllSchedules(
     { ...where, ...(await branchScope(requester, owner_id, company_id, t)), ...(keyword && { name: { [Op.iLike]: `%${keyword}%` } }) },

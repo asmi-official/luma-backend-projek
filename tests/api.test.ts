@@ -995,6 +995,27 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'owner' })).status, 400);
   });
 
+  it('akun hanya terhubung ke usaha owner yang membuatnya', async () => {
+    const { owner, pusat, role } = await setup('Terhubung');
+    const lain = await setup('Lain');
+    await role('Kasir', ['Kasir']);
+    const { id: lainId } = (await lain.owner('GET', '/users/profile')).body.data;
+    const { id: ownerId } = (await owner('GET', '/users/profile')).body.data;
+    const akun = (name: string) => {
+      const unique = `${name}${Date.now()}`;
+      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: `08${Math.floor(Math.random() * 1e10)}`, password: 'Rahasia123!', role: 'Kasir', agree: true };
+    };
+
+    const dibuat = await owner('POST', '/users', { ...akun('kasir'), company_id: pusat, header_id: lainId });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    assert.equal(dibuat.body.data.header_id, ownerId);
+    assert.equal((await owner('GET', `/users/${dibuat.body.data.id}`)).status, 200);
+    assert.equal((await lain.owner('GET', `/users/${dibuat.body.data.id}`)).status, 403);
+
+    const lepas = (await (await post('/api/users/register', akun('lepas'))).json()) as any;
+    assert.equal((await api(lepas.data.access_token)('GET', '/payment-methods')).status, 403);
+  });
+
   it('pengelola cabang hanya memegang cabangnya', async () => {
     const { owner, cabang, role, belanja } = await setup('Kelola');
     await role('Pengelola', ['Pengeluaran']);

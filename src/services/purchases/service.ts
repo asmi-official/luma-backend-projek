@@ -11,8 +11,7 @@ import {
   bulkCreatePurchaseItems,
   deleteItemsByPurchaseId,
 } from '../purchase-items/repository';
-import { assertBranchAccess, branchCondition } from '../access/service';
-import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, branchCondition, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
 import { findProductsByIds } from '../products/repository';
@@ -151,7 +150,8 @@ export const createPurchaseService = async (
 
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
 
-  const { owner_id, company_code } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const company_code = await resolveCompanyCode(requester, t);
   await assertOwnedCompany(input.company_id, owner_id, requester, t);
   await assertOwnedProducts(input.items, owner_id, input.company_id, t);
 
@@ -230,7 +230,7 @@ export const getAllPurchasesService = async (
   t: Transaction,
   search?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   // search mencakup kolom dokumen: nomor, supplier, dan catatan.
   // kolom tabel join tidak ikut karena `items` memakai separate: true —
@@ -268,7 +268,7 @@ export const getPurchaseByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const purchase = await findPurchaseById(id, t);
 
   if (!purchase || purchase.owner_id !== owner_id) {
@@ -286,7 +286,7 @@ export const updatePurchaseService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const purchase = await getPurchaseByIdService(id, requester, t);
 
   // hanya dokumen Draft yang boleh diubah.

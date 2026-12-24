@@ -15,30 +15,9 @@ import {
   findPaymentGatewayByOwner,
 } from '../payment-gateway/repository';
 import type PaymentGateway from '../payment-gateway/model';
-import { findUserById } from '../users/repository';
-import { findCompanyById } from '../company/repository';
-import { OWNER_ROLE } from '../users/model';
-import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
+import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
 import { CreatePaymentMethodInput, UpdatePaymentMethodInput } from './types';
-
-export const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError('User tidak ditemukan');
-
-  if (requesterUser.header_id) return requesterUser.header_id;
-
-  if (requesterUser.company_id) {
-    const company = await findCompanyById(requesterUser.company_id, t);
-    if (company?.user_id) return company.user_id;
-  }
-
-  throw new ForbiddenError('Anda tidak terikat dengan owner manapun');
-};
+import { resolveOwnerId } from '../access/service';
 
 // hanya info aman dari gateway yang ikut di response payment-methods.
 // merchant_id / client_key / server_key TIDAK pernah disertakan di sini —

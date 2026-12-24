@@ -3,7 +3,7 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { expireMidtransPayment, getMidtransPayment, type MidtransPayment } from '../../clients/midtrans';
-import { assertBranchAccess, branchCondition, resolveBranch } from '../access/service';
+import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
@@ -13,7 +13,6 @@ import {
   PAYMENT_METHOD_TYPE_PARAM,
   requireActivePaymentMethod,
   requireConnectedGateway,
-  resolveOwnerId,
 } from '../payment-methods/service';
 import { findActivePromos } from '../promos/repository';
 import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
