@@ -1,5 +1,10 @@
 import type { MiddlewareAIAccount, MiddlewareAIProvider } from '../../clients/middleware-ai';
 
+export type Requester = { user_id: string; role: string; email: string };
+
+/** Kolom jatah coba di ai_connector_credentials, satu untuk tiap fitur (lihat trial.ts) */
+export type TrialColumn = 'trial_chats' | 'trial_insights';
+
 // provider_id untuk menghubungkan akun baru, atau account_id untuk login ulang akun yang ada
 export interface StartAILoginInput {
   provider_id?: string;

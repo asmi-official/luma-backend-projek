@@ -670,7 +670,9 @@ Khusus Owner. AI bisa butuh beberapa menit, lebih lama dari batas proxy untuk sa
 | GET / DELETE | `/api/ai-analyst/chats`, `/chats/:id` | Riwayat obrolan |
 | POST | `/api/ai-analyst/files` | File yang ditulis AI menjadi PDF, Word, Excel, CSV, atau MD |
 
-Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskannya (`clients/ai-error.ts`): `ai_limit` (429, batas pemakaian habis), `ai_timeout` (504, terlalu lama), `ai_unavailable` (502, gangguan). Pesan asli penyedia AI hanya masuk log.
+Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskannya (`clients/ai-error.ts`): `ai_limit` (429, batas pemakaian habis), `ai_timeout` (504, terlalu lama), `ai_unavailable` (502, gangguan), `ai_trial_used` (402, jatah coba habis dan belum ada akun AI sendiri). Pesan asli penyedia AI hanya masuk log.
+
+**Siapa yang menjawab** (`ai-connector/trial.ts`, berlaku untuk Chat AI dan insight Dashboard): akun AI milik usaha di AI Connect dipakai lebih dulu dan tidak dihitung. 9Router bawaan Luma dipakai bersama semua usaha, jadi hanya jatah coba: 20 jawaban Chat AI dan 20 insight per usaha (`trial_chats` dan `trial_insights` di `ai_connector_credentials`, hanya naik bila 9Router yang menjawab). Setelah habis, hanya akun AI milik usaha yang menjawab. Pilihannya dikirim ke middleware lewat header `X-AI-Source`.
 
 ## Luma MCP (`/mcp` dan `/api/mcp-connections`)
 

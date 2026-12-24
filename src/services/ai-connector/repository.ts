@@ -3,6 +3,7 @@ import AIConnectorCredential, {
   AIConnectorCredentialAttributes,
   AIConnectorCredentialCreationAttributes,
 } from './model';
+import type { TrialColumn } from './types';
 
 // tanpa key (defaultScope): aman untuk response
 export const findCredentialByOwner = async (owner_id: string, t?: Transaction) => {
@@ -25,4 +26,12 @@ export const updateCredential = async (id: string, data: Partial<AIConnectorCred
 export const deleteCredential = async (id: string, deleted_by: string, t?: Transaction) => {
   await AIConnectorCredential.update({ deleted_by }, { where: { id }, transaction: t });
   return AIConnectorCredential.destroy({ where: { id }, transaction: t });
+};
+
+/** Termasuk koneksi yang sudah diputus, supaya jatah coba tidak terisi lagi dengan menyambung ulang */
+export const countTrialUsed = async (owner_id: string, column: TrialColumn): Promise<number> =>
+  (await AIConnectorCredential.sum(column, { where: { owner_id }, paranoid: false })) ?? 0;
+
+export const incrementTrial = async (owner_id: string, column: TrialColumn) => {
+  await AIConnectorCredential.increment(column, { where: { owner_id } });
 };
