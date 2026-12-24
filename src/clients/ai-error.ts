@@ -6,12 +6,14 @@ import { AppError } from '../utils/app-error';
  * Kegagalan AI yang bukan salah pertanyaannya. `code` ikut dikirim ke layar supaya owner tahu apakah AI-nya limit,
  * terlalu lama, atau sedang gangguan; pesan asli penyedia AI (teknis, berbahasa Inggris) hanya masuk log.
  */
-export type AIErrorCode = 'ai_limit' | 'ai_timeout' | 'ai_unavailable';
+export type AIErrorCode = 'ai_limit' | 'ai_timeout' | 'ai_unavailable' | 'ai_trial_used';
 
 const ERRORS: Record<AIErrorCode, { message: string; status: number }> = {
   ai_limit: { message: 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.', status: 429 },
   ai_timeout: { message: 'AI terlalu lama menjawab. Silakan coba beberapa saat lagi.', status: 504 },
   ai_unavailable: { message: 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.', status: 502 },
+  // jatah 9Router bawaan Luma habis dan usaha ini belum punya akun AI sendiri (services/ai-connector/trial.ts)
+  ai_trial_used: { message: 'Jatah coba AI gratis sudah habis. Sambungkan akun AI Anda untuk melanjutkan.', status: 402 },
 };
 
 export class AIError extends AppError {

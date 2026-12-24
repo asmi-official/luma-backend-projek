@@ -1,5 +1,5 @@
 import sequelize from '../../databases';
-import { chatCompletion, lumaContextToken, type ChatContentPart, type ChatMessage } from '../../clients/middleware-ai';
+import { lumaContextToken, type ChatContentPart, type ChatMessage } from '../../clients/middleware-ai';
 import { BadRequestError, InternalServerError, NotFoundError } from '../../utils/app-error';
 import type AIChat from '../ai-chats/model';
 import type AIChatMessage from '../ai-chat-messages/model';
@@ -13,7 +13,7 @@ import {
   touchChat,
   type ChatOwner,
 } from '../ai-chats/repository';
-import { withBusinessMiddleware } from '../ai-connector/service';
+import { askBusinessAI } from '../ai-connector/trial';
 import { readAnswer, startAnswer } from './answers';
 import { attachmentName, toContentParts } from './attachments';
 import { extractFiles, renderFile } from './file-maker';
@@ -152,9 +152,12 @@ export const analystChatService = async (
   const attachments = files.filter((_, i) => fileOwners[i] === '').map(attachmentName);
 
   const answer_id = startAnswer(requester, async () => {
-    const answer = await withBusinessMiddleware(owner_id, requester, (auth) =>
-      chatCompletion(auth, messages, { conversationId: chatId, context, timeoutMs: ANSWER_TIMEOUT_MS })
-    );
+    const answer = await askBusinessAI(owner_id, requester, messages, {
+      trial: 'trial_chats',
+      conversationId: chatId,
+      context,
+      timeoutMs: ANSWER_TIMEOUT_MS,
+    });
     const saved = await saveTurn(chat, chatId, { question, attachments, answer }, requester);
     summarizeInBackground(saved.chat, requester);
     return { chat_id: chatId, message: toMessage(saved.message) };

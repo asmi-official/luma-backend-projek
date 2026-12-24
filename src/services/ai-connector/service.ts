@@ -24,9 +24,7 @@ import { encrypt, decrypt } from '../../utils/encryption';
 import { findCredentialByOwner, findCredentialWithKey, createCredential, updateCredential, deleteCredential } from './repository';
 import type AIConnectorCredential from './model';
 import { AI_LOGIN_SCREEN_PATH } from './vnc-proxy';
-import { AIConnectorStatus, SaveMiddlewareKeyInput, StartAILoginInput, UpdateAIAccountInput } from './types';
-
-type Requester = { user_id: string; role: string; email: string };
+import { AIConnectorStatus, Requester, SaveMiddlewareKeyInput, StartAILoginInput, UpdateAIAccountInput } from './types';
 
 // awal key yang boleh ditampilkan, mis. "msk_Ab12Cd34"
 const KEY_PREFIX_LENGTH = 12;

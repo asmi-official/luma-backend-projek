@@ -1,10 +1,10 @@
 import { Transaction } from 'sequelize';
-import { chatCompletion, type ChatMessage } from '../../clients/middleware-ai';
+import type { ChatMessage } from '../../clients/middleware-ai';
 import logger from '../../config/logger';
 import { AppError } from '../../utils/app-error';
 import { parseJsonObject } from '../../utils/parse-json';
 import { wibDate, wibTime } from '../../utils/time';
-import { withBusinessMiddleware } from '../ai-connector/service';
+import { askBusinessAI } from '../ai-connector/trial';
 import { loadSalesFigures, resolveScope, type DashboardScope } from './service';
 import type { DashboardQuery, Insight, InsightState, InsightTopic, OpportunityAdvice, OpportunityId, Requester } from './types';
 
@@ -122,7 +122,7 @@ const writeInsight = async (figures: Figures, scope: DashboardScope, requester: 
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: `Tulis insight Dashboard dari data penjualan ini:\n${JSON.stringify(factsOf(figures, scope))}` },
   ];
-  const answer = await withBusinessMiddleware(scope.owner_id, requester, (auth) => chatCompletion(auth, messages, { tools: false }));
+  const answer = await askBusinessAI(scope.owner_id, requester, messages, { trial: 'trial_insights', tools: false });
   const insight = parseInsight(answer, figures);
   if (!insight) throw new AppError('AI mengirim jawaban yang tidak bisa dibaca', 502);
   return insight;

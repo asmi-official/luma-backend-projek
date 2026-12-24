@@ -1,9 +1,9 @@
-import { chatCompletion, type ChatMessage } from '../../clients/middleware-ai';
+import type { ChatMessage } from '../../clients/middleware-ai';
 import logger from '../../config/logger';
 import type AIChat from '../ai-chats/model';
 import type AIChatMessage from '../ai-chat-messages/model';
 import { findChatMessages, saveSummary } from '../ai-chats/repository';
-import { withBusinessMiddleware } from '../ai-connector/service';
+import { askBusinessAI } from '../ai-connector/trial';
 import type { Requester } from './types';
 
 /**
@@ -88,7 +88,7 @@ const summarize = async (chat: AIChat, requester: Requester): Promise<void> => {
       content: [chat.summary && `Ringkasan sebelumnya:\n${chat.summary}`, `Obrolan:\n${transcript.join('\n\n')}`].filter(Boolean).join('\n\n'),
     },
   ];
-  const summary = await withBusinessMiddleware(requester.user_id, requester, (auth) => chatCompletion(auth, messages, { tools: false }));
+  const summary = await askBusinessAI(requester.user_id, requester, messages, { trial: 'trial_chats', counted: false, tools: false });
   await saveSummary(chat, summary.slice(0, MAX_SUMMARY_CHARS), turns[0].created_at);
 };
 

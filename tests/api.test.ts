@@ -26,6 +26,8 @@ const chats: any[] = [];
 let aiAnswer = 'Jawaban AI';
 /** Diisi = chat ditolak dengan error ini */
 let aiFailure: { status: number; message: string } | null = null;
+/** Akun AI milik usaha di middleware, dipakai bila Luma meminta X-AI-Source */
+let hasAIAccount = false;
 const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 const fakeMiddleware = http.createServer(async (req, res) => {
@@ -33,6 +35,7 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   if (req.url === '/v1/chat/completions') {
+    body.source = req.headers['x-ai-source'];
     chats.push(body);
     // worker pemasaran juga memakai AI di belakang layar, kapan saja
     if (isChatAI(body)) lastChat = body;
@@ -40,6 +43,12 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   const isChat = req.url === '/v1/chat/completions';
   if (isChat && aiFailure) {
     return void res.writeHead(aiFailure.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: aiFailure.message } }));
+  }
+  const byAccount = isChat && body.source && hasAIAccount;
+  if (byAccount) res.setHeader('X-AI-Source', 'account');
+  if (isChat && body.source === 'account-only' && !byAccount) {
+    const error = { message: 'belum ada akun AI yang terhubung', type: 'no_ai_account' };
+    return void res.writeHead(402, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }));
   }
   const data: Record<string, unknown> = {
     '/api/auth/register': { data: { access_token: 'token' } },
@@ -1103,7 +1112,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       await insight('&retry=true');
       assert.equal(ditulis(), sebelum + 2, 'yang sudah jadi dipakai lagi');
       const kiriman = chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).pop();
-      assert.equal(kiriman.tool_choice, 'none');
+      assert.deepEqual([kiriman.tool_choice, kiriman.source], ['none', 'account-first']);
       assert.match(kiriman.messages[1].content, /"penjualan_rupiah":\{"value":22000,"growth_percent":null\}/);
 
       // Peluang Bisnis: saran AI hanya untuk peluang yang ada di data, dan yang tidak lengkap dilewati
@@ -2178,6 +2187,32 @@ describe('Chat AI', () => {
       aiFailure = null;
     }
     assert.equal((await api(token)('GET', '/ai-analyst/chats')).body.meta.total, 0, 'yang gagal tidak masuk riwayat');
+  });
+
+  it('9Router bawaan hanya menjawab selama jatah coba, akun AI milik usaha tidak dihitung', async () => {
+    const { token } = await register('ChatJatah');
+    const tanya = () => ask(token, { content: 'Omzet?' });
+    try {
+      hasAIAccount = true;
+      assert.equal((await tanya()).status, 200);
+      hasAIAccount = false;
+      aiFailure = { status: 503, message: 'overloaded' };
+      assert.equal((await tanya()).status, 502);
+      aiFailure = null;
+      // jawaban akun sendiri dan yang gagal tidak mengurangi jatah
+      for (let i = 0; i < 20; i += 1) assert.equal((await tanya()).status, 200, `jatah ke-${i + 1}`);
+      assert.equal(lastChat.source, 'account-first');
+
+      const habis = await tanya();
+      assert.deepEqual([habis.status, habis.body.code, lastChat.source], [402, 'ai_trial_used', 'account-only']);
+      assert.match(habis.body.message, /Jatah coba AI gratis sudah habis/);
+
+      hasAIAccount = true;
+      assert.equal((await tanya()).status, 200, 'akun sendiri tetap bisa dipakai');
+    } finally {
+      aiFailure = null;
+      hasAIAccount = false;
+    }
   });
 
   it('melanjutkan obrolan dari server, dengan lampiran lama yang dikirim ulang', async () => {

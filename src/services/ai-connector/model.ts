@@ -16,6 +16,8 @@ export interface AIConnectorCredentialAttributes {
   is_connected: boolean;
   last_error: string | null;
   last_checked_at: Date | null;
+  trial_chats: number; // jawaban 9Router bawaan Luma yang sudah terpakai, lihat trial.ts
+  trial_insights: number;
   user_id: string;
   owner_id: string;
   created_at?: Date;
@@ -36,6 +38,8 @@ export interface AIConnectorCredentialCreationAttributes
     | 'is_connected'
     | 'last_error'
     | 'last_checked_at'
+    | 'trial_chats'
+    | 'trial_insights'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -53,6 +57,8 @@ class AIConnectorCredential
   declare is_connected: boolean;
   declare last_error: string | null;
   declare last_checked_at: Date | null;
+  declare trial_chats: number;
+  declare trial_insights: number;
   declare user_id: string;
   declare owner_id: string;
   declare created_at: Date;
@@ -117,6 +123,8 @@ AIConnectorCredential.init(
       allowNull: true,
       defaultValue: null,
     },
+    trial_chats: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    trial_insights: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     user_id: {
       type: DataTypes.UUID,
       allowNull: false,

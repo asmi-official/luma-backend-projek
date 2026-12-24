@@ -228,7 +228,7 @@ const routerConfig = () => {
 const generationTimeout = () => Number(process.env.MIDDLEWARE_TIMEOUT_MS) || 180000;
 
 interface OpenAIErrorBody {
-  error?: { message?: string } | string;
+  error?: { message?: string; type?: string } | string;
   message?: string;
 }
 
@@ -247,14 +247,19 @@ const toGenerationError = (err: AxiosError<OpenAIErrorBody>): AppError => {
   return new AppError('Tidak dapat terhubung ke middleware AI, pastikan servernya berjalan', 502);
 };
 
+// jenis error middleware saat source "account-only" dan usaha ini belum menghubungkan akun AI
+const NO_AI_ACCOUNT = 'no_ai_account';
+
 // chat gagal karena limit atau gangguan: pesannya dibuat mudah dimengerti owner. Gambar dan video tetap memakai
 // pesan middleware, karena isinya sudah menjelaskan akun atau model mana yang bermasalah
 const toChatError = (err: AxiosError<OpenAIErrorBody>): AppError => {
   if (err.response?.status === 401) return toGenerationError(err);
+  const error = err.response?.data?.error;
+  if (typeof error === 'object' && error.type === NO_AI_ACCOUNT) return new AIError('ai_trial_used');
   return toAIError(err, err.response ? generationMessage(err.response) : err.message) ?? toGenerationError(err);
 };
 
-const generationRequest = async <T>(
+const generationResponse = async <T>(
   auth: { apiKey: string },
   method: Method,
   path: string,
@@ -265,7 +270,7 @@ const generationRequest = async <T>(
 ) => {
   const router = routerConfig();
   try {
-    const { data } = await axios.request<T>({
+    return await axios.request<T>({
       method,
       url: `${getMiddlewareBaseUrl()}${path}`,
       data: body,
@@ -280,11 +285,12 @@ const generationRequest = async <T>(
         ...extraHeaders,
       },
     });
-    return data;
   } catch (err) {
     throw toError(err as AxiosError<OpenAIErrorBody>);
   }
 };
+
+const generationRequest = async <T>(...args: Parameters<typeof generationResponse>) => (await generationResponse<T>(...args)).data;
 
 // ---------- konteks Luma untuk luma-mcp (X-Luma-Context) ----------
 
@@ -339,19 +345,35 @@ export interface ChatMessage {
   content: string | ChatContentPart[];
 }
 
+export interface ChatOptions {
+  conversationId?: string;
+  maxTokens?: number;
+  tools?: boolean;
+  context?: LumaContext;
+  timeoutMs?: number;
+  /**
+   * account-first: akun AI milik usaha dulu, 9Router bawaan Luma sebagai cadangan. account-only: hanya akun AI milik
+   * usaha. Kosong: 9Router dulu, akun AI milik usaha sebagai cadangan.
+   */
+  source?: 'account-first' | 'account-only';
+}
+
+// di request: siapa yang menjawab; di respons: "account" bila yang menjawab akun AI milik usaha
+const AI_SOURCE_HEADER = 'X-AI-Source';
+
 /**
  * Chat lewat middleware. Middleware memilih skill, context pack, dan catatan memori dari teks pesan user
  * terakhir, jadi teks user sebaiknya berisi permintaan yang sebenarnya. tools: false (tool_choice "none")
  * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori. context: usaha & user yang
  * bertanya, supaya tool luma-mcp (pengetahuan & data bisnis) bisa dipakai untuk usaha itu saja.
  */
-export const chatCompletion = async (
+export const chatWithSource = async (
   auth: { apiKey: string },
   messages: ChatMessage[],
-  options: { conversationId?: string; maxTokens?: number; tools?: boolean; context?: LumaContext; timeoutMs?: number } = {}
-): Promise<string> => {
+  options: ChatOptions = {}
+): Promise<{ text: string; byAccount: boolean }> => {
   const { model } = routerConfig();
-  const data = await generationRequest<{ choices?: { message?: { content?: string | null } }[] }>(
+  const { data, headers } = await generationResponse<{ choices?: { message?: { content?: string | null } }[] }>(
     auth,
     'POST',
     '/v1/chat/completions',
@@ -365,14 +387,18 @@ export const chatCompletion = async (
     {
       ...(options.conversationId && { 'X-Conversation-Id': options.conversationId }),
       ...lumaContextHeaders(options.context),
+      ...(options.source && { [AI_SOURCE_HEADER]: options.source }),
     },
     options.timeoutMs,
     toChatError
   );
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) throw new AIError('ai_unavailable', 'AI tidak mengembalikan jawaban');
-  return text;
+  return { text, byAccount: headers[AI_SOURCE_HEADER.toLowerCase()] === 'account' };
 };
+
+/** chatWithSource untuk pemanggil yang hanya butuh jawabannya */
+export const chatCompletion = async (...args: Parameters<typeof chatWithSource>): Promise<string> => (await chatWithSource(...args)).text;
 
 export interface GeneratedImageResult {
   buffer: Buffer;
