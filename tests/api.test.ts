@@ -592,6 +592,65 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await analitik(nasi, cabangLain.call)).status, 404);
   });
 
+  it('ringkasan cabang menghitung penjualan, pengeluaran, stok menipis, dan aktivitas cabangnya', async () => {
+    const { owner, pusat, cabang, role, karyawan, belanja, kasir, produk, metode } = await setupKasir('Ringkasan');
+    await (await metode('TUNAI'))(true);
+    const cabangLain = await cabang('B');
+    const [nasi, teh] = [await produk('Nasi', 10000, 99), await produk('Teh', 5000, 3)];
+    const db = openDatabase();
+    const jual = async (paid_at: string, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id } = res.body.data.transaction;
+      // dibuat sesaat sebelum lunas, seperti QRIS yang dibayar lewat tengah malam
+      await db.query(
+        `UPDATE transactions SET status = :status, paid_at = :paid_at, created_at = CAST(:paid_at AS timestamptz) - INTERVAL '5 minutes' WHERE id = :id`,
+        { replacements: { status, paid_at, id } },
+      );
+    };
+    const today = wibDate(new Date());
+    const kemarin = wibDate(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    await jual(`${today}T00:00:00+07:00`);
+    await jual(`${today}T23:59:59+07:00`);
+    await jual(`${today}T12:00:00+07:00`, 'cancelled');
+    await jual(`${kemarin}T23:59:59+07:00`);
+    await db.close();
+    const beli = async (company_id: string, purchase_date: string, status: string) => {
+      const res = await owner('POST', '/purchases', { ...belanja(company_id), purchase_date, status });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+    };
+    await beli(pusat, today, 'Selesai');
+    await beli(pusat, today, 'Draft');
+    await beli(pusat, kemarin, 'Selesai');
+    await beli(cabangLain, today, 'Selesai');
+
+    const { status, body } = await owner('GET', `/cabangs/${pusat}/summary`);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { today: hariIni, month, low_stock, activities } = body.data;
+    assert.deepEqual(hariIni, { company_id: pusat, sales_total: 22000, transaction_count: 2, expense_total: 1000, expense_count: 1 });
+    // di tanggal 1, kemarin sudah termasuk bulan lalu
+    const kali = kemarin.slice(0, 7) === today.slice(0, 7) ? 1 : 0;
+    assert.deepEqual([month.sales_total, month.expense_total], [22000 + 11000 * kali, 1000 + 1000 * kali]);
+    assert.deepEqual([low_stock.count, low_stock.items], [1, [{ id: teh, name: 'Teh', stock: 3, unit: 'porsi' }]]);
+    assert.deepEqual(activities.map((aktivitas: any) => aktivitas.type).sort(), ['expense', 'expense', 'sale', 'sale', 'sale']);
+    assert.ok(activities.every((aktivitas: any) => aktivitas.user_name && aktivitas.amount > 0));
+    const waktu = activities.map((aktivitas: any) => aktivitas.created_at);
+    assert.deepEqual(waktu, [...waktu].sort().reverse());
+
+    const semua = (await owner('GET', '/cabangs/today-totals')).body.data;
+    assert.deepEqual(semua.find((row: any) => row.company_id === pusat), hariIni);
+    assert.deepEqual(semua.find((row: any) => row.company_id === cabangLain), {
+      company_id: cabangLain, sales_total: 0, transaction_count: 0, expense_total: 1000, expense_count: 1,
+    });
+
+    // butuh menu Cabang, dan hanya cabang yang boleh dibuka
+    assert.equal((await kasir('GET', `/cabangs/${pusat}/summary`)).status, 403);
+    assert.equal((await kasir('GET', '/cabangs/today-totals')).status, 403);
+    const pengelola = (await karyawan(await role('Pengelola', ['Cabang']), cabangLain)).call;
+    assert.equal((await pengelola('GET', `/cabangs/${pusat}/summary`)).status, 404);
+    assert.deepEqual((await pengelola('GET', '/cabangs/today-totals')).body.data.map((row: any) => row.company_id), [cabangLain]);
+  });
+
   it('riwayat bisa dicari dan disaring, dan mengikuti cabang serta usahanya', async () => {
     const { owner, pusat, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Riwayat');
     await (await metode('TUNAI'))(true);

@@ -347,6 +347,20 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 
 `company_code` = 4 karakter acak (A–Z/0–9, tanpa I/O/0/1) dan dijamin unik. Dipakai sebagai bagian nomor dokumen.
 
+### Cabang — `/api/cabangs`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer, Owner | Buat cabang, boleh sekaligus akun pengelolanya |
+| GET | `/` | Bearer | List pusat dan cabang yang boleh dibuka |
+| GET | `/today-totals` | Bearer, menu Cabang | Penjualan, transaksi, dan pengeluaran hari ini tiap cabang |
+| GET | `/:id` | Bearer, menu Cabang | Detail |
+| GET | `/:id/summary` | Bearer, menu Cabang | Angka hari ini, arus kas bulan berjalan, stok menipis, dan aktivitas terbaru |
+| PUT | `/:id` | Bearer, Owner | Update |
+| DELETE | `/:id` | Bearer, Owner | Hapus (soft delete) |
+
+- Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk PPN. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
+- `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
+
 ### Role Menu Permissions — `/api/role-menu-permissions`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|

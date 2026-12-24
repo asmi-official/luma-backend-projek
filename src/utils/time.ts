@@ -15,5 +15,8 @@ const wibIso = (at: Date): string => new Date(at.getTime() + 7 * 60 * 60 * 1000)
 /** tanggal WIB (YYYY-MM-DD) dari sebuah waktu */
 export const wibDate = (at: Date): string => wibIso(at).slice(0, 10);
 
+/** awal hari (00.00 WIB) dari sebuah tanggal YYYY-MM-DD */
+export const wibDayStart = (date: string): Date => new Date(`${date}T00:00:00+07:00`);
+
 /** jam WIB (HH:mm:ss) dari sebuah waktu */
 export const wibTime = (at: Date): string => wibIso(at).slice(11, 19);
