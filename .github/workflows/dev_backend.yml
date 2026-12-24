@@ -179,13 +179,15 @@ jobs:
           IMAGE_TAG: ${{ needs.image.outputs.tag }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           APP_DIR: ${{ secrets.DEV_VPS_APP_DIR }}
         with:
           host: ${{ secrets.DEV_VPS_HOST }}
           username: ${{ secrets.DEV_VPS_USER }}
           key: ${{ secrets.DEV_VPS_SSH_KEY }}
           port: ${{ secrets.DEV_VPS_PORT || 22 }}
-          envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN,APP_DIR
+          envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN,SMTP_USER,SMTP_PASSWORD,APP_DIR
           command_timeout: 40m
           script: |
             # Environment dev — container luma-backend, port 127.0.0.1:4011. Langkahnya di deploy/deploy.sh.

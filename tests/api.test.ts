@@ -6,6 +6,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { Sequelize } from 'sequelize';
 import { assertTestDatabase } from './test-database';
@@ -136,7 +137,44 @@ const fakeLumaMcp = http.createServer(async (req, res) => {
   res.writeHead(lumaMcpStatus, { 'Content-Type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}');
 });
 
+// pengganti SMTP Gmail: menyimpan isi email yang dikirim
+const SMTP_PORT = 4995;
+const mails: { to: string; body: string }[] = [];
+let smtpDown = false;
+const fakeSmtp = net.createServer((socket) => {
+  let to = '';
+  let body: string | null = null;
+  let pending = '';
+  const command = (line: string) => {
+    if (/^EHLO/i.test(line)) return '250-tes\r\n250 AUTH PLAIN';
+    if (/^AUTH/i.test(line)) return smtpDown ? '535 ditolak' : '235 ok';
+    if (/^RCPT/i.test(line)) to = /<(.+)>/.exec(line)![1]!;
+    if (!/^DATA/i.test(line)) return '250 ok';
+    body = '';
+    return '354 lanjut';
+  };
+  socket.on('error', () => undefined);
+  socket.write('220 tes\r\n');
+  socket.on('data', (chunk) => {
+    const lines = (pending + chunk.toString()).split('\r\n');
+    pending = lines.pop()!;
+    for (const line of lines) {
+      if (body === null) socket.write(`${command(line)}\r\n`);
+      else if (line !== '.') body += `${line}\n`;
+      else {
+        mails.push({ to, body });
+        body = null;
+        socket.write('250 terkirim\r\n');
+      }
+    }
+  });
+});
+
 const aiEnv = {
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: String(SMTP_PORT),
+  SMTP_USER: 'pengirim@luma.test',
+  SMTP_PASSWORD: 'sandi aplikasi',
   LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
   LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
   FRONTEND_URL: 'https://app.luma.test/',
@@ -213,6 +251,7 @@ before(async () => {
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
+  fakeSmtp.listen(SMTP_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
     env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
   });
@@ -233,6 +272,7 @@ after(() => {
   fakeMiddleware.close();
   fakeMidtrans.close();
   fakeLumaMcp.close();
+  fakeSmtp.close();
 });
 
 describe('API', () => {
@@ -256,6 +296,81 @@ describe('API', () => {
     const { account } = await register('Sari');
     const res = await post('/api/users/login', { email: account.email, password: 'salah' });
     assert.equal(res.status, 401);
+  });
+
+  describe('lupa password', () => {
+    const reset = async (route: string, body: unknown) => {
+      const res = await post(`/api/password-resets${route}`, body);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const codeFor = (email: string) => /(\d{6}) adalah kode/.exec(mails.filter((mail) => mail.to === email).pop()!.body)![1]!;
+    const wrong = (code: string) => (code === '000000' ? '111111' : '000000');
+    const ageCodes = async (email: string, age: string) => {
+      const db = openDatabase();
+      await db.query(
+        `UPDATE password_resets SET created_at = created_at - CAST(:age AS interval), expires_at = expires_at - CAST(:age AS interval)
+         WHERE user_id = (SELECT id FROM users WHERE email = :email)`,
+        { replacements: { age, email } }
+      );
+      await db.close();
+    };
+
+    it('kode dari email mengganti password, lalu hangus dan sesi lama keluar', async () => {
+      const { account } = await register('Lupa');
+      const { email } = account;
+      const login = (await (await post('/api/users/login', { email, password: account.password })).json()) as any;
+      await new Promise((resolve) => setTimeout(resolve, 1100)); // waktu terbit token dihitung per detik
+
+      assert.equal((await reset('', { email })).status, 200);
+      const code = codeFor(email);
+      assert.equal((await reset('/verify', { email, code: wrong(code) })).body.errors[0].field, 'code');
+      assert.equal((await reset('/verify', { email, code })).status, 200);
+      assert.equal((await reset('/confirm', { email, code, password: 'pendek' })).body.errors[0].field, 'password');
+      assert.equal((await reset('/confirm', { email, code, password: 'SandiBaru123' })).status, 200);
+
+      assert.equal((await reset('/confirm', { email, code, password: 'SandiLain123' })).status, 400, 'kode hanya sekali pakai');
+      assert.equal((await post('/api/users/login', { email, password: account.password })).status, 401);
+      const relogin = await post('/api/users/login', { email, password: 'SandiBaru123' });
+      assert.equal(relogin.status, 200);
+      assert.equal((await post('/api/users/refresh-token', { refresh_token: login.data.refresh_token })).status, 401);
+      const { data } = (await relogin.json()) as any;
+      assert.equal((await post('/api/users/refresh-token', { refresh_token: data.refresh_token })).status, 200);
+    });
+
+    it('tebakan, jeda, masa berlaku, dan jumlah kode dibatasi', async () => {
+      const { email } = (await register('Batas')).account;
+      assert.equal((await reset('', { email })).status, 200);
+      const early = await post('/api/password-resets', { email });
+      assert.equal(early.status, 429);
+      assert.ok(Number(early.headers.get('retry-after')) > 0);
+
+      const code = codeFor(email);
+      await Promise.all(Array.from({ length: 8 }, () => reset('/verify', { email, code: wrong(code) })));
+      assert.match((await reset('/verify', { email, code })).body.errors[0].message, /Terlalu banyak/);
+
+      await ageCodes(email, '2 minutes');
+      assert.equal((await reset('', { email })).status, 200);
+      const second = codeFor(email);
+      await ageCodes(email, '11 minutes');
+      assert.match((await reset('/verify', { email, code: second })).body.errors[0].message, /tidak berlaku/);
+
+      for (let i = 2; i < 10; i++) {
+        assert.equal((await reset('', { email })).status, 200);
+        await ageCodes(email, '2 minutes');
+      }
+      assert.match((await reset('', { email })).body.message, /terlalu banyak meminta kode/);
+    });
+
+    it('email yang salah atau gagal dikirim langsung ketahuan', async () => {
+      assert.equal((await reset('', {})).body.errors[0].field, 'email');
+      assert.equal((await reset('', { email: 'tidak-ada@example.com' })).body.errors[0].message, 'Email tidak terdaftar');
+
+      const { email } = (await register('Gagal')).account;
+      smtpDown = true;
+      assert.equal((await reset('', { email })).status, 502);
+      smtpDown = false;
+      assert.equal((await reset('', { email })).status, 200, 'kode yang gagal terkirim tidak menahan percobaan berikutnya');
+    });
   });
 
   it('data usaha butuh login', async () => {

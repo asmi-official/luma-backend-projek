@@ -4,6 +4,7 @@
 # Versi baru tidak sehat = versi sebelumnya dinyalakan lagi, dan script tetap gagal supaya run-nya merah.
 #
 # Variabel wajib: APP_DIR, IMAGE_TAG, CONTAINER_PREFIX, BACKEND_PORT. Opsional: GHCR_USER + GHCR_TOKEN,
+# SMTP_USER + SMTP_PASSWORD (akun pengirim email),
 # BACKUP_KEEP (jumlah backup yang disimpan, default 7), HEALTH_TIMEOUT (detik, default 150).
 #
 # Isi log aplikasi dan migration TIDAK dicetak ke sini, karena log GitHub Actions repo publik bisa dibaca siapa
@@ -132,6 +133,12 @@ sync_luma_mcp() {
   if [ -n "$secret" ]; then set_env LUMA_CONTEXT_SECRET "$secret" || return 1; fi
 }
 
+# Akun pengirim email datang dari secret GitHub. Secret yang kosong tidak menghapus isi .env.docker.
+sync_mail() {
+  if [ -n "${SMTP_USER:-}" ]; then set_env SMTP_USER "$SMTP_USER" || return 1; fi
+  if [ -n "${SMTP_PASSWORD:-}" ]; then set_env SMTP_PASSWORD "$SMTP_PASSWORD" || return 1; fi
+}
+
 export IMAGE_TAG CONTAINER_PREFIX BACKEND_PORT
 for net in proxy-net data-net; do docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null; done
 
@@ -144,6 +151,7 @@ if [ -n "${GHCR_TOKEN:-}" ]; then
 fi
 
 sync_luma_mcp || stop_deploy "Pengaturan luma-mcp tidak bisa ditulis ke .env.docker"
+sync_mail || stop_deploy "Pengaturan email tidak bisa ditulis ke .env.docker"
 backup_database || stop_deploy "Backup database gagal"
 
 # Migration dengan image baru dulu: gagal = deploy berhenti, container lama tetap jalan.

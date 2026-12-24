@@ -1,6 +1,6 @@
 import { Transaction } from 'sequelize';
 import { hashPassword, comparePassword } from '../../utils/bcrypt';
-import { generateTokenPair } from '../../utils/jwt';
+import { generateTokenPair, refreshAccessToken, verifyRefreshToken } from '../../utils/jwt';
 import { findUserByEmail, findUserByUsername, findUserByPhone, findUserById, createUser, updateUser, deleteUser } from './repository';
 import { OWNER_ROLE } from './model';
 import { ConflictError, UnauthorizedError, BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
@@ -276,4 +276,14 @@ export const loginService = async (input: LoginInput, t: Transaction) => {
       role: user.role,
     },
   };
+};
+
+/** Refresh token yang terbit sebelum password diganti ditolak, supaya perangkat lain ikut keluar */
+export const refreshTokenService = async (refreshToken: string) => {
+  const { user_id, iat } = verifyRefreshToken(refreshToken);
+  const user = await findUserById(user_id);
+  const changedAt = user?.password_changed_at ? Math.floor(user.password_changed_at.getTime() / 1000) : 0;
+  if (!user || (iat ?? 0) < changedAt) throw new UnauthorizedError('Sesi sudah berakhir. Silakan login kembali');
+
+  return refreshAccessToken(refreshToken);
 };

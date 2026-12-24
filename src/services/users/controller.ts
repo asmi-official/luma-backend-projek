@@ -1,8 +1,7 @@
 import type { Request, Response } from 'express';
-import { registerService, loginService, createEmployeeService, getEmployeeByIdService, deleteEmployeeService, updateProfileService } from './service';
+import { registerService, loginService, createEmployeeService, getEmployeeByIdService, deleteEmployeeService, updateProfileService, refreshTokenService } from './service';
 import { findUserById } from './repository';
 import { getAllowedMenus } from '../access/service';
-import { refreshAccessToken } from '../../utils/jwt';
 import { sendCreated, sendSuccess, sendUnauthorized } from '../../utils/api-response';
 import { handleError, NotFoundError } from '../../utils/app-error';
 import sequelize from '../../databases';
@@ -127,7 +126,7 @@ export const refreshToken = async (req: Request, res: Response): Promise<void> =
       return;
     }
 
-    const result = refreshAccessToken(refresh_token);
+    const result = await refreshTokenService(refresh_token);
     sendSuccess(res, result, 'Access token berhasil diperbarui');
   } catch (err) {
     handleError(err, res);
