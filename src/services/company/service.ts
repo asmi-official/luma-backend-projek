@@ -5,6 +5,7 @@ import {
   findCompanyByCode,
   findPusatByOwner,
   findAllCabangs,
+  findAllCompanies,
   updateCompany,
   deleteCompany,
 } from './repository';
@@ -17,7 +18,7 @@ import {
   updateUser,
 } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
-import { assertBranchAccess, assertNotOwnerRole, branchCondition, findOwnerId } from '../access/service';
+import { assertBranchAccess, assertNotOwnerRole, branchCondition, findOwnerId, resolveOwnerId, type Requester } from '../access/service';
 import type { UserCreationAttributes } from '../users/model';
 import { hashPassword } from '../../utils/bcrypt';
 import {
@@ -27,6 +28,7 @@ import {
   BadRequestError,
   InternalServerError,
 } from '../../utils/app-error';
+import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
 import { CompanyCreationAttributes } from './model';
 import {
@@ -72,6 +74,24 @@ export const createCompanyService = async (
   const company_code = await generateCompanyCode(t);
 
   return createCompany({ ...input, owner_id, company_code } as CompanyCreationAttributes, t);
+};
+
+export const getAllCompaniesService = async (
+  where: WhereOptions,
+  order: OrderItem[],
+  requester: Requester,
+  t: Transaction
+) => {
+  const scope = [{ owner_id: await resolveOwnerId(requester, t) }, await branchCondition(requester, 'id', t)];
+  return findAllCompanies({ [Op.and]: [where, ...scope] }, order, t);
+};
+
+export const getCompanyByIdService = async (id: string, requester: Requester, t: Transaction) => {
+  const owner_id = await resolveOwnerId(requester, t);
+  const company = await findCompanyById(assertUuid(id, 'id', 'ID company'), t);
+  if (!company || company.owner_id !== owner_id) throw new NotFoundError('Company tidak ditemukan');
+  await assertBranchAccess(requester, id, t, 'Company tidak ditemukan');
+  return company;
 };
 
 export const updateCompanyService = async (
@@ -249,7 +269,7 @@ export const createCabangService = async (
 };
 
 export const getAllCabangsService = async (
-  requester: { user_id: string; role: string },
+  requester: Requester,
   where: WhereOptions,
   order: OrderItem[],
   page: number,
@@ -285,7 +305,7 @@ export const getAllCabangsService = async (
 
 export const getCabangByIdService = async (
   id: string,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction
 ) => {
   const owner_id = await findOwnerId(requester, t);

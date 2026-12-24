@@ -183,6 +183,25 @@ const api = (token: string) => async (method: string, route: string, body?: unkn
   return { status: res.status, body: (await res.json()) as any };
 };
 
+// untuk data yang tidak bisa dibuat lewat API
+const openDatabase = () => {
+  const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
+  return new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
+};
+
+/** Data master bersama (menu, metode bayar, platform), yang di aplikasi diisi lewat migration atau database */
+const createMaster = async (type_param: string, value_param: string, header_id: string | null = null): Promise<string> => {
+  const db = openDatabase();
+  const id = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO flex_params (id, type_param, value_param, header_id, user_id, level, active, created_by, updated_by, created_at, updated_at)
+     VALUES (:id, :type_param, :value_param, :header_id, gen_random_uuid(), 1, true, 'tes', 'tes', now(), now())`,
+    { replacements: { id, type_param, value_param, header_id } }
+  );
+  await db.close();
+  return id;
+};
+
 before(async () => {
   assertTestDatabase();
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
@@ -400,7 +419,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const menu = async (value_param: string, header_id?: string): Promise<string> => {
       const list = await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100');
       const found = list.body.data.find((row: any) => row.value_param === value_param);
-      return found?.id ?? (await owner('POST', '/flex-params', { type_param: 'MENU_APP_LUMA', value_param, header_id })).body.data.id;
+      return found?.id ?? createMaster('MENU_APP_LUMA', value_param, header_id);
     };
     const dataMaster = await menu('Data Master', await menu('BISNIS'));
     await menu('Kategori', dataMaster);
@@ -464,12 +483,6 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
   });
 
-  // untuk data yang tidak bisa dibuat lewat API
-  const openDatabase = () => {
-    const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
-    return new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
-  };
-
   /** Menjalankan service hasil build di proses terpisah, seperti worker di server */
   const runServices = async (code: string): Promise<void> => {
     const script = `(async () => { await require('./dist/databases').connectDB(); ${code} process.exit(0); })().catch((err) => { console.error(err); process.exit(1); })`;
@@ -493,8 +506,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       return res.body.data.id;
     };
     const metode = async (value_param: string) => {
-      const jenis = await owner('POST', '/flex-params', { type_param: 'PAYMENT_METHODS', value_param });
-      const res = await owner('POST', '/payment-methods', { key_payment_param_id: jenis.body.data.id });
+      const res = await owner('POST', '/payment-methods', { key_payment_param_id: await createMaster('PAYMENT_METHODS', value_param) });
       return (active: boolean) => owner('PUT', `/payment-methods/${res.body.data.id}`, { active });
     };
     const stok = async (id: string): Promise<number> => (await owner('GET', `/products/${id}`)).body.data.stock;
@@ -1342,12 +1354,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       assert.equal(res.status, 201, `${route}: ${JSON.stringify(res.body)}`);
       return res.body.data;
     };
-    const platform = (await created('/flex-params', { type_param: 'SOCIAL_PLATFORMS', value_param: 'Platform Tes' })).id;
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Tes');
     // ukuran konten adalah master global, tidak bisa dibuat lewat API
-    const db = openDatabase();
-    await db.query(`INSERT INTO flex_params (id, type_param, value_param, user_id, level, active, created_by, updated_by, created_at, updated_at)
-      VALUES (gen_random_uuid(), 'CONTENT_FORMATS', '1080x1350', gen_random_uuid(), 1, true, 'tes', 'tes', now(), now())`);
-    await db.close();
+    await createMaster('CONTENT_FORMATS', '1080x1350');
 
     const brief = (company_id?: string) => ({ brand_name: 'Luma', brand_colors: ['#4e5bd6'], company_id });
     const folder = (company_id?: string) => ({ name: 'Foto', company_id });
@@ -1852,5 +1861,327 @@ describe('Luma MCP', () => {
     assert.equal((await askPermission(client_id, CALLBACK, { code_challenge_method: 'plain' })).status, 400);
     assert.equal((await askPermission(client_id, CALLBACK, { resource: 'https://lain.test/mcp' })).status, 400);
     assert.equal((await askPermission('palsu', CALLBACK)).status, 400);
+  });
+});
+
+describe('data tiap usaha terpisah', () => {
+  it('master bersama hanya dibaca, data usaha lain tidak terlihat dan tidak bisa diubah', async () => {
+    const a = api((await register('PisahA')).token);
+    const b = api((await register('PisahB')).token);
+    for (const route of ['/api/companies', '/api/flex-params', '/api/flex-params/type/UNIT']) {
+      assert.equal((await fetch(`${URL}${route}`)).status, 401, route);
+    }
+
+    const company = (await a('GET', '/companies')).body.data;
+    assert.equal(company.length, 1);
+    assert.equal((await b('GET', `/companies/${company[0].id}`)).status, 404);
+    assert.equal((await b('GET', `/companies?filter=${encodeURIComponent(JSON.stringify([{ key: 'id', operator: 'equal', value: company[0].id }]))}`)).body.data.length, 0);
+
+    const kategori = (await a('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Rahasia' })).body.data;
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'owner_id', operator: 'equal', value: kategori.owner_id }]));
+    assert.equal((await a('GET', `/flex-params?filter=${filter}`)).body.data.length, 1);
+    assert.equal((await b('GET', `/flex-params?filter=${filter}`)).body.data.length, 0);
+    assert.equal((await b('GET', '/flex-params/type/CATEGORY_OWNER')).body.data.length, 0);
+    for (const [method, body] of [['GET'], ['PUT', { value_param: 'x' }], ['DELETE']] as const) {
+      assert.equal((await b(method, `/flex-params/${kategori.id}`, body)).status, 404, method);
+    }
+    const konten = await a('POST', '/marketing-content-categories', { name: 'Gaya A', value_param: 'Gaya A', description: 'Santai' });
+    assert.equal(konten.status, 201, JSON.stringify(konten.body));
+    const jumlahMilikA = async (call: typeof a) =>
+      (await call('GET', '/flex-params/type/CONTENT_CATEGORIES?limit=100')).body.data.filter((row: any) => row.owner_id === kategori.owner_id).length;
+    assert.deepEqual([await jumlahMilikA(a), await jumlahMilikA(b)], [1, 0]);
+    assert.ok((await b('GET', '/flex-params/type/UNIT')).body.data.length > 0);
+    assert.equal((await a('POST', '/flex-params', { type_param: 'MENU_APP_LUMA', value_param: 'x' })).status, 403);
+    assert.equal((await a('PUT', `/flex-params/${kategori.id}`, { type_param: 'MENU_APP_LUMA' })).status, 403);
+  });
+
+  it('dokumen hanya bisa dibuka usaha yang mengunggahnya', async () => {
+    const { token } = await register('DokA');
+    const form = new FormData();
+    form.append('file', new Blob(['isi'], { type: 'image/png' }), 'nota.png');
+    const uploaded = await fetch(`${URL}/api/documents/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+    const { id } = ((await uploaded.json()) as any).data;
+
+    const lain = api((await register('DokB')).token);
+    assert.equal((await lain('GET', `/documents/${id}`)).status, 404);
+    assert.equal((await lain('PUT', `/documents/${id}`, { ref_type: 'x' })).status, 404);
+    assert.equal((await lain('PUT', '/documents/bulk-update', { ids: [id], ref_type: 'x' })).status, 404);
+    assert.equal((await lain('DELETE', `/documents/${id}`)).status, 404);
+    const company_id = (await lain('GET', '/cabangs')).body.data[0].id;
+    const belanja = { company_id, purchase_date: '2026-12-23', attachment_id: id, items: [{ item_name: 'Beras', quantity: 1, unit: 'kg', unit_price: 1000 }] };
+    assert.equal((await lain('POST', '/purchases', belanja)).status, 404);
+    assert.equal((await api(token)('GET', `/documents/${id}`)).status, 200);
+  });
+});
+
+describe('API integrasi', () => {
+  const withKey = (key: string) => async (method: string, route: string, body?: unknown) => {
+    const res = await fetch(`${URL}/api${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, headers: res.headers, body: (await res.json()) as any };
+  };
+  const setup = async (name: string) => {
+    const { token } = await register(name);
+    const owner = api(token);
+    const createKey = async (modules: object, extra: object = {}) => {
+      const res = await owner('POST', '/api-keys', { name: 'Toko Online', modules, ...extra });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data as { id: string; key: string; key_prefix: string; expires_at: string | null };
+    };
+    return { owner, createKey };
+  };
+  const ALL = {
+    products: 'write', master: 'write', promos: 'write', transactions: 'write', payment_methods: 'read',
+    inventory: 'write', purchases: 'write', branches: 'read', employees: 'read', marketing: 'write',
+  };
+
+  it('key membuka data sesuai izinnya, dan langsung mati saat dicabut', async () => {
+    const { owner, createKey } = await setup('ApiIzin');
+    const created = await createKey({ products: 'read', master: 'write' });
+    assert.match(created.key, /^luma_api_[\w-]{43}$/);
+    assert.equal(created.expires_at, null);
+    const luar = withKey(created.key);
+
+    const kategori = await luar('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' });
+    assert.equal(kategori.status, 201, JSON.stringify(kategori.body));
+    assert.equal(kategori.body.data.created_by, 'API: Toko Online');
+    assert.equal((await luar('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'Bos' })).status, 403);
+
+    const produk = { name: 'Es Teh', category: 'Minuman', category_id: kategori.body.data.id, unit: 'gelas', cost_price: 1, sell_price: 5000, stock: 9 };
+    assert.equal((await owner('POST', '/products', produk)).status, 201);
+    assert.deepEqual((await luar('GET', '/products')).body.data.map((row: any) => row.name), ['Es Teh']);
+    assert.match((await luar('POST', '/products', produk)).body.message, /hanya boleh membaca Produk/);
+    assert.match((await luar('GET', '/transactions')).body.message, /tidak punya izin membuka Transaksi/);
+
+    const list = await owner('GET', '/api-keys');
+    assert.ok(list.body.data.keys[0].last_used_at);
+    assert.ok(!JSON.stringify(list.body).includes(created.key));
+    assert.ok(!JSON.stringify(list.body).includes('secret_hash'));
+
+    const lain = await setup('ApiLain');
+    assert.equal((await lain.owner('GET', '/api-keys')).body.data.keys.length, 0);
+    assert.equal((await lain.owner('DELETE', `/api-keys/${created.id}`)).status, 404);
+    assert.equal((await withKey((await lain.createKey(ALL)).key)('GET', '/products')).body.data.length, 0);
+
+    assert.equal((await owner('DELETE', `/api-keys/${created.id}`)).status, 200);
+    assert.equal((await luar('GET', '/products')).status, 401);
+  });
+
+  it('key dengan semua izin tetap tidak bisa membuka akun, role, kunci, dan pengaturan', async () => {
+    const { createKey } = await setup('ApiTutup');
+    const luar = withKey((await createKey(ALL)).key);
+    for (const route of [
+      '/products', '/flex-params/type/UNIT', '/promos', '/transactions', '/payment-methods', '/inventories/batches', '/purchases',
+      '/cabangs', '/cabangs/today-totals', '/dashboard', '/karyawan', '/marketing-briefs', '/marketing-contents', '/marketing-schedules',
+      '/marketing-social-accounts',
+    ]) {
+      const res = await luar('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+    }
+    assert.equal((await luar('GET', '/cabangs')).body.data.length, 1);
+    for (const route of [
+      '/users/profile', '/api-keys', '/mcp-connections', '/payment-gateway', '/role-menu-permissions', '/ai-connector', '/ai-analyst/chats',
+      '/companies', '/notifications', '/feedbacks', '/documents/00000000-0000-4000-8000-000000000000', `/marketing-social-accounts/oauth/x/start`,
+    ]) {
+      assert.equal((await luar('GET', route)).status, 403, route);
+    }
+    for (const route of ['/karyawan', '/cabangs', '/payment-methods', '/marketing-social-accounts', '/api-keys', '/documents/upload']) {
+      assert.equal((await luar('POST', route, {})).status, 403, route);
+    }
+  });
+
+  it('key hanya membuka cabang yang dipilih', async () => {
+    const { owner, createKey } = await setup('ApiCabang');
+    const pusat = (await owner('GET', '/cabangs')).body.data[0].id;
+    const b = (await owner('POST', '/cabangs', { company_name: 'B', address: 'Jl. B', phone: '081', open_time: '08:00', close_time: '20:00' })).body.data.id;
+    const produk = async (company_id: string) => {
+      const category_id = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id })).body.data.id;
+      const res = await owner('POST', '/products', { name: 'Nasi', category: 'Makanan', category_id, unit: 'porsi', cost_price: 1, sell_price: 2, stock: 1, company_id });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id as string;
+    };
+    const [diPusat, diB] = [await produk(pusat), await produk(b)];
+
+    const luar = withKey((await createKey(ALL, { branch_ids: [b] })).key);
+    assert.deepEqual((await luar('GET', '/cabangs')).body.data.map((row: any) => row.id), [b]);
+    assert.deepEqual((await luar('GET', '/products')).body.data.map((row: any) => row.id), [diB]);
+    assert.equal((await luar('GET', '/flex-params/type/CATEGORY_OWNER')).body.data.length, 1);
+    assert.equal((await luar('GET', `/products/${diPusat}`)).status, 404);
+    assert.equal((await luar('DELETE', `/products/${diPusat}`)).status, 404);
+  });
+
+  it('key MCP dan key API tidak bisa ditukar, dan daftarnya terpisah', async () => {
+    const { owner, createKey } = await setup('ApiTukar');
+    const mcp = (await owner('POST', '/mcp-connections', { name: 'Laptop' })).body.data;
+    const integrasi = await createKey({ products: 'read' });
+    assert.equal((await withKey(mcp.key)('GET', '/products')).status, 401);
+    const asMcp = await fetch(`${URL}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Key': integrasi.key }, body: '{}' });
+    assert.equal(asMcp.status, 401);
+    assert.deepEqual((await owner('GET', '/mcp-connections')).body.data.connections.map((row: any) => row.id), [mcp.id]);
+    assert.deepEqual((await owner('GET', '/api-keys')).body.data.keys.map((row: any) => row.id), [integrasi.id]);
+    assert.equal((await owner('DELETE', `/mcp-connections/${integrasi.id}`)).status, 404);
+    assert.equal((await owner('DELETE', `/api-keys/${mcp.id}`)).status, 404);
+  });
+
+  it('isian yang salah ditolak, key kedaluwarsa tidak berlaku, dan permintaan dibatasi', async () => {
+    const { owner, createKey } = await setup('ApiBatas');
+    const lain = (await api((await register('ApiBatasLain')).token)('GET', '/cabangs')).body.data[0].id;
+    for (const input of [
+      { modules: {} }, { modules: { users: 'read' } }, { modules: { toString: 'read' } }, { modules: { products: 'admin' } }, { modules: { employees: 'write' } },
+      { modules: { products: 'read' }, branch_ids: [] }, { modules: { products: 'read' }, branch_ids: [lain] },
+      { modules: { products: 'read' }, expires_in_days: 0 }, { modules: { products: 'read' }, name: ' ' },
+    ]) {
+      assert.equal((await owner('POST', '/api-keys', { name: 'x', ...input })).status, 400, JSON.stringify(input));
+    }
+
+    const lama = await createKey({ products: 'read' }, { expires_in_days: 30 });
+    const db = openDatabase();
+    await db.query(`UPDATE mcp_connections SET expires_at = now() - interval '1 minute' WHERE id = :id`, { replacements: { id: lama.id } });
+    await db.close();
+    assert.equal((await withKey(lama.key)('GET', '/products')).status, 401);
+    // tetap terlihat, supaya Owner tahu kenapa aplikasinya berhenti
+    assert.equal((await owner('GET', '/api-keys')).body.data.keys.length, 1);
+
+    const luar = withKey((await createKey({ products: 'read' })).key);
+    const statuses = (await Promise.all(Array.from({ length: 121 }, () => luar('GET', '/products')))).map((res) => res.status);
+    assert.deepEqual([statuses.filter((status) => status === 200).length, statuses.filter((status) => status === 429).length], [120, 1]);
+    assert.ok(Number((await luar('GET', '/products')).headers.get('retry-after')) > 0);
+  });
+
+  it('key uji coba hanya membuka usaha contoh, pembayarannya simulasi, dan datanya bisa disalin ulang', async () => {
+    const { owner, createKey } = await setup('ApiSandbox');
+    // master ini bisa sudah dibuat tes lain; yang belum ada tidak membuat usaha contoh gagal
+    for (const name of ['TUNAI', 'QRIS', 'VA', 'E-WALLET']) await createMaster('PAYMENT_METHODS', name);
+
+    // usaha ini belum punya produk, jadi isinya data karangan
+    const [created, kedua] = await Promise.all([createKey(ALL, { test: true }), createKey(ALL, { test: true })]);
+    assert.match(created.key, /^luma_test_[\w-]{43}$/);
+    assert.equal((await owner('GET', '/api-keys')).body.data.keys[0].access.test, true);
+    const uji = withKey(created.key);
+
+    // satu usaha contoh untuk dua key yang dibuat bersamaan
+    const cabang = (await uji('GET', '/cabangs')).body.data;
+    assert.equal(cabang.length, 2);
+    assert.deepEqual((await withKey(kedua.key)('GET', '/cabangs')).body.data.map((row: any) => row.id), cabang.map((row: any) => row.id));
+    for (const route of ['/products', '/flex-params/type/CATEGORY_OWNER', '/promos', '/transactions', '/payment-methods', '/inventories/batches', '/purchases', '/karyawan']) {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      assert.ok(res.body.data.length > 0, route);
+    }
+    const produk = (await uji('GET', '/products?limit=100')).body.data;
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
+    assert.equal((await owner('GET', '/transactions')).body.data.length, 0);
+    assert.ok((await uji('GET', '/dashboard')).body.data.totals.sales.value > 0);
+
+    const teh = produk.find((row: any) => row.name === 'Es Teh Lemon');
+    const pesan = (extra: object) =>
+      uji('POST', '/transactions', { company_id: teh.company_id, total: 26400, items: [{ product_id: teh.id, quantity: 2 }], ...extra });
+    for (const extra of [
+      { payment_method: 'QRIS' }, { payment_method: 'VA', bank: 'bca' }, { payment_method: 'VA', bank: 'mandiri' }, { payment_method: 'VA', bank: 'permata' },
+      { payment_method: 'E-WALLET', ewallet: 'gopay' }, { payment_method: 'E-WALLET', ewallet: 'ovo', phone: '081234567890' },
+    ]) {
+      const res = await pesan(extra);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id, transaction_no } = res.body.data.transaction;
+      assert.equal(res.body.data.transaction.status, 'pending');
+      assert.equal(qrisOrders.has(transaction_no), false, 'tidak boleh sampai ke Midtrans');
+      const cek = await uji('POST', `/transactions/${id}/check-payment`);
+      assert.equal(cek.body.data.status, 'paid', JSON.stringify(cek.body));
+    }
+    const batal = (await pesan({ payment_method: 'QRIS' })).body.data.transaction.id;
+    assert.equal((await uji('POST', `/transactions/${batal}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await pesan({ payment_method: 'TUNAI' })).body.data.transaction.status, 'paid');
+    assert.equal((await uji('GET', `/products/${teh.id}`)).body.data.stock, teh.stock - 14);
+
+    // AI dan posting sosmed tidak punya sambungan di usaha contoh
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'processing');
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'failed');
+    assert.equal((await uji('GET', '/marketing-social-accounts')).body.data.length, 0);
+
+    assert.equal((await uji('POST', '/api-keys/sandbox/reset')).status, 403);
+    const reset = await owner('POST', '/api-keys/sandbox/reset');
+    assert.equal(reset.status, 200, JSON.stringify(reset.body));
+    assert.equal((await uji('GET', '/transactions')).body.meta.total, 60);
+    assert.equal((await uji('GET', '/products?limit=100')).body.data.find((row: any) => row.name === 'Es Teh Lemon').stock, teh.stock);
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
+
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: 'ya' })).status, 400);
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: true, branch_ids: [cabang[0].id] })).status, 400);
+    assert.equal((await withKey(kedua.key)('GET', '/companies')).status, 403);
+  });
+
+  it('usaha contoh menyalin sebagian usaha asli tanpa data rahasianya', async () => {
+    const { owner, createKey } = await setup('ApiSalinan');
+    const pusat = (await owner('GET', '/cabangs')).body.data[0].id;
+    const kategori = async (value_param: string) => (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param })).body.data.id;
+    const [makanan, minuman, kosong] = [await kategori('Makanan'), await kategori('Minuman'), await kategori('Tidak Dipakai')];
+    const produk = async (name: string, category_id: string, extra: object = {}): Promise<any> => {
+      const res = await owner('POST', '/products', { name, category: 'x', category_id, unit: 'porsi', cost_price: 7777, sell_price: 20000, stock: 50, ...extra });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    for (let nomor = 1; nomor <= 25; nomor++) await produk(`Menu ${nomor}`, makanan);
+    await produk('Es Jeruk', minuman);
+    await produk('Hampir Habis', makanan, { stock: 2 });
+    const berbahan = await produk('Nasi Rahasia', makanan);
+
+    const promo = await owner('POST', '/promos', {
+      name: 'Promo Akhir Tahun', discount_type: 'percentage', discount_value: 10, start_date: wibDate(new Date()), end_date: '2099-12-31', status: 'Aktif', company_id: pusat, products: [{ id: berbahan.id }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+    const gram = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'gram').id;
+    const stok = await owner('POST', '/inventories/batches', { company_id: pusat, name: 'Beras', unit_id: gram, stock: 900, notes: 'dari Bu Sari', items: [{ product_id: berbahan.id, quantity: 150, unit_id: gram }] });
+    assert.equal(stok.status, 201, JSON.stringify(stok.body));
+    await owner('POST', '/payment-gateway', { merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' });
+    const db = openDatabase();
+    const fotoId = crypto.randomUUID();
+    await db.query(`UPDATE products SET photo_id = :fotoId, photo_url = 'https://contoh.test/nasi.png' WHERE id = :id`, { replacements: { fotoId, id: berbahan.id } });
+    await db.query(
+      `INSERT INTO karyawans (id, owner_id, name, email, phone, employee_id, role, active, branch_id, created_by, updated_by, created_at, updated_at)
+       SELECT gen_random_uuid(), owner_id, 'Sari Asli', 'sari.asli@example.com', '081299998888', 'EMP-ASLI', 'Barista', true, id, 'tes', 'tes', now(), now() FROM companies WHERE id = :pusat`,
+      { replacements: { pusat } }
+    );
+
+    const { key } = await createKey(ALL, { test: true });
+    const uji = withKey(key);
+    const ambil = async (route: string) => {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    const salinan: any[] = await ambil('/products?limit=100');
+    const nasi = salinan.find((row) => row.name === 'Nasi Rahasia');
+
+    // sebagian saja, tetapi tiap kasusnya terwakili
+    assert.equal(salinan.length, 20);
+    for (const name of ['Es Jeruk', 'Hampir Habis', 'Nasi Rahasia']) assert.ok(salinan.some((row) => row.name === name), name);
+    assert.deepEqual((await ambil('/flex-params/type/CATEGORY_OWNER')).map((row: any) => row.value_param).sort(), ['Makanan', 'Minuman']);
+    assert.deepEqual((await ambil('/promos')).map((row: any) => row.name), ['Promo Akhir Tahun']);
+    const [bahan] = await ambil('/inventories/batches');
+    assert.deepEqual([bahan.name, Number(bahan.stock), bahan.items[0].product.id], ['Beras', 900, nasi.id]);
+
+    // id baru, dan semua yang rahasia tidak ikut
+    assert.notEqual(nasi.id, berbahan.id);
+    assert.ok(salinan.every((row) => Number(row.cost_price) === 12000));
+    const isi = JSON.stringify([salinan, await ambil('/karyawan'), await ambil('/payment-methods'), await ambil('/inventories/batches'), await ambil('/purchases')]);
+    for (const rahasia of ['Sari Asli', 'sari.asli', '081299998888', 'EMP-ASLI', 'M-ASLI', 'C-ASLI', 'Bu Sari', fotoId, pusat, kosong]) assert.ok(!isi.includes(rahasia), rahasia);
+    assert.deepEqual((await ambil('/karyawan')).map((row: any) => row.role), ['Barista']);
+
+    // mengubah dan menghapus salinan tidak menyentuh usaha aslinya
+    assert.equal(nasi.photo_url, 'https://contoh.test/nasi.png');
+    assert.equal((await uji('DELETE', `/products/${nasi.id}`)).status, 200);
+    const asli = (await owner('GET', `/products/${berbahan.id}`)).body.data;
+    assert.deepEqual([asli.name, asli.stock, asli.photo_url], ['Nasi Rahasia', 50, 'https://contoh.test/nasi.png']);
+
+    // salin ulang mengambil keadaan terbaru
+    await db.query(`UPDATE products SET name = 'Nasi Baru' WHERE id = :id`, { replacements: { id: berbahan.id } });
+    await db.close();
+    assert.equal((await owner('POST', '/api-keys/sandbox/reset')).status, 200);
+    const terbaru: string[] = (await ambil('/products?limit=100')).map((row: any) => row.name);
+    assert.ok(terbaru.includes('Nasi Baru') && !terbaru.includes('Nasi Rahasia'));
+    assert.equal((await owner('GET', '/products')).body.meta.total, 28);
   });
 });

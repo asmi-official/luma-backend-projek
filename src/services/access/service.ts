@@ -9,9 +9,11 @@ import Company from '../company/model';
 import { findCompanyById, findCompanyByUserId, findPusatByOwner } from '../company/repository';
 import { findRoleMenuPermissionsByRoleId } from '../role-menu-permissions/repository';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
+import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 
-type Requester = { user_id: string; role: string };
+/** Peminta yang sudah dikenali; kirim req.user! apa adanya supaya izin x-api-key ikut terbawa */
+export type Requester = Pick<JwtPayload, 'user_id' | 'role' | 'api_access'>;
 
 const MENU_TYPE_PARAM = 'MENU_APP_LUMA';
 const ROLE_TYPE_PARAM = 'ROLE_OWNER';
@@ -28,6 +30,9 @@ const oncePerRequest = <T>(requester: Requester, key: string, load: () => Promis
   return cache.get(key) as Promise<T>;
 };
 
+/** user_id-nya adalah pemilik usaha: Owner sendiri, atau x-api-key yang dibuatnya */
+const isOwnerAccount = ({ role, api_access }: Requester): boolean => role === OWNER_ROLE || !!api_access;
+
 const findRequesterUser = (requester: Requester, t?: Transaction) =>
   oncePerRequest(requester, 'user', () => findUserById(requester.user_id, t));
 
@@ -39,7 +44,7 @@ const findRequesterKaryawan = (requester: Requester, t?: Transaction) =>
  * Akun lama ada yang header_id-nya kosong, jadi pemiliknya dibaca dari cabang akun itu.
  */
 export const findOwnerId = async (account: Requester, t?: Transaction): Promise<string | null> => {
-  if (account.role === OWNER_ROLE) return account.user_id;
+  if (isOwnerAccount(account)) return account.user_id;
 
   const user = await findRequesterUser(account, t);
   if (user?.header_id) return user.header_id;
@@ -56,7 +61,7 @@ export const resolveOwnerId = async (requester: Requester, t?: Transaction): Pro
 
 /** Kode perusahaan peminta, dipakai di nomor dokumen dan ID karyawan. */
 export const resolveCompanyCode = async (requester: Requester, t?: Transaction): Promise<string> => {
-  if (requester.role === OWNER_ROLE) {
+  if (isOwnerAccount(requester)) {
     return (await findCompanyByUserId(requester.user_id, t))?.company_code ?? DEFAULT_COMPANY_CODE;
   }
   const user = await findRequesterUser(requester, t);
@@ -90,6 +95,7 @@ export const getRoleMenus = async (owner_id: string, role_id: string, t?: Transa
 /** Menu yang boleh dibuka peminta; null berarti semua (Owner). Selalu dibaca dari database, bukan dari token. */
 export const getAllowedMenus = async (requester: Requester, t?: Transaction): Promise<string[] | null> => {
   if (requester.role === OWNER_ROLE) return null;
+  if (requester.api_access) return requester.api_access.menus;
 
   const user = await findRequesterUser(requester, t);
   if (!user?.header_id) return [];
@@ -106,6 +112,7 @@ export const getAllowedMenus = async (requester: Requester, t?: Transaction): Pr
 /** Id cabang yang boleh dikelola peminta; null berarti semua cabang usahanya (Owner). */
 export const getAllowedBranchIds = async (requester: Requester, t?: Transaction): Promise<string[] | null> => {
   if (requester.role === OWNER_ROLE) return null;
+  if (requester.api_access) return requester.api_access.branch_ids;
 
   const karyawan = await findRequesterKaryawan(requester, t);
   if (karyawan) return oncePerRequest(requester, 'branches', () => findKaryawanBranchIds(karyawan.id, t));

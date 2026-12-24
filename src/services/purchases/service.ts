@@ -15,7 +15,7 @@ import { assertBranchAccess, branchCondition, resolveCompanyCode, resolveOwnerId
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
 import { findProductsByIds } from '../products/repository';
-import { deleteDocumentService, saveAttachment } from '../documents/service';
+import { assertOwnDocuments, deleteDocumentService, saveAttachment } from '../documents/service';
 import { NotFoundError, BadRequestError } from '../../utils/app-error';
 import type { PurchaseItemCreationAttributes } from '../purchase-items/model';
 import { CreatePurchaseInput, UpdatePurchaseInput, PurchaseItemInput } from './types';
@@ -164,6 +164,7 @@ export const createPurchaseService = async (
 
   // bukti belanja (foto struk / invoice PDF), opsional.
   // kalau file diupload, id & url-nya dari documents service — bukan dari body
+  if (!file && input.attachment_id) await assertOwnDocuments([input.attachment_id], requester, t);
   const attachment = await saveAttachment(
     file,
     // file baru selalu jadi dokumen baru, tidak menimpa dokumen yang id-nya dikirim client
