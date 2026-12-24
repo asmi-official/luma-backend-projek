@@ -1,21 +1,24 @@
 import axios, { AxiosError } from 'axios';
+import type { GatewayEnvironment } from '../services/payment-gateway/model';
 import type { PaymentProof } from '../services/transactions/model';
 import { AppError, BadRequestError, InternalServerError, NotFoundError } from '../utils/app-error';
 import { SIMULATED_SERVER_KEY, simulateMidtrans } from './midtrans-simulator';
 
 const REQUEST_TIMEOUT_MS = 10000;
 
-// base url diatur lewat MIDTRANS_BASE_URL di .env.
-// sandbox: https://api.sandbox.midtrans.com | production: https://api.midtrans.com
-const getBaseUrl = (): string => {
-  const baseUrl = process.env.MIDTRANS_BASE_URL?.trim();
+/** Server key beserta mode asalnya; key Sandbox ditolak di Production dan sebaliknya */
+export interface MidtransAccount {
+  environment: GatewayEnvironment;
+  serverKey: string;
+}
 
-  if (!baseUrl) {
-    throw new InternalServerError('MIDTRANS_BASE_URL belum diatur di .env');
-  }
+// alamatnya tetap, env hanya untuk menggantinya dengan server tiruan saat tes
+const getBaseUrl = (environment: GatewayEnvironment): string =>
+  environment === 'sandbox'
+    ? process.env.MIDTRANS_SANDBOX_URL || 'https://api.sandbox.midtrans.com'
+    : process.env.MIDTRANS_PRODUCTION_URL || 'https://api.midtrans.com';
 
-  return baseUrl.replace(/\/+$/, '');
-};
+const ENVIRONMENT_LABELS: Record<GatewayEnvironment, string> = { sandbox: 'Sandbox', production: 'Production' };
 
 // Midtrans memakai HTTP Basic Auth: server key sebagai username, password kosong
 const buildAuthHeader = (serverKey: string): string =>
@@ -30,9 +33,9 @@ const buildAuthHeader = (serverKey: string): string =>
  *
  * Endpoint ini dipilih karena read-only — tidak membuat transaksi apa pun di akun user.
  */
-export const verifyMidtransCredential = async (serverKey: string): Promise<void> => {
+export const verifyMidtransCredential = async ({ environment, serverKey }: MidtransAccount): Promise<void> => {
   const dummyOrderId = `luma-conn-test-${Date.now()}`;
-  const url = `${getBaseUrl()}/v2/${dummyOrderId}/status`;
+  const url = `${getBaseUrl(environment)}/v2/${dummyOrderId}/status`;
 
   try {
     await axios.get(url, {
@@ -52,7 +55,7 @@ export const verifyMidtransCredential = async (serverKey: string): Promise<void>
 
       if (status === 401) {
         throw new BadRequestError('Credential Midtrans tidak valid', [
-          { field: 'server_key', message: 'Server Key ditolak Midtrans, periksa kembali credential Anda' },
+          { field: 'server_key', message: `Server Key ditolak Midtrans ${ENVIRONMENT_LABELS[environment]}. Pastikan disalin dari environment ${ENVIRONMENT_LABELS[environment]}` },
         ]);
       }
 
@@ -150,7 +153,7 @@ interface MidtransTransaction {
 const request = async (
   method: 'GET' | 'POST',
   path: string,
-  serverKey: string,
+  { environment, serverKey }: MidtransAccount,
   data?: unknown,
   headers?: Record<string, string>
 ): Promise<{ code: number; body: MidtransTransaction }> => {
@@ -158,7 +161,7 @@ const request = async (
   try {
     const res = await axios.request<MidtransTransaction>({
       method,
-      url: `${getBaseUrl()}/v2/${path}`,
+      url: `${getBaseUrl(environment)}/v2/${path}`,
       data,
       headers: { Authorization: buildAuthHeader(serverKey), Accept: 'application/json', ...headers },
       timeout: REQUEST_TIMEOUT_MS,
@@ -191,9 +194,9 @@ const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
 };
 
 /** `callbackUrl` dipanggil Midtrans tiap status pembayaran ini berubah, jadi Owner tidak perlu mengaturnya di dashboard Midtrans */
-const charge = async (serverKey: string, label: string, data: object, callbackUrl: string | null) => {
+const charge = async (account: MidtransAccount, label: string, data: object, callbackUrl: string | null) => {
   const { code, body } = await request(
-    'POST', 'charge', serverKey, data, callbackUrl ? { 'X-Override-Notification': callbackUrl } : undefined
+    'POST', 'charge', account, data, callbackUrl ? { 'X-Override-Notification': callbackUrl } : undefined
   );
   if (code === 402) throw new BadRequestError(`${label} belum aktif di akun Midtrans Anda. Aktifkan di dashboard Midtrans atau pilih yang lain`);
   const fail = () => {
@@ -208,13 +211,13 @@ const getActionUrl = (body: MidtransTransaction, name: string): string | null =>
   body.actions?.find((action) => action.name === name)?.url ?? null;
 
 export const createMidtransQris = async (
-  serverKey: string,
+  account: MidtransAccount,
   order_id: string,
   amount: number,
   callbackUrl: string | null
 ): Promise<MidtransQris> => {
   const { body, fail } = await charge(
-    serverKey, 'QRIS', { payment_type: 'qris', transaction_details: { order_id, gross_amount: amount } }, callbackUrl
+    account, 'QRIS', { payment_type: 'qris', transaction_details: { order_id, gross_amount: amount } }, callbackUrl
   );
   const qr_url = getActionUrl(body, 'generate-qr-code');
   if (!qr_url) throw fail();
@@ -255,14 +258,14 @@ const getVaCharge = (bank: VaBank): object => {
 
 /** Meminta nomor Virtual Account ke Midtrans */
 export const createMidtransVa = async (
-  serverKey: string,
+  account: MidtransAccount,
   order_id: string,
   amount: number,
   bank: VaBank,
   callbackUrl: string | null
 ): Promise<MidtransVa> => {
   const { body, fail } = await charge(
-    serverKey,
+    account,
     `VA ${VA_BANKS[bank].label}`,
     {
       ...getVaCharge(bank),
@@ -296,7 +299,7 @@ const getEwalletCharge = (provider: Ewallet, phone: string | null): object => {
 
 /** Membuat tagihan e-wallet; `phone` wajib untuk OVO karena tagihannya dikirim ke nomor itu */
 export const createMidtransEwallet = async (
-  serverKey: string,
+  account: MidtransAccount,
   order_id: string,
   amount: number,
   provider: Ewallet,
@@ -304,7 +307,7 @@ export const createMidtransEwallet = async (
   callbackUrl: string | null
 ): Promise<MidtransEwallet> => {
   const { body, fail } = await charge(
-    serverKey,
+    account,
     EWALLETS[provider],
     { payment_type: provider, ...getEwalletCharge(provider, phone), transaction_details: { order_id, gross_amount: amount } },
     callbackUrl
@@ -335,8 +338,8 @@ const getPaymentStatus = ({ transaction_status, fraud_status }: MidtransTransact
 };
 
 /** Status pembayaran beserta buktinya, langsung dari Midtrans */
-export const getMidtransPayment = async (serverKey: string, order_id: string): Promise<MidtransPayment> => {
-  const { code, body } = await request('GET', `${order_id}/status`, serverKey);
+export const getMidtransPayment = async (account: MidtransAccount, order_id: string): Promise<MidtransPayment> => {
+  const { code, body } = await request('GET', `${order_id}/status`, account);
   if (code === 404) throw new NotFoundError('Pembayaran tidak ditemukan di Midtrans');
   if (!body.transaction_status) {
     throw new InternalServerError('Midtrans tidak memberikan status pembayaran, silakan coba lagi');
@@ -351,6 +354,6 @@ export const getMidtransPayment = async (serverKey: string, order_id: string): P
 
 /** Menutup QR, nomor VA, atau tagihan e-wallet */
 // hanya transaksi yang belum dibayar yang bisa ditutup; yang sudah dibayar ditolak Midtrans (412) dan tetap lunas
-export const expireMidtransPayment = async (serverKey: string, order_id: string): Promise<void> => {
-  await request('POST', `${order_id}/expire`, serverKey);
+export const expireMidtransPayment = async (account: MidtransAccount, order_id: string): Promise<void> => {
+  await request('POST', `${order_id}/expire`, account);
 };

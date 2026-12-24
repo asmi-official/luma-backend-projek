@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import sequelize from '../../databases';
 import {
+  activatePaymentGatewayService,
   createPaymentGatewayService,
   getPaymentGatewayService,
   updatePaymentGatewayService,
@@ -56,12 +57,23 @@ export const updatePaymentGateway = async (req: Request, res: Response): Promise
   }
 };
 
+export const activatePaymentGateway = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await sequelize.transaction((t) => activatePaymentGatewayService(req.body?.environment, req.user!, t));
+    sendSuccess(res, result, 'Mode Midtrans berhasil diganti');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
 export const deletePaymentGateway = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
     const { email, user_id, role } = req.user!;
 
-    await deletePaymentGatewayService({ user_id, role, email }, t);
+    const { environment } = req.query as { environment?: string };
+
+    await deletePaymentGatewayService(environment, { user_id, role, email }, t);
 
     await t.commit();
     sendSuccess(res, null, 'Koneksi Midtrans berhasil diputuskan');

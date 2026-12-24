@@ -35,7 +35,17 @@ const PRODUCTS_PER_PURCHASE = 3;
 /** Selain Tunai lewat gateway dengan kunci simulasi, jadi tidak pernah sampai ke Midtrans */
 const seedPaymentMethods = async ({ t, own }: SeedContext, allowed: string[] | null): Promise<string[]> => {
   const gateway = await PaymentGateway.create(
-    { ...own, provider: 'MIDTRANS', merchant_id: 'SANDBOX', client_key: 'SANDBOX', server_key: encrypt(SIMULATED_SERVER_KEY), is_connected: true },
+    {
+      ...own,
+      provider: 'MIDTRANS',
+      // bukan 'sandbox': pembayaran tes tidak memotong stok dan tidak masuk Dashboard, padahal itu yang mau dicoba developer
+      environment: 'production',
+      is_active: true,
+      merchant_id: 'SANDBOX',
+      client_key: 'SANDBOX',
+      server_key: encrypt(SIMULATED_SERVER_KEY),
+      is_connected: true,
+    },
     { transaction: t }
   );
   const params = await FlexParam.findAll({ where: { type_param: PAYMENT_METHOD_TYPE_PARAM }, order: [['created_at', 'ASC']], transaction: t });

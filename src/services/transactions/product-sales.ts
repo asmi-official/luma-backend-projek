@@ -18,7 +18,7 @@ export interface ProductSalesRow {
 const PAID_SALES = `
   SELECT i.product_id, i.quantity, i.quantity * i.price AS revenue, COALESCE(t.paid_at, t.created_at) AS sold_at
   FROM transactions t JOIN transaction_items i ON i.transaction_id = t.id
-  WHERE t.company_id = :company_id AND t.status = 'paid'
+  WHERE t.company_id = :company_id AND t.status = 'paid' AND NOT t.is_test
     AND t.created_at >= CAST(:from AS timestamptz) - INTERVAL '1 day'
     AND COALESCE(t.paid_at, t.created_at) >= :from AND COALESCE(t.paid_at, t.created_at) < :end`;
 

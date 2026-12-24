@@ -1,4 +1,4 @@
-import { createMidtransEwallet, createMidtransQris, createMidtransVa, VA_BANKS } from '../../clients/midtrans';
+import { createMidtransEwallet, createMidtransQris, createMidtransVa, VA_BANKS, type MidtransAccount } from '../../clients/midtrans';
 import { CASH_VALUE_PARAM, EWALLET_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM } from '../payment-methods/service';
 import { BadRequestError } from '../../utils/app-error';
 import type { PaymentChoice } from './validation';
@@ -15,7 +15,7 @@ export const assertPayableAmount = (payment: OnlinePayment, total: number): void
 };
 
 interface PaymentRequest {
-  serverKey: string;
+  account: MidtransAccount;
   transaction_no: string;
   total: number;
   callbackUrl: string | null;
@@ -25,17 +25,17 @@ interface PaymentRequest {
  * Meminta QR, nomor VA, atau tagihan e-wallet ke Midtrans.
  * `proof` disimpan di transaksi, `reply` dikirim ke client supaya pelanggan bisa membayar.
  */
-export const requestPayment = async (payment: OnlinePayment, { serverKey, transaction_no, total, callbackUrl }: PaymentRequest) => {
+export const requestPayment = async (payment: OnlinePayment, { account, transaction_no, total, callbackUrl }: PaymentRequest) => {
   switch (payment.method) {
     case QRIS_VALUE_PARAM:
-      return { proof: null, reply: { qris: await createMidtransQris(serverKey, transaction_no, total, callbackUrl) } };
+      return { proof: null, reply: { qris: await createMidtransQris(account, transaction_no, total, callbackUrl) } };
     case VA_VALUE_PARAM: {
       // nomor VA ikut disimpan, supaya masih bisa dilihat di Riwayat Transaksi selama belum dibayar
-      const { proof, ...va } = await createMidtransVa(serverKey, transaction_no, total, payment.bank, callbackUrl);
+      const { proof, ...va } = await createMidtransVa(account, transaction_no, total, payment.bank, callbackUrl);
       return { proof, reply: { va } };
     }
     case EWALLET_VALUE_PARAM: {
-      const { proof, ...ewallet } = await createMidtransEwallet(serverKey, transaction_no, total, payment.ewallet, payment.phone, callbackUrl);
+      const { proof, ...ewallet } = await createMidtransEwallet(account, transaction_no, total, payment.ewallet, payment.phone, callbackUrl);
       return { proof, reply: { ewallet } };
     }
   }

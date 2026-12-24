@@ -9,6 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { Sequelize } from 'sequelize';
 import { assertTestDatabase } from './test-database';
+import { decrypt } from '../src/utils/encryption';
 import { wibDate } from '../src/utils/time';
 
 const PORT = 4999;
@@ -47,7 +48,7 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
 });
 
-// pengganti Midtrans: hanya SERVER-KEY-TES yang diterima, status tiap order bisa diubah dari tes
+// pengganti Midtrans: hanya SERVER-KEY-TES (Production) dan SERVER-KEY-SANDBOX yang diterima, status tiap order bisa diubah dari tes
 const MIDTRANS_PORT = 4997;
 const qrisOrders = new Map<string, string>();
 let callbackOnExpire: (() => Promise<unknown>) | null = null;
@@ -80,7 +81,11 @@ const fakeMidtrans = http.createServer(async (req, res) => {
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   const send = (code: number, data: object = {}) =>
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status_code: String(code), ...data }));
-  if (req.headers.authorization !== `Basic ${Buffer.from('SERVER-KEY-TES:').toString('base64')}`) return void res.writeHead(401).end('{}');
+  // key Sandbox dan Production ditolak di tempat yang bukan asalnya
+  const isSandbox = req.url?.startsWith('/sandbox/');
+  const key = isSandbox ? 'SERVER-KEY-SANDBOX' : 'SERVER-KEY-TES';
+  if (req.headers.authorization !== `Basic ${Buffer.from(`${key}:`).toString('base64')}`) return void res.writeHead(401).end('{}');
+  if (isSandbox) req.url = req.url!.slice('/sandbox'.length);
 
   if (req.url === '/v2/charge') {
     const { order_id, gross_amount } = body.transaction_details;
@@ -135,7 +140,8 @@ const aiEnv = {
   LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
   LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
   FRONTEND_URL: 'https://app.luma.test/',
-  MIDTRANS_BASE_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
+  MIDTRANS_SANDBOX_URL: `http://127.0.0.1:${MIDTRANS_PORT}/sandbox`,
+  MIDTRANS_PRODUCTION_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
   PUBLIC_BASE_URL: 'https://api.luma.test/',
   MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
   NINEROUTER_URL: 'http://127.0.0.1:1/v1',
@@ -931,6 +937,64 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await lain.owner('POST', `/transactions/${transaction.id}/check-payment`)).status, 404);
   });
 
+  it('Midtrans Sandbox dan Production berdampingan, dan pembayaran tes tidak dihitung', async () => {
+    const { owner, pusat, kasir, produk, metode, stok } = await setupKasir('Sandbox');
+    const aktif = await metode('QRIS');
+    const nasi = await produk('Nasi', 10000, 5);
+    const sandbox = { environment: 'sandbox', merchant_id: 'M-TES', client_key: 'C-TES', server_key: 'SERVER-KEY-SANDBOX' };
+    const production = { environment: 'production', merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' };
+    const buat = async () => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.transaction;
+    };
+    const cek = async (id: string) => (await kasir('POST', `/transactions/${id}/check-payment`)).body.data;
+    const dipakai = async () => (await kasir('GET', '/payment-methods')).body.data[0].payment_gateway.environment;
+
+    // key dari mode lain ditolak, dan pesannya menyebut mode yang diminta
+    const tertukar = await owner('POST', '/payment-gateway', { ...sandbox, server_key: production.server_key });
+    assert.deepEqual([tertukar.status, /Sandbox/.test(tertukar.body.errors[0].message)], [400, true]);
+    assert.equal((await owner('POST', '/payment-gateway', { ...sandbox, environment: 'staging' })).status, 400);
+
+    assert.equal((await owner('POST', '/payment-gateway', sandbox)).body.data.is_active, true);
+    assert.equal((await owner('POST', '/payment-gateway', sandbox)).status, 409);
+    await aktif(true);
+    assert.equal(await dipakai(), 'sandbox');
+    const tes = await buat();
+    assert.equal(tes.is_test, true);
+
+    // menghubungkan Production tidak langsung menggantikan yang sedang dipakai
+    assert.equal((await owner('POST', '/payment-gateway', production)).body.data.is_active, false);
+    assert.equal(await dipakai(), 'sandbox');
+    assert.equal((await kasir('PUT', '/payment-gateway/active', { environment: 'production' })).status, 403);
+    assert.equal((await owner('PUT', '/payment-gateway/active', {})).status, 400);
+    assert.equal((await owner('PUT', '/payment-gateway/active', { environment: 'production' })).status, 200);
+    assert.equal(await dipakai(), 'production');
+    const status = (await owner('GET', '/payment-gateway')).body.data;
+    assert.deepEqual([status.merchant_id, status.gateways.length], ['M-ASLI', 2]);
+    assert.ok(!JSON.stringify(status).includes('SERVER-KEY'));
+
+    // QR tes yang masih menunggu tetap dicek ke Sandbox; lunasnya tidak menyentuh stok dan penjualan
+    qrisOrders.set(tes.transaction_no, 'settlement');
+    assert.deepEqual([(await cek(tes.id)).status, await stok(nasi)], ['paid', 5]);
+    const asli = await buat();
+    qrisOrders.set(asli.transaction_no, 'settlement');
+    assert.deepEqual([asli.is_test, (await cek(asli.id)).status, await stok(nasi)], [false, 'paid', 4]);
+
+    const riwayat = (await owner('GET', '/transactions')).body;
+    assert.deepEqual([riwayat.meta.total, riwayat.count_paid, riwayat.total_sales], [2, 1, 11000]);
+    const cabang = (await owner('GET', `/cabangs/${pusat}/summary`)).body.data;
+    assert.ok(!JSON.stringify(cabang).includes(tes.transaction_no));
+    assert.deepEqual((await owner('GET', '/notifications')).body.data.filter((row: any) => row.reference_id === tes.id), []);
+
+    // mode yang disebut saja yang diperbarui
+    assert.equal((await owner('PUT', '/payment-gateway', { environment: 'sandbox', merchant_id: 'M-BARU' })).body.data.merchant_id, 'M-BARU');
+    assert.equal((await owner('GET', '/payment-gateway')).body.data.merchant_id, 'M-ASLI');
+    assert.equal((await owner('DELETE', '/payment-gateway?environment=sandbox')).status, 200);
+    assert.equal((await owner('DELETE', '/payment-gateway?environment=sandbox')).status, 404);
+    assert.equal((await owner('GET', '/payment-gateway')).body.data.gateways.length, 1);
+  });
+
   it('callback Midtrans menyelesaikan QRIS, dan callback palsu tidak', async () => {
     const { owner, kasir, produk, metode, stok } = await setupKasir('Callback');
     const aktif = await metode('QRIS');
@@ -1086,7 +1150,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // worker berjalan tiap menit di server; di sini servicenya dipanggil langsung setelah waktunya dimundurkan
     const { default: db } = await import('../src/databases');
     await db.query(`UPDATE transactions SET created_at = now() - interval '5 minutes' WHERE status = 'pending'`);
-    process.env.MIDTRANS_BASE_URL = aiEnv.MIDTRANS_BASE_URL;
+    process.env.MIDTRANS_SANDBOX_URL = aiEnv.MIDTRANS_SANDBOX_URL;
+    process.env.MIDTRANS_PRODUCTION_URL = aiEnv.MIDTRANS_PRODUCTION_URL;
     process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
     const { syncPendingPaymentsService } = await import('../src/services/transactions/service');
     await syncPendingPaymentsService();
@@ -2123,7 +2188,8 @@ describe('API integrasi', () => {
       assert.equal(res.status, 201, JSON.stringify(res.body));
       return res.body.data;
     };
-    for (let nomor = 1; nomor <= 25; nomor++) await produk(`Menu ${nomor}`, makanan);
+    const menu: any[] = [];
+    for (let nomor = 1; nomor <= 25; nomor++) menu.push(await produk(`Menu ${nomor}`, makanan));
     await produk('Es Jeruk', minuman);
     await produk('Hampir Habis', makanan, { stock: 2 });
     const berbahan = await produk('Nasi Rahasia', makanan);
@@ -2135,7 +2201,10 @@ describe('API integrasi', () => {
     const gram = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'gram').id;
     const stok = await owner('POST', '/inventories/batches', { company_id: pusat, name: 'Beras', unit_id: gram, stock: 900, notes: 'dari Bu Sari', items: [{ product_id: berbahan.id, quantity: 150, unit_id: gram }] });
     assert.equal(stok.status, 201, JSON.stringify(stok.body));
-    await owner('POST', '/payment-gateway', { merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' });
+    for (const kunci of [
+      { environment: 'production', merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' },
+      { environment: 'sandbox', merchant_id: 'M-TES', client_key: 'C-TES', server_key: 'SERVER-KEY-SANDBOX' },
+    ]) assert.equal((await owner('POST', '/payment-gateway', kunci)).status, 201);
     const db = openDatabase();
     const fotoId = crypto.randomUUID();
     await db.query(`UPDATE products SET photo_id = :fotoId, photo_url = 'https://contoh.test/nasi.png' WHERE id = :id`, { replacements: { fotoId, id: berbahan.id } });
@@ -2144,6 +2213,19 @@ describe('API integrasi', () => {
        SELECT gen_random_uuid(), owner_id, 'Sari Asli', 'sari.asli@example.com', '081299998888', 'EMP-ASLI', 'Barista', true, id, 'tes', 'tes', now(), now() FROM companies WHERE id = :pusat`,
       { replacements: { pusat } }
     );
+
+    // Menu 25 paling banyak terjual, tetapi hanya lewat pembayaran tes
+    const tunai = await owner('POST', '/payment-methods', { key_payment_param_id: await createMaster('PAYMENT_METHODS', 'TUNAI'), active: true });
+    assert.equal(tunai.status, 201, JSON.stringify(tunai.body));
+    const jual = async (items: { product_id: string; quantity: number }[]): Promise<string> => {
+      const total = items.reduce((sum, item) => sum + item.quantity * 22000, 0);
+      const res = await owner('POST', '/transactions', { company_id: pusat, payment_method: 'TUNAI', total, items });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.transaction.id;
+    };
+    await jual(menu.slice(0, 24).map(({ id }) => ({ product_id: id, quantity: 1 })));
+    const tes = await jual([{ product_id: menu[24].id, quantity: 9 }]);
+    await db.query('UPDATE transactions SET is_test = true WHERE id = :tes', { replacements: { tes } });
 
     const { key } = await createKey(ALL, { test: true });
     const uji = withKey(key);
@@ -2158,6 +2240,7 @@ describe('API integrasi', () => {
     // sebagian saja, tetapi tiap kasusnya terwakili
     assert.equal(salinan.length, 20);
     for (const name of ['Es Jeruk', 'Hampir Habis', 'Nasi Rahasia']) assert.ok(salinan.some((row) => row.name === name), name);
+    assert.ok(!salinan.some((row) => row.name === 'Menu 25'));
     assert.deepEqual((await ambil('/flex-params/type/CATEGORY_OWNER')).map((row: any) => row.value_param).sort(), ['Makanan', 'Minuman']);
     assert.deepEqual((await ambil('/promos')).map((row: any) => row.name), ['Promo Akhir Tahun']);
     const [bahan] = await ambil('/inventories/batches');
@@ -2167,8 +2250,18 @@ describe('API integrasi', () => {
     assert.notEqual(nasi.id, berbahan.id);
     assert.ok(salinan.every((row) => Number(row.cost_price) === 12000));
     const isi = JSON.stringify([salinan, await ambil('/karyawan'), await ambil('/payment-methods'), await ambil('/inventories/batches'), await ambil('/purchases')]);
-    for (const rahasia of ['Sari Asli', 'sari.asli', '081299998888', 'EMP-ASLI', 'M-ASLI', 'C-ASLI', 'Bu Sari', fotoId, pusat, kosong]) assert.ok(!isi.includes(rahasia), rahasia);
+    for (const rahasia of ['Sari Asli', 'sari.asli', '081299998888', 'EMP-ASLI', 'M-ASLI', 'C-ASLI', 'M-TES', 'C-TES', 'Bu Sari', fotoId, pusat, kosong]) assert.ok(!isi.includes(rahasia), rahasia);
     assert.deepEqual((await ambil('/karyawan')).map((row: any) => row.role), ['Barista']);
+    // tidak satu pun kunci Midtrans ikut, baik Sandbox maupun Production
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const [gateways] = await db.query(
+      `SELECT environment, is_active, merchant_id, client_key, server_key FROM payment_gateways WHERE owner_id = (SELECT owner_id FROM companies WHERE id = :id)`,
+      { replacements: { id: nasi.company_id } }
+    );
+    assert.deepEqual(
+      (gateways as any[]).map((row) => ({ ...row, server_key: decrypt(row.server_key) })),
+      [{ environment: 'production', is_active: true, merchant_id: 'SANDBOX', client_key: 'SANDBOX', server_key: 'LUMA-SANDBOX' }]
+    );
 
     // mengubah dan menghapus salinan tidak menyentuh usaha aslinya
     assert.equal(nasi.photo_url, 'https://contoh.test/nasi.png');

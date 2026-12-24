@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { col, fn, type Order, type Transaction } from 'sequelize';
+import { col, fn, literal, Op, type Order, type Transaction } from 'sequelize';
 import Company from '../company/model';
 import FlexParam from '../flex-params/model';
 import Inventory from '../inventory/model';
@@ -35,9 +35,10 @@ const renumber = (rows: { id: string }[]) => {
 
 const COMPANY_ORDER: Order = [['company_cabang', 'ASC'], ['created_at', 'ASC']];
 
+/** Penjualan percobaan lewat Midtrans Sandbox tidak menunjukkan produk mana yang laku */
 const countSold = async (owner_id: string, transaction: Transaction): Promise<Map<string, number>> => {
   const rows = (await TransactionItem.findAll({
-    where: { owner_id },
+    where: { owner_id, transaction_id: { [Op.notIn]: literal('(SELECT id FROM transactions WHERE owner_id = "TransactionItem"."owner_id" AND is_test)') } },
     attributes: ['product_id', [fn('SUM', col('quantity')), 'sold']],
     group: ['product_id'],
     raw: true,
