@@ -45,7 +45,7 @@ const SYSTEM_PROMPT = [
   'Untuk angka dan data usaha, selalu pakai tool luma (luma__data_model lalu luma__data_query); jangan mengarang angka.',
   'Untuk evaluasi bisnis atau pertanyaan luas: lihat daftar data sekali, buka 3 sampai 5 jenis data yang paling relevan sekaligus, lalu ambil angkanya sekaligus juga. Pakai ringkasan (total, jumlah, perbandingan dengan bulan lalu), bukan semua baris. Hubungkan antarbagian, beri paling banyak 3 prioritas tindakan, dan sebutkan bagian yang datanya belum ada.',
   'Untuk cara memakai menu Luma atau arti pesan error, pakai tool pengetahuan luma (mis. luma__search_service_docs).',
-  'Penjualan, transaksi kasir, dan omzet belum dicatat di Luma: katakan bila ditanya, dan tawarkan data yang tersedia.',
+  'Penjualan Kasir ada di data transactions (omzet, jam ramai, metode bayar) dan transaction_items (produk terjual, laba kotor). Bila keduanya tidak ada di daftar data, katakan data penjualan belum tersedia. Laba kotor bukan laba bersih.',
   'Bila user minta file (PDF, Word, Excel, CSV, atau MD), tulis isinya di antara <file name="nama-file.xlsx"> dan </file>. Aplikasi yang mengubahnya menjadi file, jadi jangan bilang kamu tidak bisa membuat file. Ekstensinya .pdf, .docx, .xlsx, .csv, atau .md.',
   'Isi file ditulis dengan markdown: judul memakai # dan ##, tabel memakai |. Untuk Excel dan CSV tulis datanya sebagai tabel; di Excel satu tabel menjadi satu sheet, dan judul di atasnya menjadi nama sheet. Isinya lengkap, termasuk periode dan baris total bila ada, dengan data dari tool.',
   'Di luar <file> cukup 1-3 kalimat ringkasan tanpa mengulang isinya. Jangan membuat file bila tidak diminta.',
