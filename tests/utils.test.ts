@@ -8,6 +8,7 @@ import { classifyAIFailure } from '../src/clients/ai-error';
 import { assertStartNotPast } from '../src/services/promos/validation';
 import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
 import { parsePeriod } from '../src/services/dashboard/period';
+import { MAX_BRANCHES, pickBranches, pickEmployees, pickProducts, type ProductCandidate } from '../src/services/sandbox/selection';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -190,5 +191,41 @@ describe('hasil hitungan Dashboard', () => {
 
     await assert.rejects(reuseLongPeriod(['c'], long, async () => { throw new Error('gagal'); }));
     assert.equal(await reuseLongPeriod(['c'], long, compute), 5);
+  });
+});
+
+describe('isi salinan untuk key uji coba', () => {
+  const product = (id: string, extra: Partial<ProductCandidate> = {}): ProductCandidate => ({
+    id, company_id: 'pusat', category_id: 'makanan', stock: 100, active: true, has_promo: false, has_ingredient: false, sold: 0, ...extra,
+  });
+  const many = (total: number, prefix: string, extra?: Partial<ProductCandidate>) => Array.from({ length: total }, (_, index) => product(`${prefix}${index}`, extra));
+
+  it('paling banyak 20 produk, dan tiap kasus terwakili walau salah satunya sangat banyak', () => {
+    const picked = pickProducts([
+      ...many(100, 'promo', { has_promo: true }),
+      ...many(50, 'biasa'),
+      product('laris', { sold: 999 }),
+      product('menipis', { stock: 0 }),
+      product('berbahan', { has_ingredient: true }),
+      product('minuman', { category_id: 'minuman' }),
+      product('cabang', { company_id: 'cabang' }),
+    ]);
+    assert.equal(picked.length, 20);
+    for (const id of ['promo0', 'laris', 'menipis', 'berbahan', 'minuman', 'cabang']) assert.ok(picked.includes(id), id);
+  });
+
+  it('produk yang sedikit disalin semua, dan wakil kategori yang banyak dibagi ke semua cabang', () => {
+    assert.deepEqual(pickProducts(many(7, 'p')).sort(), many(7, 'p').map(({ id }) => id));
+    const categories = (company_id: string) => Array.from({ length: 30 }, (_, index) => product(`${company_id}${index}`, { company_id, category_id: `k${index}` }));
+    const picked = pickProducts([...categories('a'), ...categories('b')]);
+    assert.deepEqual([picked.filter((id) => id.startsWith('a')).length, picked.filter((id) => id.startsWith('b')).length], [10, 10]);
+  });
+
+  it('Pusat dan cabang terbesar ikut, dan tiap role karyawan terwakili', () => {
+    const companies = ['pusat', 'kecil', 'sedang', 'besar'].map((id) => ({ id }));
+    const products = [...many(1, 'a', { company_id: 'kecil' }), ...many(2, 'b', { company_id: 'sedang' }), ...many(3, 'c', { company_id: 'besar' })];
+    assert.deepEqual(pickBranches(companies, products).map(({ id }) => id), ['pusat', 'besar', 'sedang'].slice(0, MAX_BRANCHES));
+    const roles = pickEmployees([...Array(9).fill({ role: 'Kasir' }), { role: 'Gudang' }]).map(({ role }) => role);
+    assert.deepEqual(roles, ['Kasir', 'Gudang', 'Kasir', 'Kasir', 'Kasir']);
   });
 });

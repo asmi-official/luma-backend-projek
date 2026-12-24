@@ -158,7 +158,7 @@ const register = async (name: string) => {
   const account = {
     full_name: name,
     email: `${unique}@example.com`,
-    phone: `08${Math.floor(Math.random() * 1e10)}`,
+    phone: `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`,
     username: unique,
     password: 'Rahasia123!',
     role: 'Owner',
@@ -1501,7 +1501,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const { id: ownerId } = (await owner('GET', '/users/profile')).body.data;
     const akun = (name: string) => {
       const unique = `${name}${Date.now()}`;
-      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: `08${Math.floor(Math.random() * 1e10)}`, password: 'Rahasia123!', role: 'Kasir', agree: true };
+      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`, password: 'Rahasia123!', role: 'Kasir', agree: true };
     };
 
     const dibuat = await owner('POST', '/users', { ...akun('kasir'), company_id: pusat, header_id: lainId });
@@ -2048,13 +2048,12 @@ describe('API integrasi', () => {
     assert.ok(Number((await luar('GET', '/products')).headers.get('retry-after')) > 0);
   });
 
-  it('key uji coba hanya membuka usaha contoh, pembayarannya simulasi, dan datanya bisa dikembalikan', async () => {
+  it('key uji coba hanya membuka usaha contoh, pembayarannya simulasi, dan datanya bisa disalin ulang', async () => {
     const { owner, createKey } = await setup('ApiSandbox');
     // master ini bisa sudah dibuat tes lain; yang belum ada tidak membuat usaha contoh gagal
     for (const name of ['TUNAI', 'QRIS', 'VA', 'E-WALLET']) await createMaster('PAYMENT_METHODS', name);
-    const kategori = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Asli' })).body.data.id;
-    await owner('POST', '/products', { name: 'Produk Asli', category: 'Asli', category_id: kategori, unit: 'pcs', cost_price: 1, sell_price: 2, stock: 1 });
 
+    // usaha ini belum punya produk, jadi isinya data karangan
     const [created, kedua] = await Promise.all([createKey(ALL, { test: true }), createKey(ALL, { test: true })]);
     assert.match(created.key, /^luma_test_[\w-]{43}$/);
     assert.equal((await owner('GET', '/api-keys')).body.data.keys[0].access.test, true);
@@ -2070,8 +2069,7 @@ describe('API integrasi', () => {
       assert.ok(res.body.data.length > 0, route);
     }
     const produk = (await uji('GET', '/products?limit=100')).body.data;
-    assert.ok(produk.every((row: any) => row.name !== 'Produk Asli'));
-    assert.deepEqual((await owner('GET', '/products')).body.data.map((row: any) => row.name), ['Produk Asli']);
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
     assert.equal((await owner('GET', '/transactions')).body.data.length, 0);
     assert.ok((await uji('GET', '/dashboard')).body.data.totals.sales.value > 0);
 
@@ -2105,10 +2103,82 @@ describe('API integrasi', () => {
     assert.equal(reset.status, 200, JSON.stringify(reset.body));
     assert.equal((await uji('GET', '/transactions')).body.meta.total, 60);
     assert.equal((await uji('GET', '/products?limit=100')).body.data.find((row: any) => row.name === 'Es Teh Lemon').stock, teh.stock);
-    assert.deepEqual((await owner('GET', '/products')).body.data.map((row: any) => row.name), ['Produk Asli']);
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
 
     assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: 'ya' })).status, 400);
     assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: true, branch_ids: [cabang[0].id] })).status, 400);
     assert.equal((await withKey(kedua.key)('GET', '/companies')).status, 403);
+  });
+
+  it('usaha contoh menyalin sebagian usaha asli tanpa data rahasianya', async () => {
+    const { owner, createKey } = await setup('ApiSalinan');
+    const pusat = (await owner('GET', '/cabangs')).body.data[0].id;
+    const kategori = async (value_param: string) => (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param })).body.data.id;
+    const [makanan, minuman, kosong] = [await kategori('Makanan'), await kategori('Minuman'), await kategori('Tidak Dipakai')];
+    const produk = async (name: string, category_id: string, extra: object = {}): Promise<any> => {
+      const res = await owner('POST', '/products', { name, category: 'x', category_id, unit: 'porsi', cost_price: 7777, sell_price: 20000, stock: 50, ...extra });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    for (let nomor = 1; nomor <= 25; nomor++) await produk(`Menu ${nomor}`, makanan);
+    await produk('Es Jeruk', minuman);
+    await produk('Hampir Habis', makanan, { stock: 2 });
+    const berbahan = await produk('Nasi Rahasia', makanan);
+
+    const promo = await owner('POST', '/promos', {
+      name: 'Promo Akhir Tahun', discount_type: 'percentage', discount_value: 10, start_date: wibDate(new Date()), end_date: '2099-12-31', status: 'Aktif', company_id: pusat, products: [{ id: berbahan.id }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+    const gram = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'gram').id;
+    const stok = await owner('POST', '/inventories/batches', { company_id: pusat, name: 'Beras', unit_id: gram, stock: 900, notes: 'dari Bu Sari', items: [{ product_id: berbahan.id, quantity: 150, unit_id: gram }] });
+    assert.equal(stok.status, 201, JSON.stringify(stok.body));
+    await owner('POST', '/payment-gateway', { merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' });
+    const db = openDatabase();
+    const fotoId = crypto.randomUUID();
+    await db.query(`UPDATE products SET photo_id = :fotoId, photo_url = 'https://contoh.test/nasi.png' WHERE id = :id`, { replacements: { fotoId, id: berbahan.id } });
+    await db.query(
+      `INSERT INTO karyawans (id, owner_id, name, email, phone, employee_id, role, active, branch_id, created_by, updated_by, created_at, updated_at)
+       SELECT gen_random_uuid(), owner_id, 'Sari Asli', 'sari.asli@example.com', '081299998888', 'EMP-ASLI', 'Barista', true, id, 'tes', 'tes', now(), now() FROM companies WHERE id = :pusat`,
+      { replacements: { pusat } }
+    );
+
+    const { key } = await createKey(ALL, { test: true });
+    const uji = withKey(key);
+    const ambil = async (route: string) => {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    const salinan: any[] = await ambil('/products?limit=100');
+    const nasi = salinan.find((row) => row.name === 'Nasi Rahasia');
+
+    // sebagian saja, tetapi tiap kasusnya terwakili
+    assert.equal(salinan.length, 20);
+    for (const name of ['Es Jeruk', 'Hampir Habis', 'Nasi Rahasia']) assert.ok(salinan.some((row) => row.name === name), name);
+    assert.deepEqual((await ambil('/flex-params/type/CATEGORY_OWNER')).map((row: any) => row.value_param).sort(), ['Makanan', 'Minuman']);
+    assert.deepEqual((await ambil('/promos')).map((row: any) => row.name), ['Promo Akhir Tahun']);
+    const [bahan] = await ambil('/inventories/batches');
+    assert.deepEqual([bahan.name, Number(bahan.stock), bahan.items[0].product.id], ['Beras', 900, nasi.id]);
+
+    // id baru, dan semua yang rahasia tidak ikut
+    assert.notEqual(nasi.id, berbahan.id);
+    assert.ok(salinan.every((row) => Number(row.cost_price) === 12000));
+    const isi = JSON.stringify([salinan, await ambil('/karyawan'), await ambil('/payment-methods'), await ambil('/inventories/batches'), await ambil('/purchases')]);
+    for (const rahasia of ['Sari Asli', 'sari.asli', '081299998888', 'EMP-ASLI', 'M-ASLI', 'C-ASLI', 'Bu Sari', fotoId, pusat, kosong]) assert.ok(!isi.includes(rahasia), rahasia);
+    assert.deepEqual((await ambil('/karyawan')).map((row: any) => row.role), ['Barista']);
+
+    // mengubah dan menghapus salinan tidak menyentuh usaha aslinya
+    assert.equal(nasi.photo_url, 'https://contoh.test/nasi.png');
+    assert.equal((await uji('DELETE', `/products/${nasi.id}`)).status, 200);
+    const asli = (await owner('GET', `/products/${berbahan.id}`)).body.data;
+    assert.deepEqual([asli.name, asli.stock, asli.photo_url], ['Nasi Rahasia', 50, 'https://contoh.test/nasi.png']);
+
+    // salin ulang mengambil keadaan terbaru
+    await db.query(`UPDATE products SET name = 'Nasi Baru' WHERE id = :id`, { replacements: { id: berbahan.id } });
+    await db.close();
+    assert.equal((await owner('POST', '/api-keys/sandbox/reset')).status, 200);
+    const terbaru: string[] = (await ambil('/products?limit=100')).map((row: any) => row.name);
+    assert.ok(terbaru.includes('Nasi Baru') && !terbaru.includes('Nasi Rahasia'));
+    assert.equal((await owner('GET', '/products')).body.meta.total, 28);
   });
 });

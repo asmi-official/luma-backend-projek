@@ -80,7 +80,7 @@ luma-backend-projek/
 │       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
 │       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
-│       ├── sandbox/                    # Usaha contoh untuk key uji coba API integrasi
+│       ├── sandbox/                    # Salinan sebagian usaha untuk key uji coba API integrasi
 │       ├── api-keys/                   # API integrasi: x-api-key untuk aplikasi luar (tabelnya mcp_connections)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
@@ -644,7 +644,8 @@ Owner membuat key di halaman Profil supaya aplikasi luar (aplikasi khusus milik 
 - `access` di tabel itu berisi `modules` (`read` atau `write` per data) dan `branch_ids` (null = semua cabang).
 - Data yang bisa dibuka terdaftar di `api-keys/modules.ts`. **Route yang tidak didaftarkan selalu ditolak (403)**: login dan profil, role, pembuatan key, kunci Midtrans, AI Connect, Chat AI, dokumen lepas, notifikasi, dan bantuan. Metode Pembayaran, Cabang & Dashboard, dan Karyawan hanya bisa dibaca.
 - Key diperlakukan seperti karyawan: aturan `requireMenu` dan cabang tetap berlaku, dan key tidak pernah dianggap Owner. Karena itu controller mengirim `req.user!` apa adanya ke service.
-- **Key uji coba** (`test: true`, berawalan `luma_test_`) hanya membuka usaha contoh, satu untuk tiap Owner (`services/sandbox`). Datanya di tabel yang sama dengan `owner_id` hasil hitungan dari Owner aslinya (`sandboxOwnerId`), tanpa akun login. Pembayaran memakai `clients/midtrans-simulator.ts` dan lunas saat `check-payment` dipanggil; AI dan sosial media tidak tersambung. Model baru yang punya `owner_id` otomatis ikut terhapus saat datanya dikembalikan.
+- **Key uji coba** (`test: true`, berawalan `luma_test_`) hanya membuka usaha contoh, satu untuk tiap Owner (`services/sandbox`). Datanya di tabel yang sama dengan `owner_id` hasil hitungan dari Owner aslinya (`sandboxOwnerId`), tanpa akun login. Pembayaran memakai `clients/midtrans-simulator.ts` dan lunas saat `check-payment` dipanggil; AI dan sosial media tidak tersambung. Model baru yang punya `owner_id` otomatis ikut terhapus saat datanya disalin ulang.
+- **Isi usaha contoh** adalah salinan sebagian usaha asli dengan id baru: paling banyak 3 cabang, 20 produk, dan 5 karyawan (`sandbox/selection.ts`). Produknya dipilih supaya tiap kategori, promo, stok menipis, produk berbahan, dan produk terlaris terwakili; kategori, promo, dan bahan ikut hanya kalau dipakai produk itu. Harga modal, data pribadi karyawan, penjualan, dan belanja diganti data karangan. Kunci Midtrans, akun sosial media, dan key tidak pernah disalin. Usaha yang belum punya produk mendapat data karangan (`sandbox/sample-data.ts`).
 - Batasnya 120 permintaan per menit per key; lebih dari itu **429** dengan header `Retry-After`. Perubahannya tercatat sebagai `API: <nama key>` di `created_by` dan `updated_by`.
 
 | Method | Endpoint | Fungsi |
@@ -652,7 +653,7 @@ Owner membuat key di halaman Profil supaya aplikasi luar (aplikasi khusus milik 
 | GET | `/api/api-keys` | `keys` milik usaha ini, `modules` yang bisa dipilih, dan `requests_per_minute`. Khusus Owner, begitu juga yang di bawah |
 | POST | `/api/api-keys` | Buat key `{ "name", "modules": { "products": "read", "transactions": "write" }, "branch_ids"?, "expires_in_days"?, "test"? }`. Key utuh hanya ada di respons ini |
 | DELETE | `/api/api-keys/:id` | Cabut key, langsung berlaku |
-| POST | `/api/api-keys/sandbox/reset` | Mengembalikan usaha contoh milik Owner ini seperti semula |
+| POST | `/api/api-keys/sandbox/reset` | Menyalin ulang usaha contoh dari usaha asli yang terbaru. Perubahan lewat key uji coba hilang dan id-nya berganti |
 
 ## Akun Sosial Media (`/api/marketing-social-accounts`)
 

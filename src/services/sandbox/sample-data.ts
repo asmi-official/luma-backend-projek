@@ -34,20 +34,4 @@ export const INVENTORIES = [
   { name: 'Susu Segar', unit: 'liter', stock: 20, remaining_stock: 12, used_by: { product: 'Kopi Susu Gula Aren', quantity: 150, unit: 'ml' } },
 ];
 
-export const PURCHASES = [
-  {
-    supplier_name: 'Pemasok Contoh', note: 'Belanja bahan', days_ago: 6,
-    items: [
-      { item_name: 'Biji Kopi', quantity: 10, unit: 'kg', unit_price: 120000 },
-      { item_name: 'Susu Segar', quantity: 20, unit: 'liter', unit_price: 18000 },
-    ],
-  },
-  { supplier_name: 'Toko Kemasan Contoh', note: null, days_ago: 2, items: [{ item_name: 'Gelas Plastik', quantity: 5, unit: 'pak', unit_price: 35000 }] },
-];
-
-export const EMPLOYEES = [
-  { name: 'Rina Contoh', email: 'rina@example.com', phone: '081200000011', role: 'Kasir' },
-  { name: 'Budi Contoh', email: 'budi@example.com', phone: '081200000012', role: 'Kasir' },
-];
-
-export const SALES_PER_BRANCH = 30;
+export const ROLES = ['Kasir', 'Kasir'];

@@ -7,8 +7,8 @@ import { deleteBusinessData, lockBusiness } from './repository';
 import { seedSandbox } from './seed';
 
 /**
- * Usaha contoh untuk key uji coba API integrasi, satu untuk tiap Owner. Datanya ada di tabel yang sama dengan usaha
- * lain dan dipisahkan oleh owner_id, jadi API-nya berperilaku persis seperti yang asli.
+ * Usaha contoh untuk key uji coba API integrasi, satu untuk tiap Owner: salinan sebagian usaha aslinya. Datanya ada di
+ * tabel yang sama dengan usaha lain dan dipisahkan oleh owner_id, jadi API-nya berperilaku persis seperti yang asli.
  *
  * owner_id-nya dihitung dari Owner aslinya, tanpa baris di users: tidak perlu kolom penghubung, dan tidak ada akun
  * yang bisa dipakai login.
@@ -28,7 +28,7 @@ const withSandbox = (owner_id: string, run: (sandbox_id: string, t: Transaction)
 
 export const ensureSandboxService = (owner_id: string): Promise<void> =>
   withSandbox(owner_id, async (sandbox_id, t) => {
-    if (!(await findPusatByOwner(sandbox_id, t))) await seedSandbox(sandbox_id, t);
+    if (!(await findPusatByOwner(sandbox_id, t))) await seedSandbox(sandbox_id, owner_id, t);
   });
 
 /** Menerima Owner aslinya, bukan id usaha contohnya, supaya data usaha sungguhan tidak mungkin ikut terhapus */
@@ -36,5 +36,5 @@ export const resetSandboxService = (owner_id: string): Promise<void> =>
   withSandbox(owner_id, async (sandbox_id, t) => {
     await deleteBusinessData(sandbox_id, t);
     await purgeUploadsService(sandbox_id, t);
-    await seedSandbox(sandbox_id, t);
+    await seedSandbox(sandbox_id, owner_id, t);
   });

@@ -32,7 +32,7 @@ export const deleteApiKey = async (req: Request, res: Response): Promise<void> =
 export const resetApiSandbox = async (req: Request, res: Response): Promise<void> => {
   try {
     await resetApiSandboxService(req.user!);
-    sendSuccess(res, null, 'Data contoh berhasil dikembalikan seperti semula');
+    sendSuccess(res, null, 'Data uji coba berhasil disalin ulang');
   } catch (err) {
     handleError(err, res);
   }
