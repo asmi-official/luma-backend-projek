@@ -395,10 +395,11 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
 | GET | `/:id` | Detail |
 | POST | `/:id/check-payment` | Cocokkan QRIS yang belum lunas dengan Midtrans |
+| POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
 | POST | `/:id/cancel-payment` | Tutup QR yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
 
 - Harga, promo, PPN, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
-- Tunai langsung `paid`. QRIS `pending` sejak QR dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
+- Tunai langsung `paid`. QRIS `pending` sejak QR dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap QR jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
 - Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
 - `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
 - Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration

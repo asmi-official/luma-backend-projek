@@ -5,6 +5,7 @@ import {
   createTransactionService,
   getAllTransactionsService,
   getTransactionByIdService,
+  midtransCallbackService,
 } from './service';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
@@ -58,6 +59,16 @@ export const checkPayment = async (req: Request, res: Response): Promise<void> =
   try {
     sendSuccess(res, await checkPaymentService(req.params['id'] as string, req.user!), 'Status pembayaran diperbarui');
   } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const midtransCallback = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await midtransCallbackService(req.params['id'] as string);
+    sendSuccess(res, null, 'Callback diterima');
+  } catch (err) {
+    // Midtrans mengirim ulang kalau balasannya bukan 2xx
     handleError(err, res);
   }
 };

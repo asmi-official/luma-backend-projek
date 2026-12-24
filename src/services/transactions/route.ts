@@ -1,11 +1,14 @@
 import { Router } from 'express';
-import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById } from './controller';
+import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById, midtransCallback } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 const kasir = requireMenu({ write: ['Kasir'] });
 const history = requireMenu({ write: ['Kasir', 'Riwayat Transaksi'] });
+
+// dipanggil server Midtrans, jadi tanpa login
+router.post('/:id/midtrans-callback', midtransCallback);
 
 router.use(authenticate);
 

@@ -96,6 +96,12 @@ export const lockTransaction = async (id: string, t: Transaction) =>
 export const updateTransaction = async (id: string, data: Partial<TransactionAttributes>, t: Transaction) =>
   SalesTransaction.update(data, { where: { id }, transaction: t });
 
+export const markPendingTransaction = async (id: string, status_note: string) =>
+  SalesTransaction.update({ status_note }, { where: { id, status: 'pending' } });
+
+export const findPendingTransaction = async (id: string) =>
+  SalesTransaction.findOne({ where: { id, status: 'pending' }, attributes: ['id', 'transaction_no', 'owner_id'] });
+
 /** Yang masih menunggu pembayaran, terbaru dulu */
 export const findPendingTransactions = async (from: Date, until: Date, limit: number) =>
   SalesTransaction.findAll({
