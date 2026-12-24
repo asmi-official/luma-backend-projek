@@ -25,6 +25,10 @@ export const findFlexParamById = async (id: string, t?: Transaction) => {
   return FlexParam.findByPk(id, { transaction: t });
 };
 
+export const findVisibleFlexParam = async (id: string, visible: WhereOptions, t?: Transaction) => {
+  return FlexParam.findOne({ where: { [Op.and]: [{ id }, visible] }, transaction: t });
+};
+
 export const findFlexParamsByIds = async (ids: string[], t?: Transaction) => {
   return FlexParam.findAll({ where: { id: ids }, transaction: t });
 };

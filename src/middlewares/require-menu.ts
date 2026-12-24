@@ -2,23 +2,14 @@ import type { NextFunction, Request, Response } from 'express';
 import { getAllowedMenus } from '../services/access/service';
 import { ForbiddenError, handleError } from '../utils/app-error';
 
+export { MARKETING_MENUS } from '../services/access/menus';
+
 type MenuRule = {
   /** Menu yang boleh membaca (GET). 'any' = semua akun usaha ini, untuk data yang dipakai banyak halaman. Bawaan: sama dengan write */
   read?: string[] | 'any';
   /** Menu yang boleh membuat, mengubah, dan menghapus */
   write: string[];
 };
-
-export const MARKETING_MENUS = [
-  'Brief & Aset',
-  'Pustaka Aset',
-  'Konten',
-  'Kategori Konten',
-  'Jadwal Tayang',
-  'Evaluasi',
-  'Iklan',
-  'Akun Sosial Media',
-];
 
 /** Dipasang setelah authenticate. Owner selalu lolos; karyawan harus punya salah satu menunya lewat role. */
 export const requireMenu =

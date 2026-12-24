@@ -1,15 +1,23 @@
-import { Op } from 'sequelize';
-import McpConnection, { McpConnectionCreationAttributes } from './model';
+import { Op, type Order } from 'sequelize';
+import McpConnection, { McpConnectionCreationAttributes, McpConnectionType } from './model';
 
 const LAST_USED_STEP_MS = 60_000;
 
 const notExpired = () => ({ expires_at: { [Op.or]: [{ [Op.is]: null }, { [Op.gt]: new Date() }] } });
 
-export const findConnectionsByOwner = (owner_id: string) =>
-  McpConnection.findAll({ where: { owner_id, ...notExpired() }, order: [['created_at', 'DESC'], ['id', 'DESC']] });
+const NEWEST_FIRST: Order = [['created_at', 'DESC'], ['id', 'DESC']];
 
-export const findConnectionByKeyHash = (secret_hash: string) =>
-  McpConnection.findOne({ where: { type: 'key', secret_hash, ...notExpired() } });
+export const MCP_TYPES: McpConnectionType[] = ['key', 'login'];
+
+export const findMcpConnectionsByOwner = (owner_id: string) =>
+  McpConnection.findAll({ where: { owner_id, type: MCP_TYPES, ...notExpired() }, order: NEWEST_FIRST });
+
+/** Yang kedaluwarsa ikut, supaya Owner tahu kenapa aplikasinya berhenti */
+export const findApiKeysByOwner = (owner_id: string) =>
+  McpConnection.findAll({ where: { owner_id, type: 'api' }, order: NEWEST_FIRST });
+
+export const findConnectionByKeyHash = (secret_hash: string, type: 'key' | 'api') =>
+  McpConnection.findOne({ where: { type, secret_hash, ...notExpired() } });
 
 export const findLoginConnection = (id: string) =>
   McpConnection.findOne({ where: { type: 'login', id, ...notExpired() } });
@@ -35,11 +43,11 @@ export const touchConnection = async (connection: McpConnection): Promise<void> 
   await McpConnection.update({ last_used_at: new Date() }, { where: { id: connection.id }, silent: true });
 };
 
-export const deleteConnection = async (id: string, owner_id: string, deleted_by: string): Promise<boolean> => {
-  await McpConnection.update({ deleted_by }, { where: { id, owner_id } });
-  return (await McpConnection.destroy({ where: { id, owner_id } })) > 0;
+export const deleteConnection = async (id: string, owner_id: string, deleted_by: string, type: McpConnectionType[]): Promise<boolean> => {
+  await McpConnection.update({ deleted_by }, { where: { id, owner_id, type } });
+  return (await McpConnection.destroy({ where: { id, owner_id, type } })) > 0;
 };
 
 /** Login yang tidak pernah diselesaikan atau sudah lama tidak dipakai */
 export const deleteExpiredConnections = (owner_id: string) =>
-  McpConnection.destroy({ where: { owner_id, expires_at: { [Op.lte]: new Date() } } });
+  McpConnection.destroy({ where: { owner_id, type: 'login', expires_at: { [Op.lte]: new Date() } } });

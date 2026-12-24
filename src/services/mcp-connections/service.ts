@@ -11,8 +11,9 @@ import {
   createConnection,
   deleteConnection,
   findConnectionByKeyHash,
-  findConnectionsByOwner,
+  findMcpConnectionsByOwner,
   findLoginConnection,
+  MCP_TYPES,
   touchConnection,
 } from './repository';
 import { hashSecret, readMcpToken } from './tokens';
@@ -41,16 +42,21 @@ const toView = ({ id, name, type, key_prefix, last_used_at, created_at }: McpCon
 });
 
 export const getMcpConnectionsService = async (requester: JwtPayload): Promise<McpConnectionStatus> => {
-  const connections = await findConnectionsByOwner(ownerOf(requester));
+  const connections = await findMcpConnectionsByOwner(ownerOf(requester));
   return { url: isLumaMcpConfigured() ? getMcpUrl() : null, connections: connections.map(toView) };
+};
+
+export const parseKeyName = (value: unknown): string => {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name) throw invalid('name', 'Nama key wajib diisi');
+  if (name.length > NAME_MAX_LENGTH) throw invalid('name', `Nama key maksimal ${NAME_MAX_LENGTH} karakter`);
+  return name;
 };
 
 /** Key hanya ada di balasan ini; yang disimpan cuma hash-nya */
 export const createMcpKeyService = async (input: CreateKeyInput, requester: JwtPayload) => {
   const owner_id = ownerOf(requester);
-  const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (!name) throw invalid('name', 'Nama key wajib diisi');
-  if (name.length > NAME_MAX_LENGTH) throw invalid('name', `Nama key maksimal ${NAME_MAX_LENGTH} karakter`);
+  const name = parseKeyName(input.name);
 
   const key = `${KEY_START}${crypto.randomBytes(32).toString('base64url')}`;
   const connection = await createConnection({
@@ -69,11 +75,11 @@ export const createMcpKeyService = async (input: CreateKeyInput, requester: JwtP
 export const deleteMcpConnectionService = async (id: string, requester: JwtPayload): Promise<void> => {
   const owner_id = ownerOf(requester);
   assertUuid(id, 'id', 'ID sambungan');
-  if (!(await deleteConnection(id, owner_id, requester.email))) throw new NotFoundError('Sambungan tidak ditemukan');
+  if (!(await deleteConnection(id, owner_id, requester.email, MCP_TYPES))) throw new NotFoundError('Sambungan tidak ditemukan');
 };
 
 const findConnection = async (credential: string): Promise<McpConnection | null> => {
-  if (credential.startsWith(KEY_START)) return findConnectionByKeyHash(hashSecret(credential));
+  if (credential.startsWith(KEY_START)) return findConnectionByKeyHash(hashSecret(credential), 'key');
   const claims = readMcpToken('access', credential);
   return claims && findLoginConnection(claims.connection_id);
 };

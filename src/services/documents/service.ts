@@ -1,8 +1,10 @@
 import { Transaction } from 'sequelize';
 import path from 'path';
 import fs from 'fs';
-import { createDocument, findDocumentById, updateDocument, deleteDocument, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds } from './repository';
+import { createDocument, findDocumentById, updateDocument, deleteDocument, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds, findDocumentsByUploader, purgeDocuments } from './repository';
 import { NotFoundError } from '../../utils/app-error';
+import { findOwnerId, resolveOwnerId, type Requester } from '../access/service';
+import { findUsersByIds } from '../users/repository';
 import { UploadDocumentInput, UpdateDocumentInput } from './types';
 
 const getUploadDir = () => path.resolve(process.env.PATH_FILE_UPLOAD?.trim() ?? 'files');
@@ -61,7 +63,31 @@ export const uploadDocumentService = async (
   }, t);
 };
 
-export const getDocumentService = async (id: string, t: Transaction) => {
+/**
+ * Dokumen hanya mencatat pengunggahnya, jadi pemilik usahanya dibaca dari akun itu. Dokumen usaha lain
+ * diperlakukan seperti tidak ada. Untuk service lain yang sudah memeriksa pemilik datanya, ini tidak perlu.
+ */
+export const assertOwnDocuments = async (
+  ids: string[],
+  requester: Requester,
+  t: Transaction,
+  { allowMissing = false } = {}
+): Promise<void> => {
+  if (ids.length === 0) return;
+  const documents = await findDocumentByIds([...new Set(ids)], t);
+  if (!allowMissing && documents.length !== new Set(ids).size) throw new NotFoundError('Dokumen tidak ditemukan');
+
+  const owner_id = await resolveOwnerId(requester, t);
+  const uploaderIds = [...new Set(documents.map((document) => document.user_id))].filter((id) => id !== owner_id);
+  const uploaders = await findUsersByIds(uploaderIds, t);
+  const owners = await Promise.all(uploaders.map(({ id, role }) => findOwnerId({ user_id: id, role }, t)));
+  if (uploaders.length !== uploaderIds.length || owners.some((id) => id !== owner_id)) {
+    throw new NotFoundError('Dokumen tidak ditemukan');
+  }
+};
+
+export const getDocumentService = async (id: string, requester: Requester, t: Transaction) => {
+  await assertOwnDocuments([id], requester, t);
   const document = await findDocumentById(id, t);
   if (!document) throw new NotFoundError('Dokumen tidak ditemukan');
   return document;
@@ -224,4 +250,11 @@ export const deleteDocumentService = async (id: string, deleted_by: string, t: T
 
   // hapus file fisik dari disk setelah soft delete berhasil
   deleteFileFromDisk(document.file_url);
+};
+
+/** Menghapus permanen semua file yang diunggah satu akun, beserta catatannya */
+export const purgeUploadsService = async (user_id: string, t: Transaction): Promise<void> => {
+  const documents = await findDocumentsByUploader(user_id, t);
+  await purgeDocuments(documents.map((document) => document.id), t);
+  documents.forEach((document) => deleteFileFromDisk(document.file_url));
 };

@@ -1,4 +1,4 @@
-import { Transaction } from 'sequelize';
+import { Op, Transaction, WhereOptions } from 'sequelize';
 import {
   createFlexParam,
   findFlexParamById,
@@ -6,44 +6,56 @@ import {
   updateFlexParam,
   deleteFlexParam,
 } from './repository';
-import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, findOwnerId, getAllowedMenus, resolveBranch } from '../access/service';
+import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, findOwnerId, getAllowedBranchIds, getAllowedMenus, resolveBranch, type Requester } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import {
   saveAttachment,
   deleteDocumentService,
 } from '../documents/service';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
-import { EWALLET_TYPE_PARAM, FlexParamCreationAttributes, TRANSACTION_SOURCE_TYPE_PARAM, UNIT_TYPE_PARAM, VA_BANK_TYPE_PARAM } from './model';
+import type { FlexParamCreationAttributes } from './model';
+import { CONTENT_CATEGORY_TYPE } from '../marketing-contents/model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
-const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith('_OWNER');
+const OWNER_SCOPED_SUFFIX = '_OWNER';
+const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith(OWNER_SCOPED_SUFFIX);
 
 const CATEGORY_TYPE_PARAM = 'CATEGORY_OWNER';
 
-// master satuan dipakai semua usaha: mengubah nilai konversinya mengubah hitungan stok bahan semua orang,
-// jadi tidak bisa ditulis lewat API. asal transaksi, bank VA, dan e-wallet juga dipakai semua usaha
-const assertNotLocked = (...type_params: (string | undefined)[]): void => {
-  if (type_params.includes(UNIT_TYPE_PARAM)) {
-    throw new ForbiddenError('Master satuan tidak dapat diubah lewat API');
-  }
-  if (type_params.includes(TRANSACTION_SOURCE_TYPE_PARAM)) {
-    throw new ForbiddenError('Asal transaksi tidak dapat diubah lewat API');
-  }
-  if (type_params.includes(VA_BANK_TYPE_PARAM)) {
-    throw new ForbiddenError('Master bank Virtual Account tidak dapat diubah lewat API');
-  }
-  if (type_params.includes(EWALLET_TYPE_PARAM)) {
-    throw new ForbiddenError('Master e-wallet tidak dapat diubah lewat API');
+// selain itu (menu, satuan, metode bayar, bank, dst) adalah master yang dipakai semua usaha
+const assertNotShared = (...type_params: (string | undefined)[]): void => {
+  if (type_params.some((type_param) => type_param && !isOwnerScopedTypeParam(type_param))) {
+    throw new ForbiddenError('Data master ini dipakai semua usaha, jadi tidak dapat diubah lewat API');
   }
 };
 
-// karyawan hanya boleh menulis kategori produk usahanya, lewat menu Kategori.
-// role, menu, dan master lain menentukan akses semua orang, jadi hanya owner yang boleh mengubahnya
+/** Yang boleh dibaca peminta: master bersama, dan data usahanya sendiri di cabang yang boleh dikelolanya */
+export const visibleFlexParams = async (requester: Requester, t: Transaction): Promise<WhereOptions> => {
+  const [owner_id, branchIds] = [await findOwnerId(requester, t), await getAllowedBranchIds(requester, t)];
+  const own = {
+    [Op.and]: [
+      { owner_id },
+      // role tidak punya cabang, kategori punya
+      ...(branchIds ? [{ company_id: { [Op.or]: [{ [Op.is]: null }, { [Op.in]: branchIds }] } }] : []),
+    ],
+  };
+  // bawaan Luma tanpa pemilik, dan master yang dulu dibuat dari akun seseorang tetapi dipakai semua usaha
+  const shared = [{ owner_id: null }, { type_param: { [Op.notRegexp]: `(${OWNER_SCOPED_SUFFIX}|^${CONTENT_CATEGORY_TYPE})$` } }];
+  return { [Op.or]: owner_id ? [...shared, own] : shared };
+};
+
+const assertOwnFlexParam = async (requester: Requester, flexParam: { owner_id?: string | null }, t: Transaction): Promise<void> => {
+  const owner_id = await findOwnerId(requester, t);
+  if (!owner_id || flexParam.owner_id !== owner_id) throw new NotFoundError('Flex param tidak ditemukan');
+};
+
+// karyawan hanya boleh menulis kategori produk di cabangnya, lewat menu Kategori.
+// role menentukan akses semua orang, jadi hanya owner yang boleh mengubahnya
 const assertCanWrite = async (
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
-  target: { type_param: string; owner_id?: string | null; company_id?: string | null },
+  target: { type_param: string; company_id?: string | null },
   newTypeParam?: string
 ): Promise<void> => {
   if (requester.role === OWNER_ROLE) return;
@@ -52,9 +64,6 @@ const assertCanWrite = async (
   const menus = await getAllowedMenus(requester, t);
   if (!isCategory || !menus?.includes('Kategori')) {
     throw new ForbiddenError('Role Anda tidak punya akses untuk mengubah data ini');
-  }
-  if (target.owner_id !== undefined && target.owner_id !== (await findOwnerId(requester, t))) {
-    throw new NotFoundError('Flex param tidak ditemukan');
   }
   if (target.company_id !== undefined) {
     await assertBranchAccess(requester, target.company_id, t, 'Flex param tidak ditemukan');
@@ -79,11 +88,11 @@ const resolveLevel = async (headerId: string | null | undefined, t: Transaction)
 
 export const createFlexParamService = async (
   input: CreateFlexParamInput,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  assertNotLocked(input.type_param);
+  assertNotShared(input.type_param);
   await assertCanWrite(requester, t, { type_param: input.type_param });
   if (input.type_param === 'ROLE_OWNER') assertNotOwnerRole(input.value_param, 'value_param');
 
@@ -131,7 +140,7 @@ export const createFlexParamService = async (
 
 export const bulkCreateFlexParamService = async (
   inputs: CreateFlexParamInput[],
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
   files: (Express.Multer.File | undefined)[] = []
 ) => {
@@ -148,13 +157,14 @@ export const bulkCreateFlexParamService = async (
 export const updateFlexParamService = async (
   id: string,
   input: UpdateFlexParamInput,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
   file?: Express.Multer.File
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
-  assertNotLocked(flexParam.type_param, input.type_param);
+  assertNotShared(flexParam.type_param, input.type_param);
+  await assertOwnFlexParam(requester, flexParam, t);
   await assertCanWrite(requester, t, flexParam, input.type_param);
   assertSameBranch(flexParam.company_id, input.company_id);
 
@@ -197,7 +207,7 @@ export const updateFlexParamService = async (
     t
   );
 
-  await updateFlexParam(id, { ...input, company_id: flexParam.company_id, level, photo_id: photo.id, photo_url: photo.url }, t);
+  await updateFlexParam(id, { ...input, id, owner_id: flexParam.owner_id, company_id: flexParam.company_id, level, photo_id: photo.id, photo_url: photo.url }, t);
 
   return findFlexParamById(id, t);
 };
@@ -205,12 +215,13 @@ export const updateFlexParamService = async (
 export const deleteFlexParamService = async (
   id: string,
   deleted_by: string,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
-  assertNotLocked(flexParam.type_param);
+  assertNotShared(flexParam.type_param);
+  await assertOwnFlexParam(requester, flexParam, t);
   await assertCanWrite(requester, t, flexParam);
 
   // jika ada photo → hapus document + file fisik dari disk dulu

@@ -2,6 +2,7 @@ import axios, { AxiosError } from 'axios';
 import type { GatewayEnvironment } from '../services/payment-gateway/model';
 import type { PaymentProof } from '../services/transactions/model';
 import { AppError, BadRequestError, InternalServerError, NotFoundError } from '../utils/app-error';
+import { SIMULATED_SERVER_KEY, simulateMidtrans } from './midtrans-simulator';
 
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -156,6 +157,7 @@ const request = async (
   data?: unknown,
   headers?: Record<string, string>
 ): Promise<{ code: number; body: MidtransTransaction }> => {
+  if (serverKey === SIMULATED_SERVER_KEY) return simulateMidtrans(path, data);
   try {
     const res = await axios.request<MidtransTransaction>({
       method,
