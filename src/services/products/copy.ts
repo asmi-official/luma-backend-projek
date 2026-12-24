@@ -14,6 +14,7 @@ import { planCopies, sourceIdOf, type Copy, type Identity } from '../../utils/co
 const MAX_COPIES = 1000;
 
 type ProductCopy = Copy<Product, Company>;
+type CategoryCheck = (product: Product, branch: Company) => boolean;
 
 const identify: Identity<Product> = (row) => ({ name: row.name, source_id: row.source_product_id });
 
@@ -56,10 +57,21 @@ const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, t: Transa
   return { photoOf, replacedIds };
 };
 
+/** Hasil per cabang, ditambah produk yang dilewati karena kategorinya belum ada di sana */
+const summarizeProductCopies = (branches: Company[], copies: ProductCopy[], products: Product[], hasCategory: CategoryCheck) =>
+  summarizeCopies(branches, copies, products.length).map((result, index) => {
+    const rejected = products.filter((product) => !hasCategory(product, branches[index]!));
+    return {
+      ...result,
+      without_category: rejected.length,
+      missing_categories: [...new Set(rejected.map((product) => product.category))].sort((a, b) => a.localeCompare(b)),
+    };
+  });
+
 /**
  * Menyalin produk satu cabang ke cabang lain. Produk yang sudah ada di cabang tujuan dilewati, atau disamakan dengan
  * asalnya bila update_existing. Stok dan status aktifnya tidak pernah ikut diubah, dan harganya hanya bila update_price,
- * karena harga bisa berbeda tiap wilayah.
+ * karena harga bisa berbeda tiap wilayah. Produk yang kategorinya belum ada di cabang tujuan dilewati.
  */
 export const copyProductsService = async (input: CopyProductsInput, requester: CopyActor, t: Transaction) => {
   const { owner_id, source, branches } = await resolveCopyBranches(input, requester, t);
@@ -67,25 +79,27 @@ export const copyProductsService = async (input: CopyProductsInput, requester: C
 
   const existing = await findProductIdentities(branches.map((branch) => branch.id), t);
   const updates = input.update_existing === true;
-  const plan = planCopies(products, branches, existing, identify, updates);
+  const categoryOf = await matchBranchCategories(source.id, branches, t);
+  const hasCategory: CategoryCheck = (product, branch) => categoryOf(product.category_id, branch) !== null;
+  // disaring sebelum direncanakan, supaya produk yang dilewati tidak ikut memesan atau membebaskan nama
+  const plan = branches.flatMap((branch) =>
+    planCopies(products.filter((product) => hasCategory(product, branch)), [branch], existing, identify, updates)
+  );
   const copies = updates ? plan : plan.filter((copy) => !copy.target);
   if (copies.length > MAX_COPIES) {
     throw invalid('product_ids', `Sekali salin maksimal ${MAX_COPIES.toLocaleString('id-ID')} produk. Kurangi produk atau cabangnya.`);
   }
 
   const created = copies.filter((copy) => !copy.target);
-  const categoryOf = await matchBranchCategories(
-    copies.map(({ source: { category_id }, branch }) => ({ category_id, branch })), source.id, owner_id, requester, t
-  );
   const skus = await reserveSkus(created, branches, owner_id, t);
   const { photoOf, replacedIds } = await copyPhotos(copies, requester, t);
 
   const sharedFields = (copy: ProductCopy) => {
     const { unit, cost_price, sell_price, description } = copy.source;
-    const category = categoryOf(copy.source.category_id, copy.branch);
+    const category = categoryOf(copy.source.category_id, copy.branch)!;
     return {
-      id: copy.id, name: copy.name, category: category?.name ?? copy.source.category, unit, cost_price, sell_price, description, ...photoOf(copy),
-      category_id: category?.id ?? null, source_product_id: sourceIdOf(copy, identify), updated_by: requester.email,
+      id: copy.id, name: copy.name, category: category.value_param, unit, cost_price, sell_price, description, ...photoOf(copy),
+      category_id: category.id, source_product_id: sourceIdOf(copy, identify), updated_by: requester.email,
     };
   };
 
@@ -100,5 +114,5 @@ export const copyProductsService = async (input: CopyProductsInput, requester: C
   // paling akhir, supaya file lama tidak hilang kalau penyimpanan di atas gagal
   await deleteDocumentsService(replacedIds, requester.email, t);
 
-  return summarizeCopies(branches, copies, products.length);
+  return summarizeProductCopies(branches, copies, products, hasCategory);
 };
