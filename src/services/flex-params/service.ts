@@ -15,7 +15,7 @@ import {
   deleteDocumentService,
 } from '../documents/service';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
-import { FlexParamCreationAttributes, TRANSACTION_SOURCE_TYPE_PARAM, UNIT_TYPE_PARAM } from './model';
+import { FlexParamCreationAttributes, TRANSACTION_SOURCE_TYPE_PARAM, UNIT_TYPE_PARAM, VA_BANK_TYPE_PARAM } from './model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
@@ -24,13 +24,16 @@ const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsW
 const CATEGORY_TYPE_PARAM = 'CATEGORY_OWNER';
 
 // master satuan dipakai semua usaha: mengubah nilai konversinya mengubah hitungan stok bahan semua orang,
-// jadi tidak bisa ditulis lewat API. asal transaksi juga dipakai semua usaha
+// jadi tidak bisa ditulis lewat API. asal transaksi dan bank VA juga dipakai semua usaha
 const assertNotLocked = (...type_params: (string | undefined)[]): void => {
   if (type_params.includes(UNIT_TYPE_PARAM)) {
     throw new ForbiddenError('Master satuan tidak dapat diubah lewat API');
   }
   if (type_params.includes(TRANSACTION_SOURCE_TYPE_PARAM)) {
     throw new ForbiddenError('Asal transaksi tidak dapat diubah lewat API');
+  }
+  if (type_params.includes(VA_BANK_TYPE_PARAM)) {
+    throw new ForbiddenError('Master bank Virtual Account tidak dapat diubah lewat API');
   }
 };
 

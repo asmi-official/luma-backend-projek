@@ -311,7 +311,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -328,6 +328,11 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 
 - Satuan turunan menunjuk satuan dasarnya lewat `header_id`, dan `conversion` menyimpan aturannya: 1 satuan ini = `conversion` × satuan dasar (gram → `0.001` kg)
 - Hanya bisa dibaca lewat API (tulis → 403). Menambah satuan baru lewat migration
+
+`VA_BANK` = bank Virtual Account yang didukung Midtrans, berlaku untuk semua usaha:
+
+- `value_param` = kode bank (`BCA`, `MANDIRI`, ...), `description` = nama bank, `photo_url` = logo dari `assets/banks` (`{BASE_URL}/assets/banks/<kode>.png`)
+- Hanya bisa dibaca lewat API (tulis → 403). Menambah bank baru lewat migration
 
 ### Company — `/api/companies`
 | Method | URL | Auth | Keterangan |

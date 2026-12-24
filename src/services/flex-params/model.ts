@@ -8,6 +8,9 @@ export const UNIT_TYPE_PARAM = 'UNIT';
 // asal transaksi (LUMA, nanti marketplace). global dan diisi lewat migration
 export const TRANSACTION_SOURCE_TYPE_PARAM = 'TRANSACTION_SOURCE';
 
+// bank Virtual Account yang didukung Midtrans, beserta logonya. global dan diisi lewat migration
+export const VA_BANK_TYPE_PARAM = 'VA_BANK';
+
 export interface FlexParamAttributes {
   id: string;
   type_param: string;

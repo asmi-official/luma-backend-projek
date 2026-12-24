@@ -35,6 +35,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci --include=dev
 
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
+# logo bank Virtual Account
+COPY assets ./assets
 # dipakai deploy.sh untuk backup database sebelum migration
 COPY deploy/pg-env.js ./deploy/pg-env.js
 
