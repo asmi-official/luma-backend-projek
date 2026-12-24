@@ -14,6 +14,7 @@ import {
   requireActivePaymentMethod,
   requireConnectedGateway,
 } from '../payment-methods/service';
+import { notifyPayment, notifySale } from '../notifications/events';
 import { findActivePromos } from '../promos/repository';
 import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
 import { decrypt } from '../../utils/encryption';
@@ -109,9 +110,9 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
       updated_by: requester.email,
     };
     if (payment.method === CASH_VALUE_PARAM) {
-      const { id } = await createTransaction({ ...data, status: 'paid', paid_at: new Date() }, items, t);
-      await reduceProductStock(id, requester.email, t);
-      return { transaction: await findTransactionById(id, t) };
+      const transaction = await createTransaction({ ...data, status: 'paid', paid_at: new Date() }, items, t);
+      await notifySale(transaction, await reduceProductStock(transaction.id, requester.email, t), t);
+      return { transaction: await findTransactionById(transaction.id, t) };
     }
     assertPayableAmount(payment, totals.total);
     return { data, items, payment, serverKey: decrypt((await requireConnectedGateway(owner_id, t)).server_key) };
@@ -157,7 +158,8 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
       return;
     }
     // uangnya sudah diterima, jadi transaksinya tetap lunas walaupun stoknya ternyata kurang
-    const short = await reduceProductStock(id, updated_by, t);
+    const products = await reduceProductStock(id, updated_by, t);
+    const short = products.filter((product) => product.is_short).map((product) => product.product_name);
     await updateTransaction(
       id,
       {
@@ -169,6 +171,8 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
       },
       t
     );
+    await notifyPayment(transaction, short, t);
+    await notifySale(transaction, products, t);
   });
 };
 

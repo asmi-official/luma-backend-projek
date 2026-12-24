@@ -10,7 +10,8 @@ import {
 import { publishTikTokVideo } from '../../clients/tiktok';
 import { imageToVideo } from './video';
 import { NOT_APPROVED_REASON, postsAutomatically } from './channels';
-import { findPublicationById, updatePublication } from './repository';
+import { notifyPublications } from '../notifications/events';
+import { failStalePublishing, findPublicationById, updatePublication } from './repository';
 import { findContentById } from '../marketing-contents/repository';
 import { getUsableAccessTokenService } from '../marketing-social-accounts/service';
 import { readDocumentFile } from '../documents/service';
@@ -34,6 +35,7 @@ const LATE_LIMIT_MS = 6 * 60 * 60 * 1000;
 
 type AccountLike = {
   id: string;
+  account_name?: string;
   external_id?: string | null;
   publish_mode: string;
   platform?: { value_param: string } | null;
@@ -118,10 +120,14 @@ const errorMessage = (err: unknown): string => {
 export const publishPublication = async (id: string): Promise<void> => {
   const publication = await findPublicationById(id);
   if (!publication) return;
-  const fail = (status: 'skipped' | 'failed', error: string) => updatePublication(id, { status, error, updated_by: 'system' });
+  const account = publication.get('account') as AccountLike | null;
+  const channel = account ? [account.platform?.value_param, account.account_name].filter(Boolean).join(' ') : null;
+  const fail = async (status: 'skipped' | 'failed', error: string) => {
+    await updatePublication(id, { status, error, updated_by: 'system' });
+    await notifyPublications([publication], channel, error);
+  };
 
   try {
-    const account = publication.get('account') as AccountLike | null;
     if (!account) {
       await fail('skipped', 'Akun sosial media sudah dihapus');
       return;
@@ -176,10 +182,20 @@ export const publishPublication = async (id: string): Promise<void> => {
       published_at: new Date(),
       updated_by: 'system',
     });
+    await notifyPublications([publication], channel, null);
     logger.info(`[publisher] tayang ${id} terposting (${post.id})`);
   } catch (err) {
     const message = errorMessage(err);
     logger.error(`[publisher] tayang ${id} gagal: ${message}`);
     await fail('failed', message);
   }
+};
+
+const INTERRUPTED_REASON = 'Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.';
+
+/** Tayang yang terputus karena server mati di tengah posting. Balasannya jumlah yang ditandai gagal */
+export const failInterruptedPublications = async (updatedBefore: Date): Promise<number> => {
+  const publications = await failStalePublishing(updatedBefore, INTERRUPTED_REASON);
+  await notifyPublications(publications, null, INTERRUPTED_REASON);
+  return publications.length;
 };

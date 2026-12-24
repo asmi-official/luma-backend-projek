@@ -1,5 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
-import Product, { ProductCreationAttributes } from "./model";
+import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
 export const createProduct = async (
   data: ProductCreationAttributes,
@@ -162,9 +162,6 @@ export const deleteProduct = async (
   await Product.update({ deleted_by }, { where: { id }, transaction: t });
   return Product.destroy({ where: { id }, transaction: t });
 };
-
-/** Sama dengan batas stok berwarna merah di halaman Produk */
-const LOW_STOCK_LIMIT = 10;
 
 /** Produk aktif yang stoknya menipis di satu cabang: jumlah semuanya, dan beberapa yang paling sedikit */
 export const findLowStockProducts = async (company_id: string, limit: number, t: Transaction) => {

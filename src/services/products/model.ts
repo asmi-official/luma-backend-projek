@@ -1,6 +1,9 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
+/** Stok segini ke bawah dianggap menipis, sama dengan batas warna merah di halaman Produk */
+export const LOW_STOCK_LIMIT = 10;
+
 export interface ProductAttributes {
   id: string;
   sku: string;

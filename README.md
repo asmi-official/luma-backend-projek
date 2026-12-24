@@ -76,6 +76,7 @@ luma-backend-projek/
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
 │       ├── feedback-responses/         # Tanggapan tim Luma atas laporan
+│       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
 │       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
@@ -513,6 +514,27 @@ Status (`status`): `submitted` → `reviewing` → `in_progress` → `resolved` 
 - `?start_date=&end_date=` (YYYY-MM-DD, maks 90 hari) membatasi tanggal laporan dibuat
 - Response list membawa `count_submitted`, `count_reviewing`, `count_in_progress`, `count_resolved`, `count_rejected` — dihitung dengan search & periode yang sama, tetapi **tanpa** filter `status`
 - Belum ada endpoint ubah status / balas tanggapan: dilakukan tim Luma langsung, karena belum ada role admin platform
+
+### Notifikasi — `/api/notifications`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | List terbaru + pagination, `is_read` per notifikasi, dan `count_unread` |
+| POST | `/read` | Bearer | Tandai dibaca `{ "ids": [...] }`. Tanpa `ids` berarti semuanya |
+
+Semua jenis ada di satu tabel `notifications` dan dibedakan lewat `type`:
+
+| `type` | Kapan | `menu` | `reference_id` |
+|---|---|---|---|
+| `PAYMENT_SUCCESS` | Pembayaran lewat Midtrans lunas (Tunai tidak) | Riwayat Transaksi | transaksi |
+| `PAYMENT_STOCK_SHORT` | Pembayaran lunas tetapi stoknya kurang | Riwayat Transaksi | transaksi |
+| `STOCK_LOW`, `STOCK_EMPTY` | Penjualan membuat stok menjadi 10 atau kurang, atau habis | Produk | produk |
+| `PROMO_ENDING` | Promo berakhir besok | Event Promo | promo |
+| `CONTENT_PUBLISHED`, `CONTENT_FAILED` | Tayang otomatis berhasil, atau gagal dan dilewati | Jadwal Tayang | tayang |
+| `FEEDBACK_STATUS` | Status laporan diubah tim Luma, hanya untuk pelapornya | Bantuan & Feedback | riwayat status |
+
+- Owner melihat semuanya; karyawan hanya dari menu dan cabang yang boleh dibukanya
+- Jenis baru: tambah `type` di `model.ts` dan fungsi pengirimnya di `events.ts`, tanpa tabel baru
+- Worker `notifications` (tiap 5 menit) mengirim kabar promo dan status laporan, dan menghapus yang lebih dari 90 hari
 
 ## Naming Series
 
