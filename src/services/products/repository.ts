@@ -138,12 +138,31 @@ export const findBranchProducts = async (company_id: string, ids: string[] | und
   });
 };
 
-export const findProductNames = async (company_ids: string[], t: Transaction) => {
-  return Product.findAll({ where: { company_id: company_ids }, attributes: ['name', 'company_id'], transaction: t });
+/** Yang diperlukan untuk mengenali produk yang sudah ada di beberapa cabang */
+export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
+  return Product.findAll({
+    where: { company_id: company_ids },
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url'],
+    transaction: t,
+  });
 };
 
 export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: Transaction) => {
   return Product.bulkCreate(data, { transaction: t });
+};
+
+const COPIED_FIELDS = [
+  'name', 'category', 'category_id', 'unit', 'cost_price', 'sell_price', 'description',
+  'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+] as const;
+
+/** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
+export const bulkUpdateCopiedProducts = async (
+  items: (Pick<ProductCreationAttributes, (typeof COPIED_FIELDS)[number]> & { id: string })[],
+  t: Transaction,
+) => {
+  if (items.length === 0) return [];
+  return Product.bulkCreate(items as ProductCreationAttributes[], { updateOnDuplicate: [...COPIED_FIELDS], transaction: t });
 };
 
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk

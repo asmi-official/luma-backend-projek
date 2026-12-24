@@ -1,12 +1,12 @@
 import { Transaction } from 'sequelize';
-import { bulkCreateProducts, findBranchProducts, findProductNames } from './repository';
+import { nameKey, originId, planCopies, type Copy } from './copy-plan';
+import { bulkCreateProducts, bulkUpdateCopiedProducts, findBranchProducts } from './repository';
 import type Product from './model';
-import type { ProductCreationAttributes } from './model';
 import type { CopyProductsInput } from './types';
 import { getAllowedBranchIds, resolveBranch, resolveOwnerId, type Requester } from '../access/service';
 import type Company from '../company/model';
 import { findAllCompanies } from '../company/repository';
-import { copyAttachments } from '../documents/service';
+import { copyAttachments, deleteDocumentsService, isSameFile } from '../documents/service';
 import { bulkCreateFlexParams, findBranchCategories } from '../flex-params/repository';
 import { generateSerialNumbers } from '../naming-series/service';
 import { invalid, NotFoundError } from '../../utils/app-error';
@@ -16,10 +16,6 @@ import { assertUuid } from '../../utils/quantity';
 const MAX_COPIES = 1000;
 
 type Actor = Requester & { email: string };
-type Copy = { id: string; product: Product; branch: Company };
-
-/** Nama produk dan kategori dianggap sama tanpa membedakan huruf besar/kecil, seperti saat dibuat manual */
-const nameKey = (company_id: string | null, name: string): string => `${company_id}:${name.trim().toLowerCase()}`;
 
 const parseIds = (value: unknown, field: string, label: string): string[] => {
   if (!Array.isArray(value) || value.length === 0) throw invalid(field, `Pilih minimal 1 ${label.toLowerCase()}`);
@@ -43,17 +39,6 @@ const findSourceProducts = async (company_id: string, product_ids: unknown, t: T
   if (ids && products.length !== ids.length) throw new NotFoundError('Produk tidak ditemukan');
   if (products.length === 0) throw invalid('product_ids', 'Cabang asal belum punya produk');
   return products;
-};
-
-/** Yang namanya sudah ada di cabang tujuan dilewati, jadi menyalin ulang hanya menambah yang kurang */
-const planCopies = async (products: Product[], branches: Company[], t: Transaction): Promise<Copy[]> => {
-  const existing = await findProductNames(branches.map((branch) => branch.id), t);
-  const taken = new Set(existing.map((product) => nameKey(product.company_id, product.name)));
-  return branches.flatMap((branch) =>
-    products
-      .filter((product) => !taken.has(nameKey(branch.id, product.name)))
-      .map((product) => ({ id: crypto.randomUUID() as string, product, branch }))
-  );
 };
 
 /** Id kategori di cabang tujuan untuk tiap salinan; yang belum ada dibuat dengan ikon dan warna yang sama */
@@ -96,17 +81,35 @@ const reserveSkus = async (copies: Copy[], branches: Company[], owner_id: string
   return skus;
 };
 
+/** Foto untuk tiap salinan. Foto yang isinya sudah sama tidak digandakan lagi */
 const copyPhotos = async (copies: Copy[], requester: Actor, t: Transaction) => {
-  const items = copies.flatMap(({ id, product }) => (product.photo_id ? [{ document_id: product.photo_id, ref_id: id }] : []));
-  const photos = await copyAttachments(items, requester, t);
-  return ({ id, product }: Copy) => {
+  const changed = copies.filter(
+    ({ product, target }) => product.photo_id && !(target?.photo_id && isSameFile(product.photo_url, target.photo_url))
+  );
+  const photos = await copyAttachments(changed.map(({ id, product }) => ({ document_id: product.photo_id!, ref_id: id })), requester, t);
+  const replacedIds = changed.flatMap(({ id, target }) => (photos.has(id) && target?.photo_id ? [target.photo_id] : []));
+
+  const photoOf = ({ id, product, target }: Copy) => {
     const photo = photos.get(id);
+    if (photo) return { photo_id: photo.id, photo_url: photo.url };
+    if (target?.photo_id || product.photo_id) return { photo_id: target?.photo_id ?? null, photo_url: target?.photo_url ?? null };
     // foto tanpa dokumen adalah tautan luar, jadi cukup dipakai bersama
-    return { photo_id: photo?.id ?? null, photo_url: photo?.url ?? (product.photo_id ? null : product.photo_url) };
+    return { photo_id: null, photo_url: product.photo_url ?? target?.photo_url ?? null };
   };
+  return { photoOf, replacedIds };
 };
 
-/** Menyalin produk satu cabang ke cabang lain. Setelah disalin, tiap cabang mengatur harga dan stoknya sendiri. */
+const summarize = (branches: Company[], copies: Copy[], total: number) =>
+  branches.map((branch) => {
+    const own = copies.filter((copy) => copy.branch.id === branch.id);
+    const updated = own.filter((copy) => copy.target).length;
+    return { company_id: branch.id, company_name: branch.company_name, copied: own.length - updated, updated, skipped: total - own.length };
+  });
+
+/**
+ * Menyalin produk satu cabang ke cabang lain. Produk yang sudah ada di cabang tujuan dilewati, atau disamakan dengan
+ * asalnya bila update_existing. Stok dan status aktifnya tidak ikut diubah, karena itu urusan tiap cabang.
+ */
 export const copyProductsService = async (input: CopyProductsInput, requester: Actor, t: Transaction) => {
   const owner_id = await resolveOwnerId(requester, t);
   const from_company_id = assertUuid(input.from_company_id, 'from_company_id', 'Cabang asal');
@@ -114,30 +117,39 @@ export const copyProductsService = async (input: CopyProductsInput, requester: A
   const branches = await findTargetBranches(requester, owner_id, source.id, input.company_ids, t);
   const products = await findSourceProducts(source.id, input.product_ids, t);
 
-  const copies = await planCopies(products, branches, t);
+  const plan = await planCopies(products, branches, t);
+  const copies = input.update_existing === true ? plan : plan.filter((copy) => !copy.target);
   if (copies.length > MAX_COPIES) {
     throw invalid('product_ids', `Sekali salin maksimal ${MAX_COPIES.toLocaleString('id-ID')} produk. Kurangi produk atau cabangnya.`);
   }
 
+  const created = copies.filter((copy) => !copy.target);
   const categoryOf = await matchCategories(copies, source.id, owner_id, requester, t);
-  const skus = await reserveSkus(copies, branches, owner_id, t);
-  const photoOf = await copyPhotos(copies, requester, t);
+  const skus = await reserveSkus(created, branches, owner_id, t);
+  const { photoOf, replacedIds } = await copyPhotos(copies, requester, t);
 
+  const sharedFields = (copy: Copy) => {
+    const { category, unit, cost_price, sell_price, description } = copy.product;
+    const origin = originId(copy.product);
+    return {
+      id: copy.id, name: copy.name, category, unit, cost_price, sell_price, description, ...photoOf(copy),
+      category_id: categoryOf(copy), updated_by: requester.email,
+      // menyalin balik ke cabang pembuatnya: produk paling awal tidak menunjuk dirinya sendiri
+      source_product_id: copy.id === origin ? null : origin,
+    };
+  };
+
+  await bulkUpdateCopiedProducts(copies.filter((copy) => copy.target).map(sharedFields), t);
   await bulkCreateProducts(
-    copies.map((copy): ProductCreationAttributes => {
-      const { name, category, unit, cost_price, sell_price, stock, description, active } = copy.product;
-      return {
-        id: copy.id, sku: skus.get(copy.id)!, name, category, unit, cost_price, sell_price, description, active,
-        stock: input.copy_stock === true ? stock : 0,
-        category_id: categoryOf(copy), ...photoOf(copy), owner_id, company_id: copy.branch.id,
-        user_id: requester.user_id, created_by: requester.email, updated_by: requester.email,
-      };
-    }),
+    created.map((copy) => ({
+      ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.product.active,
+      stock: input.copy_stock === true ? copy.product.stock : 0,
+      owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
+    })),
     t
   );
+  // paling akhir, supaya file lama tidak hilang kalau penyimpanan di atas gagal
+  await deleteDocumentsService(replacedIds, requester.email, t);
 
-  return branches.map((branch) => {
-    const copied = copies.filter((copy) => copy.branch.id === branch.id).length;
-    return { company_id: branch.id, company_name: branch.company_name, copied, skipped: products.length - copied };
-  });
+  return summarize(branches, copies, products.length);
 };

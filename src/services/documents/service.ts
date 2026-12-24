@@ -1,7 +1,7 @@
 import { Transaction } from 'sequelize';
 import path from 'path';
 import fs from 'fs';
-import { createDocument, findDocumentById, updateDocument, deleteDocument, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds, findDocumentsByUploader, purgeDocuments } from './repository';
+import { createDocument, findDocumentById, updateDocument, deleteDocument, deleteDocuments, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds, findDocumentsByUploader, purgeDocuments } from './repository';
 import { NotFoundError } from '../../utils/app-error';
 import { findOwnerId, resolveOwnerId, type Requester } from '../access/service';
 import { findUsersByIds } from '../users/repository';
@@ -40,6 +40,12 @@ const deleteFileFromDisk = (fileUrl: string): void => {
 export const readDocumentFile = (fileUrl: string): Buffer | null => {
   const filePath = path.join(getUploadDir(), path.basename(fileUrl.split('?')[0] ?? ''));
   return fs.existsSync(filePath) ? fs.readFileSync(filePath) : null;
+};
+
+/** Apakah dua file hasil upload isinya sama persis */
+export const isSameFile = (urlA: string | null, urlB: string | null): boolean => {
+  const [a, b] = [urlA, urlB].map((url) => (url ? readDocumentFile(url) : null));
+  return !!a && !!b && a.equals(b);
 };
 
 export const uploadDocumentService = async (
@@ -276,6 +282,15 @@ export const deleteDocumentService = async (id: string, deleted_by: string, t: T
 
   // hapus file fisik dari disk setelah soft delete berhasil
   deleteFileFromDisk(document.file_url);
+};
+
+/** Menghapus banyak dokumen sekaligus beserta filenya */
+export const deleteDocumentsService = async (ids: string[], deleted_by: string, t: Transaction): Promise<void> => {
+  if (ids.length === 0) return;
+  const documents = await findDocumentByIds(ids, t);
+  await bulkUpdateDocument(ids, { deleted_by }, t);
+  await deleteDocuments(ids, t);
+  documents.forEach((document) => deleteFileFromDisk(document.file_url));
 };
 
 /** Menghapus permanen semua file yang diunggah satu akun, beserta catatannya */
