@@ -15,7 +15,7 @@ import {
   deleteDocumentService,
 } from '../documents/service';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
-import { FlexParamCreationAttributes, UNIT_TYPE_PARAM } from './model';
+import { FlexParamCreationAttributes, TRANSACTION_SOURCE_TYPE_PARAM, UNIT_TYPE_PARAM } from './model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
@@ -24,10 +24,13 @@ const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsW
 const CATEGORY_TYPE_PARAM = 'CATEGORY_OWNER';
 
 // master satuan dipakai semua usaha: mengubah nilai konversinya mengubah hitungan stok bahan semua orang,
-// jadi tidak bisa ditulis lewat API
-const assertNotUnit = (...type_params: (string | undefined)[]): void => {
+// jadi tidak bisa ditulis lewat API. asal transaksi juga dipakai semua usaha
+const assertNotLocked = (...type_params: (string | undefined)[]): void => {
   if (type_params.includes(UNIT_TYPE_PARAM)) {
     throw new ForbiddenError('Master satuan tidak dapat diubah lewat API');
+  }
+  if (type_params.includes(TRANSACTION_SOURCE_TYPE_PARAM)) {
+    throw new ForbiddenError('Asal transaksi tidak dapat diubah lewat API');
   }
 };
 
@@ -89,7 +92,7 @@ export const createFlexParamService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  assertNotUnit(input.type_param);
+  assertNotLocked(input.type_param);
   await assertCanWrite(requester, t, { type_param: input.type_param });
   if (input.type_param === 'ROLE_OWNER') assertNotOwnerRole(input.value_param, 'value_param');
 
@@ -170,7 +173,7 @@ export const updateFlexParamService = async (
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
-  assertNotUnit(flexParam.type_param, input.type_param);
+  assertNotLocked(flexParam.type_param, input.type_param);
   await assertCanWrite(requester, t, flexParam, input.type_param);
   assertSameBranch(flexParam.company_id, input.company_id);
 
@@ -245,7 +248,7 @@ export const deleteFlexParamService = async (
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
-  assertNotUnit(flexParam.type_param);
+  assertNotLocked(flexParam.type_param);
   await assertCanWrite(requester, t, flexParam);
 
   // jika ada photo → hapus document + file fisik dari disk dulu

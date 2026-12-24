@@ -1,0 +1,52 @@
+import { DataTypes, Model, Optional } from 'sequelize';
+import sequelize from '../../databases';
+
+// nama dan harga disalin saat dijual, jadi riwayat tidak ikut berubah saat produknya diedit
+export interface TransactionItemAttributes {
+  id: string;
+  transaction_id: string;
+  product_id: string;
+  product_name: string;
+  quantity: number;
+  normal_price: string | number;  // harga satuan sebelum promo
+  price: string | number;         // harga satuan yang dibayar
+  cost_price: string | number;    // harga modal, untuk menghitung laba
+  promo_id?: string | null;
+  owner_id: string;
+}
+
+export interface TransactionItemCreationAttributes extends Optional<TransactionItemAttributes, 'id' | 'promo_id'> {}
+
+class TransactionItem
+  extends Model<TransactionItemAttributes, TransactionItemCreationAttributes>
+  implements TransactionItemAttributes
+{
+  declare id: string;
+  declare transaction_id: string;
+  declare product_id: string;
+  declare product_name: string;
+  declare quantity: number;
+  declare normal_price: string;
+  declare price: string;
+  declare cost_price: string;
+  declare promo_id: string | null;
+  declare owner_id: string;
+}
+
+TransactionItem.init(
+  {
+    id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    transaction_id: { type: DataTypes.UUID, allowNull: false },
+    product_id: { type: DataTypes.UUID, allowNull: false },
+    product_name: { type: DataTypes.STRING(255), allowNull: false },
+    quantity: { type: DataTypes.INTEGER, allowNull: false },
+    normal_price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    cost_price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    promo_id: { type: DataTypes.UUID, allowNull: true },
+    owner_id: { type: DataTypes.UUID, allowNull: false },
+  },
+  { sequelize, tableName: 'transaction_items', underscored: true, timestamps: false }
+);
+
+export default TransactionItem;

@@ -67,7 +67,8 @@ luma-backend-projek/
 │       ├── role-menu-permissions/      # Akses menu per role
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
-│       ├── qris-payments/              # QRIS Kasir lewat Midtrans
+│       ├── transactions/               # Transaksi penjualan: Kasir (Tunai dan QRIS Midtrans) + riwayatnya
+│       ├── transaction-items/          # Produk di setiap transaksi
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── inventory/                  # Stok masuk (belanja)
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
@@ -310,7 +311,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -384,17 +385,23 @@ Perilaku:
 - `server_key` di response ter-mask (`••••xyZ`). Pakai `?reveal=true` untuk nilai utuh
 - `GET` saat belum terhubung mengembalikan **200** dengan `is_connected: false` (bukan 404), supaya UI bisa menampilkan status
 
-### QRIS Kasir — `/api/qris-payments`
+### Transaksi — `/api/transactions`
 
-Butuh menu `Kasir`, metode QRIS yang aktif, dan Midtrans yang terhubung.
+Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwayat Transaksi`.
 
 | Method | URL | Keterangan |
 |--------|-----|-----------|
-| POST | `/` | Buat QR `{ amount }`, balasannya `order_id`, `qr_url`, `expires_at` |
-| GET | `/:order_id` | Status di Midtrans: `pending`, `paid`, atau `closed` |
-| POST | `/:order_id/cancel` | Tutup QR yang belum dibayar. Balasannya status terakhir, jadi bisa `paid` kalau pelanggan sudah telanjur membayar |
+| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS", total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, dan untuk QRIS juga `qris` (`qr_url`, `expires_at`) |
+| GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
+| GET | `/:id` | Detail |
+| POST | `/:id/check-payment` | Cocokkan QRIS yang belum lunas dengan Midtrans |
+| POST | `/:id/cancel-payment` | Tutup QR yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
 
-Tidak ada tabel: statusnya selalu dibaca dari Midtrans memakai server key milik owner.
+- Harga, promo, PPN, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
+- Tunai langsung `paid`. QRIS `pending` sejak QR dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
+- Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
+- `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
+- Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration
 
 ### Products — `/api/products`
 | Method | URL | Auth | Keterangan |

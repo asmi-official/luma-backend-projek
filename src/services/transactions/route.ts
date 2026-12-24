@@ -1,0 +1,18 @@
+import { Router } from 'express';
+import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById } from './controller';
+import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
+
+const router = Router();
+const kasir = requireMenu({ write: ['Kasir'] });
+const history = requireMenu({ write: ['Kasir', 'Riwayat Transaksi'] });
+
+router.use(authenticate);
+
+router.post('/', kasir, createTransaction);
+router.get('/', history, getAllTransactions);
+router.get('/:id', history, getTransactionById);
+router.post('/:id/check-payment', history, checkPayment);
+router.post('/:id/cancel-payment', kasir, cancelPayment);
+
+export default router;

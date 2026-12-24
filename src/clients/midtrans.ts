@@ -1,4 +1,5 @@
 import axios, { AxiosError } from 'axios';
+import type { PaymentProof } from '../services/transactions/model';
 import { AppError, BadRequestError, InternalServerError, NotFoundError } from '../utils/app-error';
 
 const REQUEST_TIMEOUT_MS = 10000;
@@ -75,7 +76,12 @@ export const verifyMidtransCredential = async (serverKey: string): Promise<void>
   }
 };
 
-export type MidtransQrisStatus = 'pending' | 'paid' | 'closed';
+export interface MidtransPayment {
+  /** closed = kedaluwarsa, dibatalkan, atau ditolak */
+  status: 'pending' | 'paid' | 'closed';
+  paid_at: Date;
+  proof: PaymentProof;
+}
 
 export interface MidtransQris {
   qr_url: string;
@@ -89,6 +95,12 @@ interface MidtransTransaction {
   transaction_status?: string;
   fraud_status?: string;
   expiry_time?: string;
+  settlement_time?: string;
+  transaction_id?: string;
+  reference_id?: string;
+  gross_amount?: string;
+  issuer?: string;
+  acquirer?: string;
   actions?: { name: string; url: string }[];
 }
 
@@ -123,9 +135,9 @@ const request = async (
 const DEFAULT_EXPIRY_MS = 15 * 60 * 1000;
 
 // waktu dari Midtrans selalu WIB tanpa zona, mis. "2026-12-24 10:15:00"
-const parseMidtransTime = (value: string | undefined): Date => {
+const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
   const time = new Date(`${value?.replace(' ', 'T')}+07:00`);
-  return Number.isNaN(time.getTime()) ? new Date(Date.now() + DEFAULT_EXPIRY_MS) : time;
+  return Number.isNaN(time.getTime()) ? fallback : time;
 };
 
 export const createMidtransQris = async (serverKey: string, order_id: string, amount: number): Promise<MidtransQris> => {
@@ -140,24 +152,43 @@ export const createMidtransQris = async (serverKey: string, order_id: string, am
     throw new BadRequestError(`Midtrans tidak bisa membuat QRIS: ${reason}`);
   }
 
-  return { qr_url, expires_at: parseMidtransTime(body.expiry_time) };
+  return { qr_url, expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + DEFAULT_EXPIRY_MS)) };
 };
 
-export const getMidtransQrisStatus = async (serverKey: string, order_id: string): Promise<MidtransQrisStatus> => {
-  const { code, body } = await request('GET', `${order_id}/status`, serverKey);
-  if (code === 404) throw new NotFoundError('Pembayaran QRIS tidak ditemukan');
-
-  switch (body.transaction_status) {
+const getPaymentStatus = ({ transaction_status, fraud_status }: MidtransTransaction): MidtransPayment['status'] => {
+  switch (transaction_status) {
     case 'settlement':
     case 'capture':
-      return !body.fraud_status || body.fraud_status === 'accept' ? 'paid' : 'pending';
+      return !fraud_status || fraud_status === 'accept' ? 'paid' : 'pending';
     case 'pending':
       return 'pending';
-    case undefined:
-      throw new InternalServerError('Midtrans tidak memberikan status pembayaran, silakan coba lagi');
     default:
       return 'closed';
   }
+};
+
+/** Status pembayaran beserta buktinya, langsung dari Midtrans */
+export const getMidtransPayment = async (serverKey: string, order_id: string): Promise<MidtransPayment> => {
+  const { code, body } = await request('GET', `${order_id}/status`, serverKey);
+  if (code === 404) throw new NotFoundError('Pembayaran QRIS tidak ditemukan di Midtrans');
+  if (!body.transaction_status) {
+    throw new InternalServerError('Midtrans tidak memberikan status pembayaran, silakan coba lagi');
+  }
+
+  return {
+    status: getPaymentStatus(body),
+    paid_at: parseMidtransTime(body.settlement_time, new Date()),
+    proof: {
+      provider: 'MIDTRANS',
+      transaction_id: body.transaction_id ?? null,
+      reference_id: body.reference_id ?? null,
+      transaction_status: body.transaction_status,
+      gross_amount: body.gross_amount ?? null,
+      issuer: body.issuer ?? null,
+      acquirer: body.acquirer ?? null,
+      settlement_time: body.settlement_time ?? null,
+    },
+  };
 };
 
 // hanya transaksi yang belum dibayar yang bisa ditutup; yang sudah dibayar ditolak Midtrans (412) dan tetap lunas

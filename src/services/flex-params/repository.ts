@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
+import { Transaction, WhereOptions, OrderItem, Op, col, fn, where } from 'sequelize';
 import FlexParam, { FlexParamCreationAttributes } from './model';
 
 export const createFlexParam = async (data: FlexParamCreationAttributes, t?: Transaction) => {
@@ -27,6 +27,17 @@ export const findFlexParamById = async (id: string, t?: Transaction) => {
 
 export const findFlexParamsByIds = async (ids: string[], t?: Transaction) => {
   return FlexParam.findAll({ where: { id: ids }, transaction: t });
+};
+
+/** Id semua baris dengan nama itu, milik siapa pun; dipakai untuk mencocokkan nama metode bayar atau asal transaksi */
+export const findFlexParamIdsByName = async (type_param: string, value_param: string, t?: Transaction): Promise<string[]> => {
+  const rows = await FlexParam.findAll({
+    where: { [Op.and]: [{ type_param }, where(fn('upper', fn('trim', col('value_param'))), value_param.trim().toUpperCase())] },
+    attributes: ['id'],
+    paranoid: false,
+    transaction: t,
+  });
+  return rows.map((row) => row.id);
 };
 
 // cek duplikat value_param dalam type_param+owner_id (kategori: +cabang) yang sama, exclude id tertentu (untuk update)
