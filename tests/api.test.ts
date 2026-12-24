@@ -791,14 +791,30 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       assert.deepEqual([hasil.status, hasil.headline, hasil.summary, hasil.recommendations], [
         'done', 'Penjualan mulai jalan', 'Nasi terjual **2**.', [{ topic: 'penjualan', title: 'Jaga stok', body: 'Sisa 48.' }],
       ]);
+      assert.deepEqual(hasil.opportunities, [], 'belum ada peluang yang bisa dibahas');
       await insight('&retry=true');
       assert.equal(ditulis(), sebelum + 2, 'yang sudah jadi dipakai lagi');
+      const kiriman = chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).pop();
+      assert.equal(kiriman.tool_choice, 'none');
+      assert.match(kiriman.messages[1].content, /"penjualan_rupiah":\{"value":22000,"growth_percent":null\}/);
+
+      // Peluang Bisnis: saran AI hanya untuk peluang yang ada di data, dan yang tidak lengkap dilewati
+      const teh = await produk('Teh', 5000, 50);
+      for (let i = 0; i < 3; i += 1) {
+        const items = [{ product_id: nasi, quantity: 1 }, { product_id: teh, quantity: 1 }];
+        assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 16500, items })).status, 201);
+      }
+      const saran = { suggestion: 'Jual sebagai paket sarapan', reason: 'Sering dibeli bersama.', steps: ['Hitung modalnya', '', 'Buat promonya'] };
+      aiAnswer = JSON.stringify({
+        headline: 'Nasi dan Teh laku', summary: 'Sering dibeli bersama.', recommendations: [{ topic: 'bundling', title: 'Buat paket', body: 'Nasi dan Teh.' }],
+        opportunities: { bundling: saran, quiet_hours: saran, growing_product: { suggestion: 'Tambah stok' } },
+      });
+      assert.deepEqual((await insight('&period=30d')).opportunities, [
+        { id: 'bundling', subject: 'Nasi|Teh', suggestion: saran.suggestion, reason: saran.reason, steps: ['Hitung modalnya', 'Buat promonya'] },
+      ]);
     } finally {
       aiAnswer = jawabanBiasa;
     }
-    const kiriman = chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).pop();
-    assert.equal(kiriman.tool_choice, 'none');
-    assert.match(kiriman.messages[1].content, /"penjualan_rupiah":\{"value":22000,"growth_percent":null\}/);
   });
 
   it('riwayat bisa dicari dan disaring, dan mengikuti cabang serta usahanya', async () => {

@@ -13,11 +13,24 @@ export interface DashboardQuery {
 
 export type InsightTopic = 'penjualan' | 'jam' | 'produk' | 'bundling' | 'promo' | 'stok';
 
+export type OpportunityId = 'bundling' | 'growing_product' | 'quiet_hours';
+
+/** Rekomendasi AI untuk satu kartu Peluang Bisnis; temuan dan angkanya tetap dihitung layar */
+export interface OpportunityAdvice {
+  id: OpportunityId;
+  /** Produk atau jam yang dibahas. Angka Dashboard bisa berubah setelah AI menulis, jadi layar mencocokkannya dulu */
+  subject: string;
+  suggestion: string;
+  reason: string;
+  steps: string[];
+}
+
 /** Tulisan AI; bagian penting di summary diapit ** */
 export interface Insight {
   headline: string;
   summary: string;
   recommendations: { topic: InsightTopic; title: string; body: string }[];
+  opportunities: OpportunityAdvice[];
 }
 
 export type InsightState =

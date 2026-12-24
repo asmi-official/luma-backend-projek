@@ -367,7 +367,7 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/` | Bearer, menu Cabang | Angka satu periode dibanding periode sebelumnya, grafik, jam ramai, produk, stok menipis, aktivitas |
-| GET | `/insight` | Bearer, menu Cabang | Insight dan rekomendasi yang ditulis AI dari angka itu |
+| GET | `/insight` | Bearer, menu Cabang | Insight, rekomendasi, dan saran Peluang Bisnis yang ditulis AI dari angka itu |
 | GET | `/products` | Bearer, menu Cabang | Produk terjual + pagination, `search`, `category`, `sort` (rank, sold, revenue, growth), `order` |
 | GET | `/products/:id` | Bearer, menu Cabang | Penjualan satu produk sepanjang periode dan per jam |
 | GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
