@@ -129,10 +129,6 @@ NODE_ENV=development
 # generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ENCRYPTION_KEY=
 
-# Midtrans
-# sandbox    : https://api.sandbox.midtrans.com
-# production : https://api.midtrans.com
-MIDTRANS_BASE_URL=https://api.sandbox.midtrans.com
 
 # Luma AI (Middleware AI)
 MIDDLEWARE_BASE_URL=http://localhost:4100   # tanpa /v1 atau /api
@@ -146,7 +142,7 @@ Catatan penting:
 
 - **`BASE_URL`** dipakai membentuk `file_url` saat upload. Di production ganti dengan domain server.
 - **`ENCRYPTION_KEY`** wajib diisi — tanpa ini endpoint payment-gateway error. Kalau kunci ini hilang/berganti, credential yang sudah tersimpan tidak bisa didekripsi lagi. Pakai kunci berbeda untuk production.
-- **`MIDTRANS_BASE_URL`** menentukan environment Midtrans. Ganti ke URL production saat go-live, dan credential-nya ikut diganti (server key sandbox ditolak di production).
+- **Mode Midtrans** (Sandbox atau Production) dipilih tiap Owner di menu Metode Pembayaran, bukan lewat env. `MIDTRANS_BASE_URL` di server lama hanya dibaca migration `20270107000000-midtrans-sandbox`; sesudah itu boleh dihapus.
 
 ## Database & Migration
 
@@ -409,17 +405,20 @@ Credential Midtrans. **Hanya role `Owner`** — role lain dibalas 403.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| POST | `/` | Owner | Hubungkan Midtrans (409 kalau sudah terhubung) |
-| GET | `/` | Owner | Status koneksi + credential |
-| PUT | `/` | Owner | Update credential |
-| DELETE | `/` | Owner | Putus koneksi |
+| POST | `/` | Owner | Hubungkan Midtrans untuk satu `environment`: `sandbox` atau `production` (bawaan). 409 kalau mode itu sudah terhubung |
+| GET | `/` | Owner | Credential yang sedang dipakai, dan semua mode yang terhubung di `gateways` |
+| PUT | `/` | Owner | Update credential mode `environment` (bawaannya yang sedang dipakai) |
+| PUT | `/active` | Owner | Pilih mode untuk pembayaran baru `{ "environment": "sandbox" }` |
+| DELETE | `/?environment=` | Owner | Putus koneksi satu mode (bawaannya yang sedang dipakai) |
 
-Tanpa `:id` — 1 owner punya 1 credential per provider, resource-nya diturunkan dari token.
+Tanpa `:id` — 1 owner punya 1 credential per mode, resource-nya diturunkan dari token.
 
 Perilaku:
 
 - `merchant_id`, `client_key`, `server_key` disimpan **terenkripsi** (AES-256-GCM)
-- Sebelum disimpan, `server_key` **diuji ke API Midtrans**. Ditolak → 400, tidak ada yang tersimpan
+- Sebelum disimpan, `server_key` **diuji ke API Midtrans** sesuai modenya. Ditolak → 400, tidak ada yang tersimpan
+- Mode pertama yang dihubungkan langsung dipakai (`is_active`). Mode kedua hanya disimpan sampai dipilih lewat `/active`
+- Pembayaran yang dibuat di Sandbox bertanda `is_test`: tampil di riwayat, tetapi tidak memotong stok, tidak mengirim notifikasi, dan tidak dihitung di ringkasan, Dashboard, maupun analitik. Tunai selalu asli, apa pun modenya
 - `server_key` di response ter-mask (`••••xyZ`). Pakai `?reveal=true` untuk nilai utuh
 - `GET` saat belum terhubung mengembalikan **200** dengan `is_connected: false` (bukan 404), supaya UI bisa menampilkan status
 

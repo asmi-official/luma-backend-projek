@@ -4,9 +4,15 @@ import sequelize from '../../databases';
 // provider payment gateway yang didukung. ditambah di sini kalau nanti ada provider lain
 export type PaymentGatewayProvider = 'MIDTRANS';
 
+// sandbox = pembayaran tes tanpa uang asli, production = pembayaran sungguhan
+export const GATEWAY_ENVIRONMENTS = ['sandbox', 'production'] as const;
+export type GatewayEnvironment = (typeof GATEWAY_ENVIRONMENTS)[number];
+
 export interface PaymentGatewayAttributes {
   id: string;
   provider: PaymentGatewayProvider;
+  environment: GatewayEnvironment;
+  is_active: boolean;
   merchant_id: string;
   client_key: string;
   server_key: string;
@@ -24,7 +30,7 @@ export interface PaymentGatewayAttributes {
 export interface PaymentGatewayCreationAttributes
   extends Optional<
     PaymentGatewayAttributes,
-    'id' | 'provider' | 'is_connected' | 'deleted_at' | 'deleted_by'
+    'id' | 'provider' | 'is_active' | 'is_connected' | 'deleted_at' | 'deleted_by'
   > {}
 
 class PaymentGateway
@@ -33,6 +39,8 @@ class PaymentGateway
 {
   declare id: string;
   declare provider: PaymentGatewayProvider;
+  declare environment: GatewayEnvironment;
+  declare is_active: boolean;
   declare merchant_id: string;
   declare client_key: string;
   declare server_key: string;
@@ -62,6 +70,16 @@ PaymentGateway.init(
         notNull: { msg: 'Provider wajib diisi' },
         notEmpty: { msg: 'Provider tidak boleh kosong' },
       },
+    },
+    environment: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+    },
+    // mode yang sedang dipakai untuk pembayaran baru; paling banyak satu per owner
+    is_active: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
     // ketiga credential disimpan TERENKRIPSI (AES-256-GCM), bukan plain text.
     // pakai TEXT karena ciphertext jauh lebih panjang dari nilai aslinya
@@ -144,12 +162,18 @@ PaymentGateway.init(
     deletedAt: 'deleted_at',
     indexes: [
       {
-        // 1 owner hanya boleh punya 1 kredensial per provider.
+        // 1 owner hanya boleh punya 1 kredensial per environment.
         // nama index ditulis manual & pendek supaya tidak kena batas 63 karakter postgres
-        name: 'payment_gateways_owner_provider_unique',
+        name: 'payment_gateways_owner_environment_unique',
+        unique: true,
+        fields: ['owner_id', 'provider', 'environment'],
+        where: { deleted_at: null },
+      },
+      {
+        name: 'payment_gateways_owner_active_unique',
         unique: true,
         fields: ['owner_id', 'provider'],
-        where: { deleted_at: null },
+        where: { is_active: true, deleted_at: null },
       },
     ],
   }

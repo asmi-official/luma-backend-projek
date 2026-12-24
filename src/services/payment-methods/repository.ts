@@ -54,6 +54,13 @@ export const updatePaymentMethod = async (
   return PaymentMethod.update(data, { where: { id }, transaction: t });
 };
 
+/** Metode yang lewat gateway ikut pindah saat owner mengganti gateway yang dipakai */
+export const replacePaymentGateway = async (owner_id: string, payment_gateway_id: string, t: Transaction) =>
+  PaymentMethod.update(
+    { payment_gateway_id },
+    { where: { owner_id, payment_gateway_id: { [Op.ne]: null } }, transaction: t }
+  );
+
 export const deletePaymentMethod = async (
   id: string,
   deleted_by: string,

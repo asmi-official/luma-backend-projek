@@ -41,6 +41,7 @@ export interface TransactionAttributes {
   total: string | number;      // subtotal + tax
   paid_at?: Date | null;
   payment_proof?: PaymentProof | null;
+  is_test: boolean;            // dibayar lewat Midtrans Sandbox: tidak memotong stok dan tidak dihitung sebagai penjualan
   company_id: string;
   owner_id: string;
   user_id: string;             // kasir
@@ -51,7 +52,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'paid_at' | 'payment_proof'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'paid_at' | 'payment_proof' | 'is_test'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -69,6 +70,7 @@ class SalesTransaction
   declare total: string;
   declare paid_at: Date | null;
   declare payment_proof: PaymentProof | null;
+  declare is_test: boolean;
   declare company_id: string;
   declare owner_id: string;
   declare user_id: string;
@@ -101,6 +103,7 @@ SalesTransaction.init(
     total: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
     paid_at: { type: DataTypes.DATE, allowNull: true },
     payment_proof: { type: DataTypes.JSONB, allowNull: true },
+    is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: false },

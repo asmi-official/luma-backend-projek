@@ -12,7 +12,7 @@ import { findFlexParamById, findFlexParamsByIds } from '../flex-params/repositor
 import {
   findPaymentGatewayById,
   findPaymentGatewaysByIds,
-  findPaymentGatewayByOwner,
+  findActivePaymentGateway,
 } from '../payment-gateway/repository';
 import type PaymentGateway from '../payment-gateway/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
@@ -25,6 +25,7 @@ import { resolveOwnerId } from '../access/service';
 const toGatewaySummary = (gateway: PaymentGateway) => ({
   id: gateway.id,
   provider: gateway.provider,
+  environment: gateway.environment,
   is_connected: gateway.is_connected,
 });
 
@@ -65,7 +66,7 @@ export const requireConnectedGateway = async (
   owner_id: string,
   t: Transaction
 ): Promise<PaymentGateway> => {
-  const gateway = await findPaymentGatewayByOwner(owner_id, 'MIDTRANS', t);
+  const gateway = await findActivePaymentGateway(owner_id, 'MIDTRANS', t);
 
   if (!gateway) {
     throw new BadRequestError('Payment gateway belum terhubung', [

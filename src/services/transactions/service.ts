@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
-import { expireMidtransPayment, getMidtransPayment, type MidtransPayment } from '../../clients/midtrans';
+import { expireMidtransPayment, getMidtransPayment, type MidtransAccount, type MidtransPayment } from '../../clients/midtrans';
 import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
-import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
+import type PaymentGateway from '../payment-gateway/model';
+import { findPaymentGatewayByEnvironment } from '../payment-gateway/repository';
 import {
   CASH_VALUE_PARAM,
   getPaymentMethodNames,
@@ -35,6 +36,7 @@ import {
   summarizeTransactions,
   updateTransaction,
 } from './repository';
+import type SalesTransaction from './model';
 import { assertPayableAmount, requestPayment } from './payment';
 import { getPromoPrice, getTotals } from './pricing';
 import { parseItems, parsePayment, type PaymentChoice } from './validation';
@@ -81,6 +83,8 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
   });
 };
 
+const toAccount = ({ environment, server_key }: PaymentGateway): MidtransAccount => ({ environment, serverKey: decrypt(server_key) });
+
 /** Kunci stok dan koneksi database dilepas di sini, sebelum menunggu Midtrans */
 const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoice, requester: Requester) => {
   const quantities = parseItems(input.items);
@@ -115,7 +119,7 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
       return { transaction: await findTransactionById(transaction.id, t) };
     }
     assertPayableAmount(payment, totals.total);
-    return { data, items, payment, serverKey: decrypt((await requireConnectedGateway(owner_id, t)).server_key) };
+    return { data, items, payment, account: toAccount(await requireConnectedGateway(owner_id, t)) };
   });
 };
 
@@ -124,11 +128,11 @@ export const createTransactionService = async (input: CreateTransactionInput, re
   const draft = await prepareTransaction(input, parsePayment(input), requester);
   if ('transaction' in draft) return draft;
 
-  const { data, items, payment, serverKey } = draft;
+  const { data, items, payment, account } = draft;
   const id = randomUUID();
   const base = getPublicBaseUrl();
   const { proof, reply } = await requestPayment(payment, {
-    serverKey,
+    account,
     transaction_no: data.transaction_no,
     total: data.total,
     callbackUrl: base && `${base}/api/transactions/${id}/midtrans-callback`,
@@ -136,7 +140,7 @@ export const createTransactionService = async (input: CreateTransactionInput, re
 
   // disimpan sebelum cara membayarnya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
   const transaction = await sequelize.transaction(async (t) => {
-    await createTransaction({ ...data, id, status: 'pending', payment_proof: proof }, items, t);
+    await createTransaction({ ...data, id, status: 'pending', payment_proof: proof, is_test: account.environment === 'sandbox' }, items, t);
     return findTransactionById(id, t);
   });
   return { transaction, ...reply };
@@ -155,6 +159,10 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
 
     if (payment.status === 'closed') {
       await updateTransaction(id, { status: 'cancelled', status_note: transaction.status_note ?? EXPIRED_NOTE, payment_proof: payment.proof, updated_by }, t);
+      return;
+    }
+    if (transaction.is_test) {
+      await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
       return;
     }
     // uangnya sudah diterima, jadi transaksinya tetap lunas walaupun stoknya ternyata kurang
@@ -176,10 +184,11 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
   });
 };
 
-const getServerKey = async (owner_id: string): Promise<string> => {
-  const gateway = await findPaymentGatewayByOwner(owner_id, 'MIDTRANS');
+/** Mode asal transaksinya, karena owner bisa mengganti mode selagi pembayarannya masih ditunggu */
+const getAccount = async ({ owner_id, is_test }: Pick<SalesTransaction, 'owner_id' | 'is_test'>): Promise<MidtransAccount> => {
+  const gateway = await findPaymentGatewayByEnvironment(owner_id, 'MIDTRANS', is_test ? 'sandbox' : 'production');
   if (!gateway) throw new BadRequestError('Midtrans tidak terhubung, status pembayaran tidak bisa dicek');
-  return decrypt(gateway.server_key);
+  return toAccount(gateway);
 };
 
 const findOwnTransaction = (id: string, requester: Requester) =>
@@ -199,14 +208,14 @@ export const checkPaymentService = async (id: string, requester: Requester, { ca
   const transaction = await findOwnTransaction(id, requester);
   if (transaction.status !== 'pending') return transaction;
 
-  const serverKey = await getServerKey(transaction.owner_id);
+  const account = await getAccount(transaction);
   if (cancel) {
     // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
     await markPendingTransaction(id, CANCELLED_NOTE);
-    await expireMidtransPayment(serverKey, transaction.transaction_no);
+    await expireMidtransPayment(account, transaction.transaction_no);
   }
   // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
-  const payment = await getMidtransPayment(serverKey, transaction.transaction_no);
+  const payment = await getMidtransPayment(account, transaction.transaction_no);
   await applyPayment(id, payment, requester.email);
   return findOwnTransaction(id, requester);
 };
@@ -219,7 +228,7 @@ export const midtransCallbackService = async (id: string): Promise<void> => {
   assertUuid(id, 'id', 'Transaksi');
   const transaction = await findPendingTransaction(id);
   if (!transaction) return;
-  const payment = await getMidtransPayment(await getServerKey(transaction.owner_id), transaction.transaction_no);
+  const payment = await getMidtransPayment(await getAccount(transaction), transaction.transaction_no);
   await applyPayment(id, payment, 'midtrans');
 };
 
@@ -233,12 +242,15 @@ export const syncPendingPaymentsService = async (): Promise<number> => {
   // menit pertama masih dicek oleh layar pembayaran di Kasir
   const pending = await findPendingTransactions(new Date(now - PENDING_MAX_AGE_MS), new Date(now - MINUTE_MS), PENDING_BATCH);
 
-  for (const owner_id of new Set(pending.map((transaction) => transaction.owner_id))) {
+  // satu kelompok (owner dan modenya) memakai credential yang sama
+  const groupOf = ({ owner_id, is_test }: SalesTransaction) => `${owner_id} ${is_test}`;
+  const groups = new Map(pending.map((transaction) => [groupOf(transaction), transaction]));
+  for (const [group, { owner_id, is_test }] of groups) {
     try {
-      const serverKey = await getServerKey(owner_id);
-      for (const { id, transaction_no } of pending.filter((transaction) => transaction.owner_id === owner_id)) {
+      const account = await getAccount({ owner_id, is_test });
+      for (const { id, transaction_no } of pending.filter((transaction) => groupOf(transaction) === group)) {
         try {
-          await applyPayment(id, await getMidtransPayment(serverKey, transaction_no), 'system');
+          await applyPayment(id, await getMidtransPayment(account, transaction_no), 'system');
         } catch (err) {
           // satu transaksi yang tidak dikenal Midtrans tidak menahan yang lain
           if (!(err instanceof NotFoundError)) throw err;

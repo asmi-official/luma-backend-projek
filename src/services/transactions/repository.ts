@@ -57,9 +57,10 @@ export const findAllTransactions = async (
   return { rows, count };
 };
 
+/** Transaksi tes tetap ada di daftar, tetapi tidak dihitung */
 export const summarizeTransactions = async (where: WhereOptions, t: Transaction) => {
   const rows = (await SalesTransaction.findAll({
-    where,
+    where: { [Op.and]: [where, { is_test: false }] },
     attributes: ['status', [fn('COUNT', col('id')), 'count'], [fn('SUM', col('total')), 'total']],
     group: ['status'],
     raw: true,
@@ -101,13 +102,13 @@ export const markPendingTransaction = async (id: string, status_note: string) =>
   SalesTransaction.update({ status_note }, { where: { id, status: 'pending' } });
 
 export const findPendingTransaction = async (id: string) =>
-  SalesTransaction.findOne({ where: { id, status: 'pending' }, attributes: ['id', 'transaction_no', 'owner_id'] });
+  SalesTransaction.findOne({ where: { id, status: 'pending' }, attributes: ['id', 'transaction_no', 'owner_id', 'is_test'] });
 
 /** Yang masih menunggu pembayaran, terbaru dulu */
 export const findPendingTransactions = async (from: Date, until: Date, limit: number) =>
   SalesTransaction.findAll({
     where: { status: 'pending', created_at: { [Op.between]: [from, until] } },
-    attributes: ['id', 'transaction_no', 'owner_id'],
+    attributes: ['id', 'transaction_no', 'owner_id', 'is_test'],
     order: [['created_at', 'DESC']],
     limit,
   });
