@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { analystChatService, analystFileService, deleteChatService, getChatService, listChatsService } from './service';
+import { analystChatService, analystFileService, deleteChatService, getAnswerService, getChatService, listChatsService } from './service';
 import { parsePagination, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import type { Requester } from './types';
@@ -11,11 +11,19 @@ const requesterOf = (req: Request): Requester => {
 
 const queryText = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
-// transaksi dibuka di service setelah AI menjawab, supaya koneksi database tidak ikut menunggu beberapa menit
 export const analystChat = async (req: Request, res: Response): Promise<void> => {
   try {
     const result = await analystChatService(req.body ?? {}, (req.files as Express.Multer.File[] | undefined) ?? [], requesterOf(req));
-    sendSuccess(res, result, 'Berhasil mendapat jawaban Chat AI');
+    sendSuccess(res, result, 'Pertanyaan sedang dijawab', 202);
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getAnswer = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const answer = await getAnswerService(String(req.params.id), requesterOf(req));
+    sendSuccess(res, answer, answer.status === 'done' ? 'Berhasil mendapat jawaban Chat AI' : 'Pertanyaan sedang dijawab');
   } catch (err) {
     handleError(err, res);
   }

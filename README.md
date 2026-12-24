@@ -543,6 +543,17 @@ Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middlew
 
 Error 401 dari middleware (key salah) dikembalikan sebagai **502**, supaya FE tidak mengira sesi login Luma habis.
 
+## Chat AI (`/api/ai-analyst`)
+
+Khusus Owner. AI bisa butuh beberapa menit, lebih lama dari batas proxy untuk satu request (sekitar 90 detik), jadi pertanyaan dijawab di latar belakang (`ai-analyst/answers.ts`).
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| POST | `/api/ai-analyst/chat` | Kirim pertanyaan (JSON, atau form-data dengan `files`) → **202** `{ "answer_id" }` |
+| GET | `/api/ai-analyst/answers/:id` | `status: "processing"`, atau `"done"` dengan `chat_id` dan `message`. Tanyakan berkala; bila gagal, error AI keluar di sini. Tersedia 10 menit, hanya untuk yang bertanya |
+| GET / DELETE | `/api/ai-analyst/chats`, `/chats/:id` | Riwayat obrolan |
+| POST | `/api/ai-analyst/files` | File yang ditulis AI menjadi PDF, Word, Excel, CSV, atau MD |
+
 ## Luma MCP (`/mcp` dan `/api/mcp-connections`)
 
 Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend, dan aksesnya hanya baca.
