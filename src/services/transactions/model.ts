@@ -1,7 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
-// - pending   : QRIS sudah dibuat, uangnya belum diterima
+// - pending   : QRIS atau nomor VA sudah dibuat, uangnya belum diterima
 // - paid      : lunas, stok produk sudah berkurang
 // - cancelled : tidak jadi dibayar
 // - refunded  : uangnya dikembalikan penuh
@@ -18,6 +18,11 @@ export interface PaymentProof {
   /** Aplikasi yang dipakai pelanggan membayar, mis. gopay */
   issuer: string | null;
   acquirer: string | null;
+  /** Khusus Virtual Account */
+  bank?: string;
+  va_number?: string;
+  /** Khusus Mandiri: kode perusahaan yang diisi bersama va_number */
+  biller_code?: string;
   /** Waktu WIB dari Midtrans */
   settlement_time: string | null;
 }

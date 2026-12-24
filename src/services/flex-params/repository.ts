@@ -30,9 +30,14 @@ export const findFlexParamsByIds = async (ids: string[], t?: Transaction) => {
 };
 
 /** Id semua baris dengan nama itu, milik siapa pun; dipakai untuk mencocokkan nama metode bayar atau asal transaksi */
-export const findFlexParamIdsByName = async (type_param: string, value_param: string, t?: Transaction): Promise<string[]> => {
+export const findFlexParamIdsByName = async (type_param: string, names: string[], t?: Transaction): Promise<string[]> => {
   const rows = await FlexParam.findAll({
-    where: { [Op.and]: [{ type_param }, where(fn('upper', fn('trim', col('value_param'))), value_param.trim().toUpperCase())] },
+    where: {
+      [Op.and]: [
+        { type_param },
+        where(fn('upper', fn('trim', col('value_param'))), { [Op.in]: names.map((name) => name.trim().toUpperCase()) }),
+      ],
+    },
     attributes: ['id'],
     paranoid: false,
     transaction: t,

@@ -4,8 +4,11 @@ import sequelize from '../../databases';
 import logger from '../../config/logger';
 import {
   createMidtransQris,
-  expireMidtransQris,
+  createMidtransVa,
+  expireMidtransPayment,
   getMidtransPayment,
+  isVaBank,
+  VA_BANKS,
   type MidtransPayment,
 } from '../../clients/midtrans';
 import { assertBranchAccess, branchCondition, resolveBranch } from '../access/service';
@@ -14,8 +17,10 @@ import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
 import {
   CASH_VALUE_PARAM,
+  getPaymentMethodNames,
   PAYMENT_METHOD_TYPE_PARAM,
   QRIS_VALUE_PARAM,
+  VA_VALUE_PARAM,
   requireActivePaymentMethod,
   requireConnectedGateway,
   resolveOwnerId,
@@ -40,6 +45,7 @@ import {
   updateTransaction,
 } from './repository';
 import { getPromoPrice, getTotals } from './pricing';
+import type { PaymentProof } from './model';
 import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
 
 const LUMA_SOURCE = 'LUMA';
@@ -105,9 +111,11 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
 
 export const createTransactionService = async (input: CreateTransactionInput, requester: Requester) => {
   const method = typeof input?.payment_method === 'string' ? input.payment_method.trim().toUpperCase() : '';
-  if (method !== CASH_VALUE_PARAM && method !== QRIS_VALUE_PARAM) {
-    throw invalid('payment_method', 'Metode pembayaran harus TUNAI atau QRIS');
+  if (![CASH_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM].includes(method)) {
+    throw invalid('payment_method', 'Metode pembayaran harus TUNAI, QRIS, atau VA');
   }
+  const bank = method === VA_VALUE_PARAM ? input.bank : null;
+  if (bank !== null && !isVaBank(bank)) throw invalid('bank', `Bank harus salah satu dari: ${Object.keys(VA_BANKS).join(', ')}`);
   const quantities = parseItems(input.items);
   const isCash = method === CASH_VALUE_PARAM;
 
@@ -115,7 +123,7 @@ export const createTransactionService = async (input: CreateTransactionInput, re
     const owner_id = await resolveOwnerId(requester, t);
     const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
     const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
-    const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, LUMA_SOURCE, t);
+    const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [LUMA_SOURCE], t);
     if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
 
     const items = await prepareItems(quantities, owner_id, company_id, t);
@@ -140,27 +148,37 @@ export const createTransactionService = async (input: CreateTransactionInput, re
       await reduceProductStock(id, requester.email, t);
       return { transaction: await findTransactionById(id, t) };
     }
-    if (totals.total < 1) throw new BadRequestError('Total Rp0 tidak bisa dibayar dengan QRIS, pakai Tunai');
+    if (totals.total < 1) throw new BadRequestError('Total Rp0 hanya bisa dibayar Tunai');
+    if (bank && totals.total < VA_BANKS[bank].min) {
+      throw new BadRequestError(`VA ${VA_BANKS[bank].label} minimal Rp${VA_BANKS[bank].min.toLocaleString('id-ID')}. Pilih bank atau metode lain`);
+    }
     return { data, items, serverKey: decrypt((await requireConnectedGateway(owner_id, t)).server_key) };
   });
   if ('transaction' in draft) return draft;
 
   // kunci stok dan koneksi database sudah dilepas sebelum menunggu Midtrans.
-  // disimpan sebelum QR-nya dikirim ke Kasir, jadi tidak ada QR yang bisa dibayar tanpa catatan
+  // disimpan sebelum QR atau nomor VA-nya dikirim ke Kasir, jadi tidak ada yang bisa dibayar tanpa catatan
   const { data, items, serverKey } = draft;
   const id = randomUUID();
   const base = getPublicBaseUrl();
   const callbackUrl = base && `${base}/api/transactions/${id}/midtrans-callback`;
+  const save = (payment_proof: PaymentProof | null) =>
+    sequelize.transaction(async (t) => {
+      await createTransaction({ ...data, id, status: 'pending', payment_proof }, items, t);
+      return findTransactionById(id, t);
+    });
+
+  if (bank) {
+    const { proof, ...va } = await createMidtransVa(serverKey, data.transaction_no, data.total, bank, callbackUrl);
+    // nomor VA ikut disimpan, supaya masih bisa dilihat di Riwayat Transaksi selama belum dibayar
+    return { transaction: await save(proof), va };
+  }
   const qris = await createMidtransQris(serverKey, data.transaction_no, data.total, callbackUrl);
-  const transaction = await sequelize.transaction(async (t) => {
-    await createTransaction({ ...data, id, status: 'pending' }, items, t);
-    return findTransactionById(id, t);
-  });
-  return { transaction, qris };
+  return { transaction: await save(null), qris };
 };
 
-const EXPIRED_NOTE = 'QRIS tidak dibayar sampai batas waktunya';
-const CANCELLED_NOTE = 'QRIS dibatalkan di Kasir';
+const EXPIRED_NOTE = 'Tidak dibayar sampai batas waktunya';
+const CANCELLED_NOTE = 'Dibatalkan di Kasir';
 
 /** Mencatat hasil dari Midtrans. Aman dipanggil berkali-kali: hanya transaksi yang masih pending yang berubah */
 const applyPayment = async (id: string, payment: MidtransPayment, updated_by: string): Promise<void> => {
@@ -208,16 +226,16 @@ const findOwnTransaction = (id: string, requester: Requester) =>
 
 export const getTransactionByIdService = findOwnTransaction;
 
-/** Mencocokkan transaksi QRIS yang belum lunas dengan Midtrans; `cancel` menutup QR-nya lebih dulu */
+/** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR atau nomor VA-nya lebih dulu */
 export const checkPaymentService = async (id: string, requester: Requester, { cancel = false } = {}) => {
   const transaction = await findOwnTransaction(id, requester);
   if (transaction.status !== 'pending') return transaction;
 
   const serverKey = await getServerKey(transaction.owner_id);
   if (cancel) {
-    // dicatat sebelum QR ditutup, karena callback Midtrans bisa tiba sebelum balasannya
+    // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
     await markPendingTransaction(id, CANCELLED_NOTE);
-    await expireMidtransQris(serverKey, transaction.transaction_no);
+    await expireMidtransPayment(serverKey, transaction.transaction_no);
   }
   // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
   const payment = await getMidtransPayment(serverKey, transaction.transaction_no);
@@ -241,10 +259,10 @@ const MINUTE_MS = 60 * 1000;
 const PENDING_MAX_AGE_MS = 2 * 24 * 60 * MINUTE_MS;
 const PENDING_BATCH = 200;
 
-/** Dipakai worker: menyelesaikan QRIS yang layarnya sudah ditutup Kasir. Balasannya jumlah transaksi yang dicek */
+/** Dipakai worker: menyelesaikan QRIS dan VA yang layarnya sudah ditutup Kasir. Balasannya jumlah transaksi yang dicek */
 export const syncPendingPaymentsService = async (): Promise<number> => {
   const now = Date.now();
-  // menit pertama masih dicek oleh layar QRIS di Kasir
+  // menit pertama masih dicek oleh layar pembayaran di Kasir
   const pending = await findPendingTransactions(new Date(now - PENDING_MAX_AGE_MS), new Date(now - MINUTE_MS), PENDING_BATCH);
 
   for (const owner_id of new Set(pending.map((transaction) => transaction.owner_id))) {
@@ -259,7 +277,7 @@ export const syncPendingPaymentsService = async (): Promise<number> => {
         }
       }
     } catch (err) {
-      logger.warn(`[transactions] QRIS owner ${owner_id} belum bisa dicek: ${err instanceof Error ? err.message : String(err)}`);
+      logger.warn(`[transactions] pembayaran owner ${owner_id} belum bisa dicek: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   return pending.length;
@@ -276,9 +294,9 @@ export const getAllTransactionsService = async (
 ) => {
   const conditions: WhereOptions[] = [await branchCondition(requester, 'company_id', t)];
   if (payment_method) {
-    conditions.push({ payment_method_id: { [Op.in]: await findFlexParamIdsByName(PAYMENT_METHOD_TYPE_PARAM, payment_method, t) } });
+    conditions.push({ payment_method_id: { [Op.in]: await findFlexParamIdsByName(PAYMENT_METHOD_TYPE_PARAM, getPaymentMethodNames(payment_method), t) } });
   }
-  if (source) conditions.push({ source_id: { [Op.in]: await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, source, t) } });
+  if (source) conditions.push({ source_id: { [Op.in]: await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [source], t) } });
   if (search?.trim()) conditions.push(searchCondition(search.trim()));
 
   const { status, ...rest } = where as Record<string, unknown>;

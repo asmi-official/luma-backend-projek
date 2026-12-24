@@ -88,6 +88,27 @@ export interface MidtransQris {
   expires_at: Date;
 }
 
+/** Bank yang nomor VA-nya bisa diminta; `min` = batas terkecil dari banknya */
+export const VA_BANKS = {
+  bca: { label: 'BCA', min: 10_000 },
+  bni: { label: 'BNI', min: 1 },
+  bri: { label: 'BRI', min: 1 },
+  mandiri: { label: 'Mandiri', min: 1 },
+  permata: { label: 'Permata', min: 1 },
+  cimb: { label: 'CIMB Niaga', min: 1 },
+} as const;
+export type VaBank = keyof typeof VA_BANKS;
+export const isVaBank = (value: unknown): value is VaBank => typeof value === 'string' && Object.keys(VA_BANKS).includes(value);
+
+export interface MidtransVa {
+  bank: VaBank;
+  va_number: string;
+  /** Hanya Mandiri (Bill Payment) */
+  biller_code: string | null;
+  expires_at: Date;
+  proof: PaymentProof;
+}
+
 interface MidtransTransaction {
   status_code?: string;
   status_message?: string;
@@ -101,6 +122,10 @@ interface MidtransTransaction {
   gross_amount?: string;
   issuer?: string;
   acquirer?: string;
+  va_numbers?: { bank: string; va_number: string }[];
+  permata_va_number?: string;
+  bill_key?: string;
+  biller_code?: string;
   actions?: { name: string; url: string }[];
 }
 
@@ -135,6 +160,9 @@ const request = async (
 // QR GoPay/QRIS berlaku 15 menit kalau tidak diatur
 const DEFAULT_EXPIRY_MS = 15 * 60 * 1000;
 
+// pelanggan membayar di depan kasir, jadi tidak perlu sampai 24 jam seperti bawaan Midtrans
+const VA_EXPIRY_MINUTES = 60;
+
 // waktu dari Midtrans selalu WIB tanpa zona, mis. "2026-12-24 10:15:00"
 const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
   const time = new Date(`${value?.replace(' ', 'T')}+07:00`);
@@ -142,24 +170,93 @@ const parseMidtransTime = (value: string | undefined, fallback: Date): Date => {
 };
 
 /** `callbackUrl` dipanggil Midtrans tiap status pembayaran ini berubah, jadi Owner tidak perlu mengaturnya di dashboard Midtrans */
+const charge = async (serverKey: string, label: string, data: object, callbackUrl: string | null) => {
+  const { code, body } = await request(
+    'POST', 'charge', serverKey, data, callbackUrl ? { 'X-Override-Notification': callbackUrl } : undefined
+  );
+  if (code === 402) throw new BadRequestError(`${label} belum aktif di akun Midtrans Anda. Aktifkan di dashboard Midtrans atau pilih yang lain`);
+  const fail = () => {
+    const reason = body.validation_messages?.join(', ') || body.status_message || `kode ${code}`;
+    return new BadRequestError(`Midtrans tidak bisa membuat ${label}: ${reason}`);
+  };
+  if (code !== 201) throw fail();
+  return { body, fail };
+};
+
 export const createMidtransQris = async (
   serverKey: string,
   order_id: string,
   amount: number,
   callbackUrl: string | null
 ): Promise<MidtransQris> => {
-  const { code, body } = await request('POST', 'charge', serverKey, {
-    payment_type: 'qris',
-    transaction_details: { order_id, gross_amount: amount },
-  }, callbackUrl ? { 'X-Override-Notification': callbackUrl } : undefined);
-
+  const { body, fail } = await charge(
+    serverKey, 'QRIS', { payment_type: 'qris', transaction_details: { order_id, gross_amount: amount } }, callbackUrl
+  );
   const qr_url = body.actions?.find((action) => action.name === 'generate-qr-code')?.url;
-  if (code !== 201 || !qr_url) {
-    const reason = body.validation_messages?.join(', ') || body.status_message || `kode ${code}`;
-    throw new BadRequestError(`Midtrans tidak bisa membuat QRIS: ${reason}`);
-  }
+  if (!qr_url) throw fail();
 
   return { qr_url, expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + DEFAULT_EXPIRY_MS)) };
+};
+
+// tiap bank menaruh nomornya di kolom yang berbeda
+const getVaDetails = (body: MidtransTransaction): Pick<PaymentProof, 'bank' | 'va_number' | 'biller_code'> => {
+  if (body.bill_key) return { bank: 'mandiri', va_number: body.bill_key, ...(body.biller_code && { biller_code: body.biller_code }) };
+  if (body.permata_va_number) return { bank: 'permata', va_number: body.permata_va_number };
+  const va = body.va_numbers?.[0];
+  return va ? { bank: va.bank, va_number: va.va_number } : {};
+};
+
+const toProof = (body: MidtransTransaction): PaymentProof => ({
+  provider: 'MIDTRANS',
+  transaction_id: body.transaction_id ?? null,
+  reference_id: body.reference_id ?? null,
+  transaction_status: body.transaction_status ?? 'pending',
+  gross_amount: body.gross_amount ?? null,
+  issuer: body.issuer ?? null,
+  acquirer: body.acquirer ?? null,
+  ...getVaDetails(body),
+  settlement_time: body.settlement_time ?? null,
+});
+
+const getVaCharge = (bank: VaBank): object => {
+  switch (bank) {
+    case 'mandiri':
+      return { payment_type: 'echannel', echannel: { bill_info1: 'Pembayaran:', bill_info2: 'Pesanan Kasir' } };
+    case 'permata':
+      return { payment_type: 'permata' };
+    default:
+      return { payment_type: 'bank_transfer', bank_transfer: { bank } };
+  }
+};
+
+/** Meminta nomor Virtual Account ke Midtrans */
+export const createMidtransVa = async (
+  serverKey: string,
+  order_id: string,
+  amount: number,
+  bank: VaBank,
+  callbackUrl: string | null
+): Promise<MidtransVa> => {
+  const { body, fail } = await charge(
+    serverKey,
+    `VA ${VA_BANKS[bank].label}`,
+    {
+      ...getVaCharge(bank),
+      transaction_details: { order_id, gross_amount: amount },
+      custom_expiry: { expiry_duration: VA_EXPIRY_MINUTES, unit: 'minute' },
+    },
+    callbackUrl
+  );
+  const proof = toProof(body);
+  if (!proof.va_number) throw fail();
+
+  return {
+    bank,
+    va_number: proof.va_number,
+    biller_code: proof.biller_code ?? null,
+    expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + VA_EXPIRY_MINUTES * 60 * 1000)),
+    proof,
+  };
 };
 
 const getPaymentStatus = ({ transaction_status, fraud_status }: MidtransTransaction): MidtransPayment['status'] => {
@@ -177,7 +274,7 @@ const getPaymentStatus = ({ transaction_status, fraud_status }: MidtransTransact
 /** Status pembayaran beserta buktinya, langsung dari Midtrans */
 export const getMidtransPayment = async (serverKey: string, order_id: string): Promise<MidtransPayment> => {
   const { code, body } = await request('GET', `${order_id}/status`, serverKey);
-  if (code === 404) throw new NotFoundError('Pembayaran QRIS tidak ditemukan di Midtrans');
+  if (code === 404) throw new NotFoundError('Pembayaran tidak ditemukan di Midtrans');
   if (!body.transaction_status) {
     throw new InternalServerError('Midtrans tidak memberikan status pembayaran, silakan coba lagi');
   }
@@ -185,20 +282,12 @@ export const getMidtransPayment = async (serverKey: string, order_id: string): P
   return {
     status: getPaymentStatus(body),
     paid_at: parseMidtransTime(body.settlement_time, new Date()),
-    proof: {
-      provider: 'MIDTRANS',
-      transaction_id: body.transaction_id ?? null,
-      reference_id: body.reference_id ?? null,
-      transaction_status: body.transaction_status,
-      gross_amount: body.gross_amount ?? null,
-      issuer: body.issuer ?? null,
-      acquirer: body.acquirer ?? null,
-      settlement_time: body.settlement_time ?? null,
-    },
+    proof: toProof(body),
   };
 };
 
+/** Menutup QR atau nomor VA */
 // hanya transaksi yang belum dibayar yang bisa ditutup; yang sudah dibayar ditolak Midtrans (412) dan tetap lunas
-export const expireMidtransQris = async (serverKey: string, order_id: string): Promise<void> => {
+export const expireMidtransPayment = async (serverKey: string, order_id: string): Promise<void> => {
   await request('POST', `${order_id}/expire`, serverKey);
 };
