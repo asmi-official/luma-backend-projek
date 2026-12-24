@@ -38,7 +38,7 @@ luma-backend-projek/
 │   │   ├── migrator.ts                 # Konfigurasi Umzug
 │   │   └── migrate.ts                  # CLI migration (up/down/status)
 │   ├── clients/
-│   │   ├── midtrans.ts                 # HTTP client verifikasi credential Midtrans
+│   │   ├── midtrans.ts                 # HTTP client Midtrans: verifikasi credential dan QRIS
 │   │   ├── middleware-ai.ts            # HTTP client ke Middleware AI (akun Gemini, login, dll)
 │   │   ├── social-media.ts             # kontrak client sosial media + registri platform
 │   │   ├── meta.ts                     # Facebook Page & Instagram: tes token, perpanjang token
@@ -67,6 +67,7 @@ luma-backend-projek/
 │       ├── role-menu-permissions/      # Akses menu per role
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
+│       ├── qris-payments/              # QRIS Kasir lewat Midtrans
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── inventory/                  # Stok masuk (belanja)
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
@@ -382,6 +383,18 @@ Perilaku:
 - Sebelum disimpan, `server_key` **diuji ke API Midtrans**. Ditolak → 400, tidak ada yang tersimpan
 - `server_key` di response ter-mask (`••••xyZ`). Pakai `?reveal=true` untuk nilai utuh
 - `GET` saat belum terhubung mengembalikan **200** dengan `is_connected: false` (bukan 404), supaya UI bisa menampilkan status
+
+### QRIS Kasir — `/api/qris-payments`
+
+Butuh menu `Kasir`, metode QRIS yang aktif, dan Midtrans yang terhubung.
+
+| Method | URL | Keterangan |
+|--------|-----|-----------|
+| POST | `/` | Buat QR `{ amount }`, balasannya `order_id`, `qr_url`, `expires_at` |
+| GET | `/:order_id` | Status di Midtrans: `pending`, `paid`, atau `closed` |
+| POST | `/:order_id/cancel` | Tutup QR yang belum dibayar. Balasannya status terakhir, jadi bisa `paid` kalau pelanggan sudah telanjur membayar |
+
+Tidak ada tabel: statusnya selalu dibaca dari Midtrans memakai server key milik owner.
 
 ### Products — `/api/products`
 | Method | URL | Auth | Keterangan |

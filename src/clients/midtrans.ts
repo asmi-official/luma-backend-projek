@@ -1,5 +1,5 @@
 import axios, { AxiosError } from 'axios';
-import { BadRequestError, InternalServerError } from '../utils/app-error';
+import { AppError, BadRequestError, InternalServerError, NotFoundError } from '../utils/app-error';
 
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -73,4 +73,94 @@ export const verifyMidtransCredential = async (serverKey: string): Promise<void>
 
     throw new InternalServerError('Tidak dapat terhubung ke Midtrans, periksa koneksi internet server');
   }
+};
+
+export type MidtransQrisStatus = 'pending' | 'paid' | 'closed';
+
+export interface MidtransQris {
+  qr_url: string;
+  expires_at: Date;
+}
+
+interface MidtransTransaction {
+  status_code?: string;
+  status_message?: string;
+  validation_messages?: string[];
+  transaction_status?: string;
+  fraud_status?: string;
+  expiry_time?: string;
+  actions?: { name: string; url: string }[];
+}
+
+// Midtrans menaruh hasil di status_code dalam body, dan HTTP status-nya tidak selalu sama
+const request = async (
+  method: 'GET' | 'POST',
+  path: string,
+  serverKey: string,
+  data?: unknown
+): Promise<{ code: number; body: MidtransTransaction }> => {
+  try {
+    const res = await axios.request<MidtransTransaction>({
+      method,
+      url: `${getBaseUrl()}/v2/${path}`,
+      data,
+      headers: { Authorization: buildAuthHeader(serverKey), Accept: 'application/json' },
+      timeout: REQUEST_TIMEOUT_MS,
+      validateStatus: () => true,
+    });
+    const code = Number(res.data?.status_code) || res.status;
+    if (code === 401) {
+      throw new BadRequestError('Server Key Midtrans ditolak. Minta Owner memeriksanya di menu Metode Pembayaran');
+    }
+    return { code, body: res.data ?? {} };
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new InternalServerError('Tidak dapat terhubung ke Midtrans, silakan coba lagi');
+  }
+};
+
+// QR GoPay/QRIS berlaku 15 menit kalau tidak diatur
+const DEFAULT_EXPIRY_MS = 15 * 60 * 1000;
+
+// waktu dari Midtrans selalu WIB tanpa zona, mis. "2026-12-24 10:15:00"
+const parseMidtransTime = (value: string | undefined): Date => {
+  const time = new Date(`${value?.replace(' ', 'T')}+07:00`);
+  return Number.isNaN(time.getTime()) ? new Date(Date.now() + DEFAULT_EXPIRY_MS) : time;
+};
+
+export const createMidtransQris = async (serverKey: string, order_id: string, amount: number): Promise<MidtransQris> => {
+  const { code, body } = await request('POST', 'charge', serverKey, {
+    payment_type: 'qris',
+    transaction_details: { order_id, gross_amount: amount },
+  });
+
+  const qr_url = body.actions?.find((action) => action.name === 'generate-qr-code')?.url;
+  if (code !== 201 || !qr_url) {
+    const reason = body.validation_messages?.join(', ') || body.status_message || `kode ${code}`;
+    throw new BadRequestError(`Midtrans tidak bisa membuat QRIS: ${reason}`);
+  }
+
+  return { qr_url, expires_at: parseMidtransTime(body.expiry_time) };
+};
+
+export const getMidtransQrisStatus = async (serverKey: string, order_id: string): Promise<MidtransQrisStatus> => {
+  const { code, body } = await request('GET', `${order_id}/status`, serverKey);
+  if (code === 404) throw new NotFoundError('Pembayaran QRIS tidak ditemukan');
+
+  switch (body.transaction_status) {
+    case 'settlement':
+    case 'capture':
+      return !body.fraud_status || body.fraud_status === 'accept' ? 'paid' : 'pending';
+    case 'pending':
+      return 'pending';
+    case undefined:
+      throw new InternalServerError('Midtrans tidak memberikan status pembayaran, silakan coba lagi');
+    default:
+      return 'closed';
+  }
+};
+
+// hanya transaksi yang belum dibayar yang bisa ditutup; yang sudah dibayar ditolak Midtrans (412) dan tetap lunas
+export const expireMidtransQris = async (serverKey: string, order_id: string): Promise<void> => {
+  await request('POST', `${order_id}/expire`, serverKey);
 };
