@@ -419,6 +419,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/` | Bearer | Buat produk (multipart, field foto: `photo`) |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
+| GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
 | PUT | `/:id` | Bearer | Update (multipart) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
@@ -426,6 +427,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
+- `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum PPN. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
 
 ### Inventory — `/api/inventories`
 | Method | URL | Auth | Keterangan |

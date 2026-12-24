@@ -7,6 +7,7 @@ import {
   updateProductService,
   deleteProductService,
 } from './service';
+import { getProductSalesAnalyticsService } from './sales-analytics';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import { parseFilterQuery, parseSortQuery, buildWhereFromFilters, buildOrderFromSort } from '../../utils/query-filter';
@@ -100,6 +101,19 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail produk');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const getProductSalesAnalytics = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await getProductSalesAnalyticsService(req.params['id'] as string, req.user!, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Berhasil mengambil analitik penjualan produk');
   } catch (err) {
     await t.rollback();
     handleError(err, res);
