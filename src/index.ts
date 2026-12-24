@@ -25,6 +25,9 @@ app.use(express.urlencoded({ extended: true }));
 // sajikan file hasil upload (foto produk, dokumen, dll) sebagai static file
 app.use(`/${UPLOAD_FOLDER}`, express.static(path.resolve(UPLOAD_FOLDER)));
 
+// gambar bawaan aplikasi, mis. logo bank di master VA_BANK
+app.use('/assets', express.static(path.resolve('assets')));
+
 app.get('/', (_req, res) => {
   res.json({ message: 'Server is running' });
 });

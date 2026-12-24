@@ -670,6 +670,20 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('GET', '/transactions?payment_method=QRIS')).body.meta.total, 0);
   });
 
+  it('master bank VA berisi bank dari Midtrans beserta logonya, dan tidak bisa diubah usaha', async () => {
+    const { owner } = await setup('BankVa');
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'type_param', operator: 'equal', value: 'VA_BANK' }]));
+    const banks = (await owner('GET', `/flex-params?filter=${filter}&limit=50`)).body.data as { id: string; value_param: string; photo_url: string }[];
+    assert.deepEqual(banks.map((bank) => bank.value_param).sort(),
+      ['BCA', 'BNI', 'BRI', 'BSI', 'CIMB', 'DANAMON', 'MANDIRI', 'PERMATA', 'SAQU', 'SEABANK']);
+    for (const { photo_url } of banks) {
+      const res = await fetch(`${URL}${new globalThis.URL(photo_url).pathname}`);
+      assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/png'], photo_url);
+    }
+    assert.equal((await owner('POST', '/flex-params', { type_param: 'VA_BANK', value_param: 'x' })).status, 403);
+    assert.equal((await owner('DELETE', `/flex-params/${banks[0]!.id}`)).status, 403);
+  });
+
   it('QRIS yang dibayar setelah layar Kasir ditutup diselesaikan worker', async () => {
     const { owner, kasir, produk, metode, stok } = await setupKasir('Worker');
     const aktif = await metode('QRIS');
