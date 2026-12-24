@@ -21,9 +21,17 @@ export const up: Migration = async ({ context }) => {
 
     ALTER TABLE transactions ADD COLUMN IF NOT EXISTS is_test BOOLEAN NOT NULL DEFAULT false;
   `);
-  // yang masih menunggu harus tetap dicek ke Sandbox
   if (environment === 'sandbox') {
-    await context.sequelize.query(`UPDATE transactions SET is_test = true WHERE status = 'pending'`);
+    await context.sequelize.query(`
+      -- usaha contoh API integrasi memakai kunci simulasi, bukan Midtrans Sandbox, dan penjualannya harus tetap dihitung
+      UPDATE payment_gateways SET environment = 'production' WHERE merchant_id = 'SANDBOX' AND client_key = 'SANDBOX';
+
+      -- yang masih menunggu harus tetap dicek ke Sandbox
+      UPDATE transactions t SET is_test = true
+      WHERE status = 'pending' AND NOT EXISTS (
+        SELECT 1 FROM payment_gateways g WHERE g.owner_id = t.owner_id AND g.merchant_id = 'SANDBOX' AND g.client_key = 'SANDBOX'
+      );
+    `);
   }
 };
 
