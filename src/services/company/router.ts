@@ -10,10 +10,12 @@ import { authenticate } from '../../middlewares/authenticate';
 
 const router = Router();
 
-router.post('/', authenticate, createCompany);
+router.use(authenticate);
+
+router.post('/', createCompany);
 router.get('/', getAllCompanies);
-router.get('/:id', authenticate, getCompanyById);
-router.put('/:id', authenticate, updateCompany);
-router.delete('/:id', authenticate, deleteCompany);
+router.get('/:id', getCompanyById);
+router.put('/:id', updateCompany);
+router.delete('/:id', deleteCompany);
 
 export default router;

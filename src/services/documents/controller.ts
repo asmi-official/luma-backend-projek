@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import sequelize from '../../databases';
-import { uploadDocumentService, getDocumentService, updateDocumentService, deleteDocumentService, bulkUploadDocumentService, bulkUpdateDocumentService, bulkUpsertDocumentService, BulkUpsertItem } from './service';
+import { assertOwnDocuments, uploadDocumentService, getDocumentService, updateDocumentService, deleteDocumentService, bulkUploadDocumentService, bulkUpdateDocumentService, bulkUpsertDocumentService, BulkUpsertItem } from './service';
 import { sendSuccess, sendCreated, sendBadRequest } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 
@@ -33,7 +33,7 @@ export const uploadDocument = async (req: Request, res: Response): Promise<void>
 export const getDocument = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const result = await getDocumentService(req.params['id'] as string, t);
+    const result = await getDocumentService(req.params['id'] as string, req.user!, t);
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil dokumen');
   } catch (err) {
@@ -47,6 +47,7 @@ export const updateDocument = async (req: Request, res: Response): Promise<void>
   try {
     const { email } = req.user!;
 
+    await assertOwnDocuments([req.params['id'] as string], req.user!, t);
     const result = await updateDocumentService(
       req.params['id'] as string,
       {
@@ -105,6 +106,8 @@ export const bulkUpdateDocument = async (req: Request, res: Response): Promise<v
       return;
     }
 
+    await assertOwnDocuments(ids, req.user!, t);
+
     if (files.length > 0) {
       // ada file → update per id sesuai urutan, file[i] untuk ids[i]
       for (let i = 0; i < ids.length; i++) {
@@ -148,6 +151,9 @@ export const bulkUpsertDocument = async (req: Request, res: Response): Promise<v
         ? [req.body.ids]
         : [];
 
+    // id yang belum ada dibuat sebagai dokumen baru, jadi hanya yang sudah ada yang diperiksa
+    await assertOwnDocuments(ids.filter((id): id is string => !!id), req.user!, t, { allowMissing: true });
+
     const items: BulkUpsertItem[] = files.map((file, i) => ({
       file,
       id: ids[i] || undefined,
@@ -176,6 +182,7 @@ export const deleteDocument = async (req: Request, res: Response): Promise<void>
   try {
     const { email } = req.user!;
 
+    await assertOwnDocuments([req.params['id'] as string], req.user!, t);
     await deleteDocumentService(req.params['id'] as string, email, t);
 
     await t.commit();

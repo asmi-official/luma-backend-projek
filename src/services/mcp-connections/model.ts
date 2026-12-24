@@ -1,10 +1,12 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type { ApiKeyAccess } from '../api-keys/types';
 
 // key   → x-api-key yang dibuat Owner di menu Luma MCP
 // login → aplikasi AI yang diizinkan Owner lewat halaman login Luma (OAuth)
-export type McpConnectionType = 'key' | 'login';
-export const MCP_CONNECTION_TYPES: McpConnectionType[] = ['key', 'login'];
+// api   → x-api-key untuk aplikasi luar, dibuat Owner di Profil. Tidak laku di MCP, dan sebaliknya
+export type McpConnectionType = 'key' | 'login' | 'api';
+export const MCP_CONNECTION_TYPES: McpConnectionType[] = ['key', 'login', 'api'];
 
 export interface McpConnectionAttributes {
   id: string;
@@ -12,6 +14,7 @@ export interface McpConnectionAttributes {
   type: McpConnectionType;
   secret_hash: string; // SHA-256 dari key, atau dari kode/refresh token yang sedang berlaku
   key_prefix: string | null; // awal key, supaya Owner bisa mengenali key-nya
+  access: ApiKeyAccess | null; // khusus type api
   last_used_at: Date | null;
   expires_at: Date | null; // null = berlaku sampai diputuskan
   user_id: string;
@@ -25,7 +28,7 @@ export interface McpConnectionAttributes {
 }
 
 export interface McpConnectionCreationAttributes
-  extends Optional<McpConnectionAttributes, 'id' | 'key_prefix' | 'last_used_at' | 'expires_at'> {}
+  extends Optional<McpConnectionAttributes, 'id' | 'key_prefix' | 'access' | 'last_used_at' | 'expires_at'> {}
 
 class McpConnection
   extends Model<McpConnectionAttributes, McpConnectionCreationAttributes>
@@ -36,6 +39,7 @@ class McpConnection
   declare type: McpConnectionType;
   declare secret_hash: string;
   declare key_prefix: string | null;
+  declare access: ApiKeyAccess | null;
   declare last_used_at: Date | null;
   declare expires_at: Date | null;
   declare user_id: string;
@@ -55,6 +59,7 @@ McpConnection.init(
     type: { type: DataTypes.STRING(20), allowNull: false, validate: { isIn: [MCP_CONNECTION_TYPES] } },
     secret_hash: { type: DataTypes.STRING(64), allowNull: false },
     key_prefix: { type: DataTypes.STRING(16), allowNull: true, defaultValue: null },
+    access: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
     last_used_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     expires_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     user_id: { type: DataTypes.UUID, allowNull: false },

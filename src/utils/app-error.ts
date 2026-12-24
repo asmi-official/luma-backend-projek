@@ -57,6 +57,12 @@ export class ConflictError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  constructor(message: string, public retryAfterSeconds: number) {
+    super(message, 429);
+  }
+}
+
 export class InternalServerError extends AppError {
   constructor(message = 'Terjadi kesalahan pada server') {
     super(message, 500);
@@ -98,6 +104,7 @@ export const handleError = (err: unknown, res: Response): Response => {
     };
     if (err.errors) body['errors'] = err.errors;
     if (err.code) body['code'] = err.code;
+    if (err instanceof TooManyRequestsError) res.set('Retry-After', String(err.retryAfterSeconds));
     return res.status(err.statusCode).json(body);
   }
 

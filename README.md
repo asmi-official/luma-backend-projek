@@ -47,7 +47,7 @@ luma-backend-projek/
 │   │   ├── logger.ts                   # Winston logger
 │   │   └── multer.ts                   # Konfigurasi upload (max 10MB)
 │   ├── middlewares/
-│   │   ├── authenticate.ts             # Verifikasi JWT Bearer token
+│   │   ├── authenticate.ts             # Verifikasi JWT Bearer token, atau x-api-key dari aplikasi luar
 │   │   └── http-logger.ts              # Morgan stream ke Winston
 │   ├── router/
 │   │   └── indext.ts                   # Agregasi semua route service
@@ -80,6 +80,7 @@ luma-backend-projek/
 │       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
 │       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
+│       ├── api-keys/                   # API integrasi: x-api-key untuk aplikasi luar (tabelnya mcp_connections)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
 ├── files/                              # File upload (dibuat otomatis)
@@ -319,12 +320,14 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat flex param, opsional foto |
 | POST | `/bulk` | Bearer | Buat banyak sekaligus |
-| GET | `/` | - | List semua |
-| GET | `/type/:type_param` | - | List by type |
-| GET | `/header/:header_id` | - | List by header id |
+| GET | `/` | Bearer | List semua |
+| GET | `/type/:type_param` | Bearer | List by type |
+| GET | `/header/:header_id` | Bearer | List by header id |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update, opsional ganti foto |
 | DELETE | `/:id` | Bearer | Hapus + hapus foto |
+
+Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usaha itu. Selain itu master bersama: semua usaha bisa membacanya, dan mengubahnya hanya lewat migration atau database (tulis → 403).
 
 `UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
 
@@ -342,7 +345,7 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat company, `company_code` digenerate otomatis |
-| GET | `/` | - | List company |
+| GET | `/` | Bearer | List company |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update (hanya owner pemilik) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
@@ -614,7 +617,7 @@ Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskann
 
 Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend, dan aksesnya hanya baca.
 
-Semua sambungan ada di satu tabel, `mcp_connections`, dan rahasianya hanya disimpan sebagai hash. Dua cara masuk:
+Semua sambungan ada di satu tabel, `mcp_connections` (dipakai bersama API integrasi), dan rahasianya hanya disimpan sebagai hash. Dua cara masuk:
 
 - **Login Luma (`login`)** untuk Claude dan ChatGPT: OAuth dengan PKCE dan pendaftaran otomatis (`oauth.ts`). `client_id` dan permintaan izin berupa token bertanda tangan, jadi tidak perlu tabel sendiri. Access token berlaku 1 jam; refresh token 30 hari dan sekali pakai.
 - **x-api-key (`key`)** untuk Claude Code dan alat developer: dibuat di menu, ditampilkan sekali, dikirim di header `X-Api-Key` (atau `Authorization: Bearer`).
@@ -631,6 +634,22 @@ Semua sambungan ada di satu tabel, `mcp_connections`, dan rahasianya hanya disim
 | POST / GET / POST | `/oauth/register`, `/oauth/authorize`, `/oauth/token` | Pendaftaran aplikasi, permintaan izin (membuka `FRONTEND_URL/hubungkan-ai`), dan penukaran token |
 
 Error 401 dari luma-mcp (key backend salah) dikembalikan sebagai **502**, supaya aplikasi AI tidak mengira login Luma habis. Domain backend harus meneruskan `/mcp`, `/oauth`, dan `/.well-known` ke backend, bukan hanya `/api`.
+
+## API integrasi (`x-api-key`)
+
+Owner membuat key di halaman Profil supaya aplikasi luar (aplikasi khusus milik customer, atau sistem mitra) bisa memakai endpoint `/api` yang sama dengan web. Kirim key di header `X-Api-Key`, tanpa `Authorization`. Dokumentasi untuk developer luar ada di frontend, `/dokumentasi-api`.
+
+- Tersimpan di `mcp_connections` dengan `type = 'api'`, sebagai hash. Key MCP tidak laku di `/api`, dan key API tidak laku di `/mcp`.
+- `access` di tabel itu berisi `modules` (`read` atau `write` per data) dan `branch_ids` (null = semua cabang).
+- Data yang bisa dibuka terdaftar di `api-keys/modules.ts`. **Route yang tidak didaftarkan selalu ditolak (403)**: login dan profil, role, pembuatan key, kunci Midtrans, AI Connect, Chat AI, dokumen lepas, notifikasi, dan bantuan. Metode Pembayaran, Cabang & Dashboard, dan Karyawan hanya bisa dibaca.
+- Key diperlakukan seperti karyawan: aturan `requireMenu` dan cabang tetap berlaku, dan key tidak pernah dianggap Owner. Karena itu controller mengirim `req.user!` apa adanya ke service.
+- Batasnya 120 permintaan per menit per key; lebih dari itu **429** dengan header `Retry-After`. Perubahannya tercatat sebagai `API: <nama key>` di `created_by` dan `updated_by`.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/api-keys` | `keys` milik usaha ini, `modules` yang bisa dipilih, dan `requests_per_minute`. Khusus Owner, begitu juga yang di bawah |
+| POST | `/api/api-keys` | Buat key `{ "name", "modules": { "products": "read", "transactions": "write" }, "branch_ids"?, "expires_in_days"? }`. Key utuh hanya ada di respons ini |
+| DELETE | `/api/api-keys/:id` | Cabut key, langsung berlaku |
 
 ## Akun Sosial Media (`/api/marketing-social-accounts`)
 

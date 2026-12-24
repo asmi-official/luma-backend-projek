@@ -2,6 +2,8 @@ import type { Request, Response } from 'express';
 import sequelize from '../../databases';
 import {
   createCompanyService,
+  getAllCompaniesService,
+  getCompanyByIdService,
   updateCompanyService,
   deleteCompanyService,
   createCabangService,
@@ -11,9 +13,8 @@ import {
   deleteCabangService,
 } from './service';
 import { getCabangSummaryService, getCabangTodayTotalsService } from './summary';
-import { findAllCompanies, findCompanyById } from './repository';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
-import { handleError, NotFoundError, ForbiddenError } from '../../utils/app-error';
+import { handleError, ForbiddenError } from '../../utils/app-error';
 import { parseFilterQuery, parseSortQuery, buildWhereFromFilters, buildOrderFromSort } from '../../utils/query-filter';
 import { OWNER_ROLE } from '../users/model';
 
@@ -69,7 +70,7 @@ export const getAllCompanies = async (req: Request, res: Response): Promise<void
   const t = await sequelize.transaction();
   try {
     const { where, order } = buildCompanyQueryOptions(req);
-    const result = await findAllCompanies(where, order, t);
+    const result = await getAllCompaniesService(where, order, req.user!, t);
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil data companies');
   } catch (err) {
@@ -81,8 +82,7 @@ export const getAllCompanies = async (req: Request, res: Response): Promise<void
 export const getCompanyById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const result = await findCompanyById(req.params['id'] as string, t);
-    if (!result) throw new NotFoundError('Company tidak ditemukan');
+    const result = await getCompanyByIdService(req.params['id'] as string, req.user!, t);
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil company');
   } catch (err) {
@@ -165,9 +165,7 @@ const buildCabangQueryOptions = (req: Request) => {
 export const createCabang = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createCabangService(req.body, { user_id, role, email }, t);
+    const result = await createCabangService(req.body, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Cabang berhasil dibuat');
@@ -180,13 +178,12 @@ export const createCabang = async (req: Request, res: Response): Promise<void> =
 export const getAllCabangs = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildCabangQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { search } = req.query as { search?: string };
 
     const { rows, count } = await getAllCabangsService(
-      { user_id, role },
+      req.user!,
       where,
       order,
       page,
@@ -206,9 +203,7 @@ export const getAllCabangs = async (req: Request, res: Response): Promise<void> 
 export const getCabangById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getCabangByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getCabangByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail cabang');
@@ -245,12 +240,10 @@ export const getCabangSummary = async (req: Request, res: Response): Promise<voi
 export const updateCabang = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await updateCabangService(
       req.params['id'] as string,
       req.body,
-      { user_id, role, email },
+      req.user!,
       t
     );
 
@@ -265,9 +258,7 @@ export const updateCabang = async (req: Request, res: Response): Promise<void> =
 export const deleteCabang = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteCabangService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteCabangService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Cabang berhasil dihapus');

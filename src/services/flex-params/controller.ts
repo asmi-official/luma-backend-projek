@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
+import { Op, type Transaction } from 'sequelize';
 import sequelize from '../../databases';
-import { createFlexParamService, bulkCreateFlexParamService, updateFlexParamService, deleteFlexParamService } from './service';
-import { findAllFlexParams, findFlexParamById, findFlexParamsByType, findFlexParamsByHeaderId } from './repository';
+import { createFlexParamService, bulkCreateFlexParamService, updateFlexParamService, deleteFlexParamService, visibleFlexParams } from './service';
+import { findAllFlexParams, findVisibleFlexParam, findFlexParamsByType, findFlexParamsByHeaderId } from './repository';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError, NotFoundError, BadRequestError } from '../../utils/app-error';
 import { CreateFlexParamInput } from './types';
@@ -35,13 +36,13 @@ const FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS = FLEX_PARAM_FILTERABLE_KEYS.filter((ke
 // header_id sudah fixed dari path param, tidak perlu (dan tidak boleh) difilter lagi lewat query
 const FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS = FLEX_PARAM_FILTERABLE_KEYS.filter((key) => key !== 'header_id');
 
-const buildFlexParamQueryOptions = (req: Request, allowedKeys: readonly string[]) => {
+const buildFlexParamQueryOptions = async (req: Request, allowedKeys: readonly string[], t: Transaction) => {
   const { filter, sort, order: orderDirection } = req.query as { filter?: string; sort?: string; order?: string };
   const filters = parseFilterQuery(filter);
   const sortCondition = parseSortQuery(sort, orderDirection);
 
   return {
-    where: buildWhereFromFilters(filters, allowedKeys),
+    where: { [Op.and]: [buildWhereFromFilters(filters, allowedKeys), await visibleFlexParams(req.user!, t)] },
     order: buildOrderFromSort(sortCondition, allowedKeys),
   };
 };
@@ -107,7 +108,7 @@ export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<
 export const getAllFlexParams = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findAllFlexParams(where, order, page, limit, t);
     await t.commit();
@@ -121,7 +122,7 @@ export const getAllFlexParams = async (req: Request, res: Response): Promise<voi
 export const getFlexParamById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const result = await findFlexParamById(req.params['id'] as string, t);
+    const result = await findVisibleFlexParam(req.params['id'] as string, await visibleFlexParams(req.user!, t), t);
     if (!result) throw new NotFoundError('Flex param tidak ditemukan');
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil flex param');
@@ -134,7 +135,7 @@ export const getFlexParamById = async (req: Request, res: Response): Promise<voi
 export const getFlexParamsByType = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findFlexParamsByType(req.params['type_param'] as string, where, order, page, limit, t);
     await t.commit();
@@ -148,7 +149,7 @@ export const getFlexParamsByType = async (req: Request, res: Response): Promise<
 export const getFlexParamsByHeaderId = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findFlexParamsByHeaderId(req.params['header_id'] as string, where, order, page, limit, t);
     await t.commit();
