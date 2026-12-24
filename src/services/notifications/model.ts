@@ -1,12 +1,14 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 
 // PAYMENT_SUCCESS     → pembayaran lewat Midtrans (QRIS, VA, e-wallet) masuk; Tunai tidak dikirim
 // PAYMENT_STOCK_SHORT → pembayaran masuk, tetapi stoknya kurang
 // TRANSACTION_REFUNDED → transaksi lunas dibatalkan
 // SHIFT_DIFFERENCE    → uang di laci tidak cocok saat kasir ditutup
 // STOCK_LOW / EMPTY   → stok produk menipis / habis karena penjualan
-// PRODUCT_COPY_SKIPPED → ada produk yang tidak ikut tersalin ke cabang lain, hanya untuk yang menyalin
+// PRODUCT_COPY_*, CATEGORY_COPY_* → satu kali salin ke cabang lain, hanya untuk yang menyalin; barisnya berganti dari RUNNING
+//                       ke hasilnya: DONE, SKIPPED (ada kategori yang belum ada di cabang tujuan), atau FAILED
 // PROMO_ENDING        → promo berakhir besok
 // CONTENT_*           → tayang terjadwal berhasil / tidak jadi diposting
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
@@ -17,7 +19,13 @@ export type NotificationType =
   | 'SHIFT_DIFFERENCE'
   | 'STOCK_LOW'
   | 'STOCK_EMPTY'
+  | 'PRODUCT_COPY_RUNNING'
+  | 'PRODUCT_COPY_DONE'
   | 'PRODUCT_COPY_SKIPPED'
+  | 'PRODUCT_COPY_FAILED'
+  | 'CATEGORY_COPY_RUNNING'
+  | 'CATEGORY_COPY_DONE'
+  | 'CATEGORY_COPY_FAILED'
   | 'PROMO_ENDING'
   | 'CONTENT_PUBLISHED'
   | 'CONTENT_FAILED'
@@ -34,11 +42,12 @@ export interface NotificationAttributes {
   owner_id: string;
   user_id: string | null; // null = semua yang boleh membuka menu dan cabangnya
   read_by: string[];
+  details: CopyProgress | CopyReport | null; // laporan yang dibuka dari notifikasinya
   created_at?: Date;
 }
 
 export interface NotificationCreationAttributes
-  extends Optional<NotificationAttributes, 'id' | 'reference_id' | 'company_id' | 'user_id' | 'read_by'> {}
+  extends Optional<NotificationAttributes, 'id' | 'reference_id' | 'company_id' | 'user_id' | 'read_by' | 'details'> {}
 
 class Notification
   extends Model<NotificationAttributes, NotificationCreationAttributes>
@@ -54,6 +63,7 @@ class Notification
   declare owner_id: string;
   declare user_id: string | null;
   declare read_by: string[];
+  declare details: CopyProgress | CopyReport | null;
   declare created_at: Date;
 
   static associate(models: Record<string, any>): void {
@@ -73,6 +83,7 @@ Notification.init(
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: true, defaultValue: null },
     read_by: { type: DataTypes.ARRAY(DataTypes.UUID), allowNull: false, defaultValue: [] },
+    details: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
   },
   {
     sequelize,
@@ -84,6 +95,12 @@ Notification.init(
       { name: 'notifications_owner_created_idx', fields: ['owner_id', 'created_at'] },
       { name: 'notifications_reference_idx', fields: ['reference_id', 'type'] },
       { name: 'notifications_created_idx', fields: ['created_at'] },
+      {
+        name: 'notifications_copy_running_unique',
+        unique: true,
+        fields: ['owner_id', 'type'],
+        where: { type: ['PRODUCT_COPY_RUNNING', 'CATEGORY_COPY_RUNNING'] },
+      },
     ],
   }
 );

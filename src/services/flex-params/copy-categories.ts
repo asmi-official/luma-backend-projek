@@ -4,6 +4,8 @@ import { bulkCreateFlexParams, bulkUpdateCopiedFlexParams, findBranchCategories 
 import type { CopyCategoriesInput } from './types';
 import { parseIds, resolveCopyBranches, summarizeCopies, type CopyActor } from '../access/copy-branches';
 import type Company from '../company/model';
+import { runCopyJob, startCopyJob } from '../copy-jobs/service';
+import type { CopyWork, StartedCopy } from '../copy-jobs/types';
 import { syncProductCategoryNames } from '../products/repository';
 import { invalid, NotFoundError } from '../../utils/app-error';
 import { nameKey, planCopies, sourceIdOf, type Copy, type Identity } from '../../utils/copy-plan';
@@ -54,11 +56,8 @@ export const matchBranchCategories = async (source_company_id: string, branches:
   };
 };
 
-/**
- * Menyalin kategori produk satu cabang ke cabang lain. Yang sudah ada di cabang tujuan dilewati, atau disamakan nama,
- * deskripsi, dan ikonnya bila update_existing. Status aktifnya tidak ikut diubah.
- */
-export const copyCategoriesService = async (input: CopyCategoriesInput, requester: CopyActor, t: Transaction) => {
+/** Memeriksa isian dan menentukan apa yang dibuat atau diperbarui di tiap cabang, tanpa mengubah apa pun */
+const planCategoryCopies = async (input: CopyCategoriesInput, requester: CopyActor, t: Transaction) => {
   const { owner_id, source, branches } = await resolveCopyBranches(input, requester, t);
   const ids = input.category_ids === undefined ? null : parseIds(input.category_ids, 'category_ids', 'Kategori');
   const categories = await findBranchCategories([source.id, ...branches.map((branch) => branch.id)], t);
@@ -72,11 +71,30 @@ export const copyCategoriesService = async (input: CopyCategoriesInput, requeste
   if (copies.length > MAX_COPIES) {
     throw invalid('category_ids', `Sekali salin maksimal ${MAX_COPIES.toLocaleString('id-ID')} kategori. Kurangi kategori atau cabangnya.`);
   }
+  return { owner_id, source, branches, copies, results: summarizeCopies(branches, copies, sources.length) };
+};
+
+/**
+ * Menyalin kategori produk satu cabang ke cabang lain. Yang sudah ada di cabang tujuan dilewati, atau disamakan nama,
+ * deskripsi, dan ikonnya bila update_existing. Status aktifnya tidak ikut diubah.
+ */
+const copyCategories = (input: CopyCategoriesInput, requester: CopyActor): CopyWork => async (t, track) => {
+  const { owner_id, copies, results } = await planCategoryCopies(input, requester, t);
+  const onProgress = track(copies.length);
 
   const updated = copies.flatMap((copy) => (copy.target ? [{ ...copy.target.get(), updated_at: new Date(), ...sharedFields(copy, requester.email) }] : []));
   await bulkUpdateCopiedFlexParams(updated, t);
+  onProgress(updated.length);
   await createCategories(copies.filter((copy) => !copy.target), owner_id, requester, t);
+  onProgress(copies.length - updated.length);
   await syncProductCategoryNames(updated.map((row) => row.id), t);
 
-  return summarizeCopies(branches, copies, sources.length);
+  return { results };
+};
+
+/** Memeriksa isiannya selagi pengirimnya menunggu, lalu mencatat bahwa salinannya mulai berjalan */
+export const startCategoryCopyService = async (input: CopyCategoriesInput, requester: CopyActor, t: Transaction): Promise<StartedCopy> => {
+  const { owner_id, source, branches } = await planCategoryCopies(input, requester, t);
+  const job = await startCopyJob('CATEGORY', source, { owner_id, user_id: requester.user_id }, branches.length, t);
+  return { id: job.id, run: () => runCopyJob(job, copyCategories(input, requester)) };
 };
