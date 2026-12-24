@@ -14,7 +14,7 @@ export const findAllFlexParams = async (
 ) => {
   return FlexParam.findAndCountAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,
@@ -78,7 +78,7 @@ export const findFlexParamsByHeaderId = async (
 ) => {
   return FlexParam.findAndCountAll({
     where: { [Op.and]: [{ header_id }, where] },
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,
@@ -98,7 +98,7 @@ export const findFlexParamsByTypeAndOwner = async (
 ) => {
   return FlexParam.findAndCountAll({
     where: { [Op.and]: [{ type_param, owner_id }, where] },
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,

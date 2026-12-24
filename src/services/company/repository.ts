@@ -8,7 +8,7 @@ export const createCompany = async (data: CompanyCreationAttributes, t?: Transac
 export const findAllCompanies = async (where: WhereOptions, order: OrderItem[], t?: Transaction) => {
   return Company.findAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     transaction: t,
   });
 };
@@ -55,7 +55,7 @@ export const findAllCabangs = async (
 ) => {
   return Company.findAndCountAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,

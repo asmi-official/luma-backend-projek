@@ -8,7 +8,7 @@ export const createAsset = async (data: MarketingAssetCreationAttributes, t?: Tr
 export const findAllAssets = async (where: WhereOptions, page: number, limit: number, t?: Transaction) => {
   return MarketingAsset.findAndCountAll({
     where,
-    order: [['created_at', 'DESC']],
+    order: [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,

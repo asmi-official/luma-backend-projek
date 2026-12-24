@@ -26,7 +26,7 @@ export const findAllSocialAccounts = async (
   return MarketingSocialAccount.findAndCountAll({
     where,
     include: includePlatform,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,

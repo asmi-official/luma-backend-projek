@@ -45,7 +45,7 @@ export const findAllPromos = async (
 ) => {
   return Promo.findAndCountAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     include: [includeProducts],

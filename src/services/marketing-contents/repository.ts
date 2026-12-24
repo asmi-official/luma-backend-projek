@@ -75,7 +75,7 @@ export const findAllContents = async (where: WhereOptions, order: OrderItem[], p
   return MarketingContent.findAndCountAll({
     where,
     include: includeDetail,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,
