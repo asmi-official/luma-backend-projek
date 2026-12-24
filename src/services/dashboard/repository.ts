@@ -26,27 +26,17 @@ const replacementsOf = ({ company_ids, period }: Scope) => ({
   previous_end: period.previousEnd,
 });
 
-export interface SalesTotals {
-  /** Termasuk PPN */
-  sales: number;
-  /** Harga jual dikurangi harga modal, sebelum PPN */
-  profit: number;
-  transactions: number;
-}
+type Compared<T> = { current: T; previous: T };
 
-export const findSalesTotals = async (scope: Scope, t: Transaction): Promise<{ current: SalesTotals; previous: SalesTotals }> => {
-  const rows = await sequelize.query<{ is_current: boolean; sales: string; profit: string; transactions: string }>(
-    `WITH sales AS (${BOTH_SALES}), margins AS (
-       SELECT i.transaction_id, SUM((i.price - i.cost_price) * i.quantity) AS profit
-       FROM transaction_items i JOIN sales s ON s.id = i.transaction_id GROUP BY 1
-     )
-     SELECT s.is_current, SUM(s.total) AS sales, COALESCE(SUM(m.profit), 0) AS profit, COUNT(*) AS transactions
-     FROM sales s LEFT JOIN margins m ON m.transaction_id = s.id GROUP BY 1`,
+/** `sales` termasuk PPN */
+export const findSalesTotals = async (scope: Scope, t: Transaction): Promise<Compared<{ sales: number; transactions: number }>> => {
+  const rows = await sequelize.query<{ is_current: boolean; sales: string; transactions: string }>(
+    `SELECT is_current, SUM(total) AS sales, COUNT(*) AS transactions FROM (${BOTH_SALES}) s GROUP BY 1`,
     { replacements: replacementsOf(scope), type: QueryTypes.SELECT, transaction: t }
   );
-  const totalsOf = (is_current: boolean): SalesTotals => {
+  const totalsOf = (is_current: boolean) => {
     const row = rows.find((item) => item.is_current === is_current);
-    return { sales: Number(row?.sales ?? 0), profit: Number(row?.profit ?? 0), transactions: Number(row?.transactions ?? 0) };
+    return { sales: Number(row?.sales ?? 0), transactions: Number(row?.transactions ?? 0) };
   };
   return { current: totalsOf(true), previous: totalsOf(false) };
 };
@@ -109,7 +99,9 @@ const PRODUCT_SALES = `
       COALESCE(SUM(i.quantity) FILTER (WHERE s.is_current), 0) AS sold,
       COALESCE(SUM(i.quantity) FILTER (WHERE NOT s.is_current), 0) AS previous_sold,
       COALESCE(SUM(i.quantity * i.price) FILTER (WHERE s.is_current), 0) AS revenue,
-      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE NOT s.is_current), 0) AS previous_revenue
+      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE NOT s.is_current), 0) AS previous_revenue,
+      COALESCE(SUM((i.price - i.cost_price) * i.quantity) FILTER (WHERE s.is_current), 0) AS profit,
+      COALESCE(SUM((i.price - i.cost_price) * i.quantity) FILTER (WHERE NOT s.is_current), 0) AS previous_profit
     FROM sales s JOIN transaction_items i ON i.transaction_id = s.id GROUP BY 1
   ), ranked AS (
     SELECT p.id, p.name, p.category, p.sell_price, s.sold, s.previous_sold, s.revenue, s.previous_revenue,
@@ -181,22 +173,40 @@ export const findOneProductSales = async (scope: Scope, product_id: string, t: T
 const MIN_COMPARED_SOLD = 5;
 const MIN_CHANGE = 0.1;
 
-/** Produk yang pendapatannya paling banyak bertambah dan paling banyak berkurang */
-export const findProductMovers = async (scope: Scope, t: Transaction): Promise<{ growing: ProductSales | null; dropping: ProductSales | null }> => {
-  const pick = (direction: string, change: string) =>
-    `(SELECT '${direction}' AS direction, ${PRODUCT_COLUMNS} FROM ranked
+export interface ProductFigures {
+  /** Harga jual dikurangi harga modal, sebelum PPN */
+  profit: Compared<number>;
+  top: ProductSales[];
+  /** Produk yang pendapatannya paling banyak bertambah dan paling banyak berkurang */
+  growing: ProductSales | null;
+  dropping: ProductSales | null;
+}
+
+/** Semua angka dari isi transaksi dalam satu query, karena membaca isi transaksi adalah bagian yang paling berat */
+export const findProductFigures = async (scope: Scope, top: number, t: Transaction): Promise<ProductFigures> => {
+  const mover = (change: string) =>
+    `(SELECT row_to_json(m) FROM (SELECT ${PRODUCT_COLUMNS} FROM ranked
       WHERE previous_sold >= :min_sold AND sold ${change}
-      ORDER BY ABS(revenue - previous_revenue) DESC, id LIMIT 1)`;
-  const rows = await sequelize.query<ProductSalesRow & { direction: 'growing' | 'dropping' }>(
+      ORDER BY ABS(revenue - previous_revenue) DESC, id LIMIT 1) m)`;
+  const [row] = await sequelize.query<{
+    profit: string; previous_profit: string; top: ProductSalesRow[] | null; growing: ProductSalesRow | null; dropping: ProductSalesRow | null;
+  }>(
     `WITH ${PRODUCT_SALES}
-     ${pick('growing', '>= previous_sold * (1 + :min_change)')} UNION ALL ${pick('dropping', '<= previous_sold * (1 - :min_change)')}`,
-    { replacements: { ...replacementsOf(scope), min_sold: MIN_COMPARED_SOLD, min_change: MIN_CHANGE }, type: QueryTypes.SELECT, transaction: t }
+     SELECT
+       (SELECT COALESCE(SUM(profit), 0) FROM per_product) AS profit,
+       (SELECT COALESCE(SUM(previous_profit), 0) FROM per_product) AS previous_profit,
+       (SELECT json_agg(r ORDER BY rank) FROM (SELECT ${PRODUCT_COLUMNS} FROM ranked WHERE sold > 0 ORDER BY rank LIMIT :top) r) AS top,
+       ${mover('>= previous_sold * (1 + :min_change)')} AS growing,
+       ${mover('<= previous_sold * (1 - :min_change)')} AS dropping`,
+    { replacements: { ...replacementsOf(scope), top, min_sold: MIN_COMPARED_SOLD, min_change: MIN_CHANGE }, type: QueryTypes.SELECT, transaction: t }
   );
-  const of = (direction: string) => {
-    const row = rows.find((item) => item.direction === direction);
-    return row ? toProductSales(row) : null;
+  const { profit, previous_profit, growing, dropping } = row!;
+  return {
+    profit: { current: Number(profit), previous: Number(previous_profit) },
+    top: (row!.top ?? []).map(toProductSales),
+    growing: growing && toProductSales(growing),
+    dropping: dropping && toProductSales(dropping),
   };
-  return { growing: of('growing'), dropping: of('dropping') };
 };
 
 export interface ProductPair {

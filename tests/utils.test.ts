@@ -5,6 +5,8 @@ import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
 import { wibDate, wibTime } from '../src/utils/time';
 import { assertStartNotPast } from '../src/services/promos/validation';
+import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
+import { parsePeriod } from '../src/services/dashboard/period';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -154,5 +156,22 @@ describe('turnsToSummarize', () => {
     assert.equal(turnsToSummarize(turns(17, 100)).length, 11); // 6 terbaru tetap utuh
     assert.equal(turnsToSummarize(turns(5, 9000)).length, 4); // 9.000 x 2 sudah lebih dari 15.000
     assert.equal(turnsToSummarize(turns(1, 90000)).length, 0); // yang terbaru tidak pernah diringkas
+  });
+});
+
+describe('hasil hitungan Dashboard', () => {
+  it('periode panjang dipakai ulang, periode pendek dan yang gagal dihitung lagi', async () => {
+    const range = (start_date: string, end_date: string) => parsePeriod({ period: 'custom', start_date, end_date }, new Date('2026-12-24T05:00:00Z'));
+    const [long, short] = [range('2026-01-01', '2026-12-24'), range('2026-12-01', '2026-12-24')];
+    let computed = 0;
+    const compute = async () => ++computed;
+
+    assert.deepEqual(await Promise.all([reuseLongPeriod(['a', 'b'], long, compute), reuseLongPeriod(['b', 'a'], long, compute)]), [1, 1]);
+    assert.equal(await reuseLongPeriod(['a'], long, compute), 2); // cabang lain punya hitungannya sendiri
+    assert.equal(await reuseLongPeriod(['a'], short, compute), 3);
+    assert.equal(await reuseLongPeriod(['a'], short, compute), 4);
+
+    await assert.rejects(reuseLongPeriod(['c'], long, async () => { throw new Error('gagal'); }));
+    assert.equal(await reuseLongPeriod(['c'], long, compute), 5);
   });
 });

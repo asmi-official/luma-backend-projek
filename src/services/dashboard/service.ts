@@ -6,18 +6,19 @@ import { findLowStockProducts } from '../products/repository';
 import { invalid, NotFoundError } from '../../utils/app-error';
 import { growthPercent } from '../../utils/growth';
 import { assertUuid } from '../../utils/quantity';
+import { reuseLongPeriod } from './figures-cache';
 import { parsePeriod } from './period';
 import {
   findOneProductSales,
-  findProductMovers,
+  findProductFigures,
   findProductRanking,
   findProductSalesByTime,
   findSalesByTime,
   findSalesTotals,
   findTopProductPair,
   PRODUCT_SORTS,
+  type ProductFigures,
   type ProductSales,
-  type SalesTotals,
 } from './repository';
 import { findQuietHours, hourPoints, seriesPoints, weekdayAverages } from './series';
 import type { DashboardQuery, Requester } from './types';
@@ -39,13 +40,14 @@ export const resolveScope = async (query: DashboardQuery, requester: Requester, 
 
 export type DashboardScope = Awaited<ReturnType<typeof resolveScope>>;
 
-const average = ({ sales, transactions }: SalesTotals) => (transactions === 0 ? 0 : Math.round(sales / transactions));
+type Totals = Awaited<ReturnType<typeof findSalesTotals>>;
 
-const compareTotals = (current: SalesTotals, previous: SalesTotals) => {
+const compareTotals = ({ current, previous }: Totals, profit: ProductFigures['profit']) => {
   const figure = (value: number, before: number) => ({ value, growth_percent: growthPercent(value, before) });
+  const average = ({ sales, transactions }: Totals['current']) => (transactions === 0 ? 0 : Math.round(sales / transactions));
   return {
     sales: figure(current.sales, previous.sales),
-    profit: figure(current.profit, previous.profit),
+    profit: figure(profit.current, profit.previous),
     transactions: figure(current.transactions, previous.transactions),
     average_transaction: figure(average(current), average(previous)),
   };
@@ -53,27 +55,30 @@ const compareTotals = (current: SalesTotals, previous: SalesTotals) => {
 
 const withGrowth = (product: ProductSales) => ({ ...product, growth_percent: growthPercent(product.sold, product.previous_sold) });
 
-/** Semua angka penjualan satu periode; dipakai layar Dashboard dan menjadi bahan insight AI */
-export const loadSalesFigures = async (scope: DashboardScope, t: Transaction) => {
+const computeSalesFigures = async (scope: DashboardScope, t: Transaction) => {
   const totals = await findSalesTotals(scope, t);
   const times = await findSalesByTime(scope, t);
-  const ranking = await findProductRanking(scope, { sort: 'rank', order: 'ASC', limit: TOP_PRODUCTS, offset: 0 }, t);
-  const { growing, dropping } = await findProductMovers(scope, t);
+  const { profit, top, growing, dropping } = await findProductFigures(scope, TOP_PRODUCTS, t);
   const hours = hourPoints(times);
 
   return {
-    totals: compareTotals(totals.current, totals.previous),
+    totals: compareTotals(totals, profit),
     series: seriesPoints(times, scope.period),
     hours,
     weekdays: weekdayAverages(times, scope.period),
-    top_products: ranking.rows.map(withGrowth),
+    top_products: top.map(withGrowth),
     growing_product: growing && withGrowth(growing),
     dropping_product: dropping && withGrowth(dropping),
     product_pair: await findTopProductPair(scope, t),
     quiet_hours: findQuietHours(hours),
-    low_stock: await findLowStockProducts(scope.company_ids, LOW_STOCK_ITEMS, t),
   };
 };
+
+/** Semua angka satu periode; dipakai layar Dashboard dan menjadi bahan insight AI */
+export const loadSalesFigures = async (scope: DashboardScope, t: Transaction) => ({
+  ...(await reuseLongPeriod(scope.company_ids, scope.period, () => computeSalesFigures(scope, t))),
+  low_stock: await findLowStockProducts(scope.company_ids, LOW_STOCK_ITEMS, t),
+});
 
 export const getDashboardService = async (query: DashboardQuery, requester: Requester, t: Transaction) => {
   const scope = await resolveScope(query, requester, t);
