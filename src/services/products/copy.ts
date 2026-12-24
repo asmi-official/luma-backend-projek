@@ -7,6 +7,7 @@ import type Company from '../company/model';
 import { copyAttachments, deleteDocumentsService, isSameFile } from '../documents/service';
 import { matchBranchCategories } from '../flex-params/copy-categories';
 import { generateSerialNumbers } from '../naming-series/service';
+import { notifyProductCopy } from '../notifications/events';
 import { invalid, NotFoundError } from '../../utils/app-error';
 import { planCopies, sourceIdOf, type Copy, type Identity } from '../../utils/copy-plan';
 
@@ -57,15 +58,18 @@ const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, t: Transa
   return { photoOf, replacedIds };
 };
 
+/** Jumlah produk per nama kategori, urut abjad */
+const countByCategory = (products: Product[]): { name: string; products: number }[] => {
+  const counts = new Map<string, number>();
+  for (const { category } of products) counts.set(category, (counts.get(category) ?? 0) + 1);
+  return [...counts].map(([name, count]) => ({ name, products: count })).sort((a, b) => a.name.localeCompare(b.name));
+};
+
 /** Hasil per cabang, ditambah produk yang dilewati karena kategorinya belum ada di sana */
 const summarizeProductCopies = (branches: Company[], copies: ProductCopy[], products: Product[], hasCategory: CategoryCheck) =>
   summarizeCopies(branches, copies, products.length).map((result, index) => {
     const rejected = products.filter((product) => !hasCategory(product, branches[index]!));
-    return {
-      ...result,
-      without_category: rejected.length,
-      missing_categories: [...new Set(rejected.map((product) => product.category))].sort((a, b) => a.localeCompare(b)),
-    };
+    return { ...result, without_category: rejected.length, missing_categories: countByCategory(rejected) };
   });
 
 /**
@@ -111,8 +115,10 @@ export const copyProductsService = async (input: CopyProductsInput, requester: C
     })),
     t
   );
+  const results = summarizeProductCopies(branches, copies, products, hasCategory);
+  await notifyProductCopy(source, { owner_id, user_id: requester.user_id }, results, t);
   // paling akhir, supaya file lama tidak hilang kalau penyimpanan di atas gagal
   await deleteDocumentsService(replacedIds, requester.email, t);
 
-  return summarizeProductCopies(branches, copies, products, hasCategory);
+  return results;
 };

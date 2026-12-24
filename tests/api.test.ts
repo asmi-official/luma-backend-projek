@@ -1604,8 +1604,12 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // cabang yang belum punya kategorinya dilewati: tidak ada produk maupun kategori yang dibuat di sana
     const kosong = await cabang('Kosong');
     const tanpaKategori = (await salin({ company_ids: [kosong], update_existing: true })).body.data[0];
-    assert.deepEqual([tanpaKategori.copied, tanpaKategori.skipped, tanpaKategori.without_category, tanpaKategori.missing_categories], [0, 2, 2, ['Makanan']]);
+    assert.deepEqual([tanpaKategori.copied, tanpaKategori.skipped, tanpaKategori.without_category, tanpaKategori.missing_categories], [0, 2, 2, [{ name: 'Makanan', products: 2 }]]);
     assert.equal((await isi(kosong)).length, 0);
+    const laporan = async () => (await owner('GET', '/notifications')).body.data.filter((row: any) => row.type === 'PRODUCT_COPY_SKIPPED');
+    const [kabar] = await laporan();
+    assert.deepEqual([kabar.title, kabar.menu, kabar.company_id], ['2 produk dilewati saat disalin', 'Produk', pusat]);
+    assert.match(kabar.message, /0 produk baru, 0 diperbarui, 2 dilewati karena kategorinya belum ada\. .*Kosong.*: Makanan \(2 produk\)\./);
     const salinKategori = (company_ids: string[]) => owner('POST', '/flex-params/categories/copy', { from_company_id: pusat, company_ids });
     assert.equal((await salinKategori([c])).body.data[0].copied, 1, 'kategorinya memang belum ada');
 
@@ -1613,6 +1617,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const res = await salin({ company_ids: [b, c] });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.deepEqual(res.body.data.map((row: any) => [row.without_category, row.missing_categories]), [[0, []], [0, []]]);
+    assert.equal((await laporan()).length, 1, 'tanpa produk yang dilewati tidak ada laporan');
     const hasil = new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.skipped]]));
     assert.deepEqual([hasil.get(b), hasil.get(c)], [[1, 1], [2, 0]]);
     const [[mieB, nasiB], isiC] = [await isi(b), await isi(c)];
@@ -1673,7 +1678,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const minuman = await kategori('Minuman', pusat);
     await owner('PUT', `/products/${nasi}`, { name: 'Nasi Botol', category_id: minuman, category: 'Minuman' });
     const lewat = (await salin({ company_ids: [d], update_existing: true })).body.data[0];
-    assert.deepEqual([lewat.without_category, lewat.missing_categories], [1, ['Minuman']]);
+    assert.deepEqual([lewat.without_category, lewat.missing_categories], [1, [{ name: 'Minuman', products: 1 }]]);
     assert.equal((await isi(d)).find((row) => row.id === uduk.id).name, 'Nasi Kuning');
     await owner('PUT', `/products/${nasi}`, { name: 'Nasi Kuning', category_id: makanan, category: 'Makanan' });
 
@@ -1688,6 +1693,23 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     await salin({ company_ids: [b], update_existing: true });
     const names = new Map((await isi(b)).map((row) => [row.id, row.name]));
     assert.deepEqual([names.get(kopiB), names.get(lainKopi)], ['Kopi Tubruk', 'Kopi']);
+
+    // satu produk gagal di tengah jalan membatalkan semuanya, termasuk cabang dan produk yang sudah lebih dulu tersimpan
+    const [e, f] = [await cabang('E'), await cabang('F')];
+    await salinKategori([e, f]);
+    const db = openDatabase();
+    try {
+      await db.query(`ALTER TABLE products ADD CONSTRAINT tes_gagal CHECK (company_id <> '${f}' OR name <> 'Teh') NOT VALID`);
+      const jumlahLaporan = (await laporan()).length;
+      assert.equal((await salin({ company_ids: [e, f], update_existing: true })).status, 500);
+      assert.deepEqual([(await isi(e)).length, (await isi(f)).length, (await laporan()).length], [0, 0, jumlahLaporan]);
+      await db.query('ALTER TABLE products DROP CONSTRAINT tes_gagal');
+      assert.equal((await salin({ company_ids: [e, f] })).status, 201);
+      assert.equal((await isi(e)).length, (await isi(f)).length);
+    } finally {
+      await db.query('ALTER TABLE products DROP CONSTRAINT IF EXISTS tes_gagal');
+      await db.close();
+    }
 
     // isian salah, dan cabang yang tidak dikelola peminta
     const lain = await setup('SalinLain');

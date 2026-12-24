@@ -19,6 +19,14 @@ interface SoldTransaction {
   owner_id: string;
 }
 
+interface ProductCopyResult {
+  company_name: string;
+  copied: number;
+  updated: number;
+  without_category: number;
+  missing_categories: { name: string; products: number }[];
+}
+
 type Publication = { id: string; company_id: string | null; owner_id: string };
 
 /** Hanya saat stoknya baru melewati batas, supaya produk yang sama tidak dikabarkan di setiap penjualan */
@@ -99,6 +107,38 @@ export const notifyShiftDifference = async (
         reference_id: shift.id,
         company_id: shift.company_id,
         owner_id: shift.owner_id,
+      },
+    ],
+    t
+  );
+};
+
+/** Laporan salin produk, hanya bila ada yang dilewati karena kategorinya belum ada di cabang tujuan */
+export const notifyProductCopy = async (
+  source: { id: string; company_name: string },
+  { owner_id, user_id }: { owner_id: string; user_id: string },
+  results: ProductCopyResult[],
+  t: Transaction
+): Promise<void> => {
+  const incomplete = results.filter((result) => result.without_category > 0);
+  if (incomplete.length === 0) return;
+  const total = (key: 'copied' | 'updated' | 'without_category') => results.reduce((sum, result) => sum + result[key], 0);
+  const reasons = incomplete.map(
+    ({ company_name, missing_categories }) => `${company_name}: ${missing_categories.map(({ name, products }) => `${name} (${products} produk)`).join(', ')}`
+  );
+  await createNotifications(
+    [
+      {
+        type: 'PRODUCT_COPY_SKIPPED',
+        title: `${total('without_category')} produk dilewati saat disalin`,
+        message:
+          `Salin dari ${source.company_name}: ${total('copied')} produk baru, ${total('updated')} diperbarui, ${total('without_category')} dilewati ` +
+          `karena kategorinya belum ada. ${reasons.join('; ')}. Salin kategorinya dulu, lalu salin lagi produknya.`,
+        menu: 'Produk',
+        reference_id: source.id,
+        company_id: source.id,
+        owner_id,
+        user_id,
       },
     ],
     t
