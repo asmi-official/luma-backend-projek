@@ -57,6 +57,11 @@ describe('filter dan urutan list', () => {
     assert.throws(() => buildOrderFromSort({ key: 'password', order: 'asc' }, ['name']), BadRequestError);
   });
 
+  it('menambahkan id supaya urutan antar halaman tetap', () => {
+    assert.deepEqual(buildOrderFromSort({ key: 'name', order: 'asc' }, ['name']), [['name', 'ASC'], ['id', 'ASC']]);
+    assert.deepEqual(buildOrderFromSort({ key: 'id', order: 'desc' }, ['id']), [['id', 'DESC']]);
+  });
+
   it('menolak operator yang tidak dikenal dan JSON yang rusak', () => {
     assert.throws(() => parseFilterQuery('[{"key":"name","operator":"drop","value":"x"}]'), BadRequestError);
     assert.throws(() => parseFilterQuery('{bukan json'), BadRequestError);

@@ -107,12 +107,15 @@ export const buildWhereFromFilters = <T extends object = any>(
   return where as WhereOptions<T>;
 };
 
-// bangun Order sequelize dari 1 sort condition, hanya untuk kolom yang ada di allowedKeys
+// bangun Order sequelize dari 1 sort condition, hanya untuk kolom yang ada di allowedKeys.
+// id jadi penentu bila nilainya sama: tanpa itu urutannya bisa berbeda antar halaman, dan ada baris yang
+// tampil dua kali atau tidak tampil sama sekali
 export const buildOrderFromSort = (sort: SortCondition | null, allowedKeys: readonly string[]): OrderItem[] => {
   if (!sort) return [];
 
   assertAllowedKey(sort.key, allowedKeys);
-  return [[sort.key, sort.order.toUpperCase()] as OrderItem];
+  const direction = sort.order.toUpperCase();
+  return sort.key === 'id' ? [['id', direction]] : [[sort.key, direction], ['id', direction]];
 };
 
 // batas rentang tanggal untuk start_date/end_date, supaya export/list tidak menarik data terlalu besar

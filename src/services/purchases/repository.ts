@@ -45,7 +45,7 @@ export const findAllPurchases = async (
   return Purchase.findAndCountAll({
     where,
     include: includeRelations,
-    order: order.length ? order : [['purchase_date', 'DESC']],
+    order: order.length ? order : [['purchase_date', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,

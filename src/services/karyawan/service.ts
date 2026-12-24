@@ -382,8 +382,8 @@ export const getAllKaryawansService = async (
     }),
   };
   const order: OrderItem[] = sortColumns.has(sort)
-    ? [[sort, orderDirection]]
-    : [['created_at', 'DESC']];
+    ? [[sort, orderDirection], ['id', orderDirection]]
+    : [['created_at', 'DESC'], ['id', 'DESC']];
 
   const { rows, count } = await findAllKaryawans(where, order, page, limit, t);
   const summaryWhere = { ...where } as Record<string, unknown>;
