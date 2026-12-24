@@ -1092,6 +1092,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     const profil = await staf.call('PUT', '/users/profile', { full_name: 'Baru', role: 'Owner', company_id: pusat });
     assert.deepEqual([profil.status, profil.body.data.full_name, profil.body.data.role], [200, 'Baru', 'HRD']);
+    // menu Karyawan ikut memakai nama barunya
+    assert.equal((await owner('GET', `/karyawan/${staf.id}`)).body.data.namaLengkap, 'Baru');
     assert.equal((await owner('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'owner' })).status, 400);
   });
 

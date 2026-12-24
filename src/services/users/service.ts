@@ -9,7 +9,7 @@ import { assertNotOwnerRole, findOwnerId } from '../access/service';
 import { createCompanyService } from '../company/service';
 import { findCompanyById } from '../company/repository';
 import { saveAttachment } from '../documents/service';
-import { findKaryawanByUserId, touchKaryawanLastLogin } from '../karyawan/repository';
+import { findKaryawanByUserId, touchKaryawanLastLogin, updateKaryawanByUserId } from '../karyawan/repository';
 
 export const registerService = async (input: RegisterInput, t: Transaction) => {
   const existingEmail = await findUserByEmail(input.email, t);
@@ -189,6 +189,15 @@ export const updateProfileService = async (
     photo_id: photo.id,
     photo_url: photo.url,
   }, t);
+
+  // nama dan nomor HP karyawan juga tersimpan di menu Karyawan; keduanya harus tetap sama
+  if (input.full_name !== undefined || input.phone !== undefined) {
+    await updateKaryawanByUserId(userId, {
+      ...(input.full_name !== undefined && { name: input.full_name }),
+      ...(input.phone !== undefined && { phone: input.phone }),
+      updated_by: user.email,
+    }, t);
+  }
 
   return findUserById(userId, t);
 };
