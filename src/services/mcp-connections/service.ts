@@ -1,0 +1,94 @@
+import crypto from 'crypto';
+import type { JwtPayload } from '../../utils/jwt';
+import { isLumaMcpConfigured } from '../../clients/luma-mcp';
+import { ForbiddenError, invalid, NotFoundError } from '../../utils/app-error';
+import { getPublicBaseUrl } from '../../utils/public-url';
+import { assertUuid } from '../../utils/quantity';
+import { OWNER_ROLE } from '../users/model';
+import { findUserById } from '../users/repository';
+import type McpConnection from './model';
+import {
+  createConnection,
+  deleteConnection,
+  findConnectionByKeyHash,
+  findConnectionsByOwner,
+  findLoginConnection,
+  touchConnection,
+} from './repository';
+import { hashSecret, readMcpToken } from './tokens';
+import type { CreateKeyInput, McpCaller, McpConnectionStatus, McpConnectionView } from './types';
+
+const KEY_START = 'luma_';
+const KEY_PREFIX_LENGTH = 12;
+const NAME_MAX_LENGTH = 60;
+
+export const MCP_PATH = '/mcp';
+
+/** Alamat MCP yang ditempel di aplikasi AI. Null kalau server belum punya alamat publik */
+export const getMcpUrl = (): string | null => {
+  const base = getPublicBaseUrl();
+  return base && `${base}${MCP_PATH}`;
+};
+
+// luma-mcp membuka data semua cabang, jadi hanya Owner yang boleh menyambungkan AI. Usaha Owner = user_id-nya
+export const ownerOf = (requester: JwtPayload): string => {
+  if (requester.role !== OWNER_ROLE) throw new ForbiddenError('Hanya Owner yang dapat menyambungkan AI ke data usaha');
+  return requester.user_id;
+};
+
+const toView = ({ id, name, type, key_prefix, last_used_at, created_at }: McpConnection): McpConnectionView => ({
+  id, name, type, key_prefix, last_used_at, created_at,
+});
+
+export const getMcpConnectionsService = async (requester: JwtPayload): Promise<McpConnectionStatus> => {
+  const connections = await findConnectionsByOwner(ownerOf(requester));
+  return { url: isLumaMcpConfigured() ? getMcpUrl() : null, connections: connections.map(toView) };
+};
+
+/** Key hanya ada di balasan ini; yang disimpan cuma hash-nya */
+export const createMcpKeyService = async (input: CreateKeyInput, requester: JwtPayload) => {
+  const owner_id = ownerOf(requester);
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name) throw invalid('name', 'Nama key wajib diisi');
+  if (name.length > NAME_MAX_LENGTH) throw invalid('name', `Nama key maksimal ${NAME_MAX_LENGTH} karakter`);
+
+  const key = `${KEY_START}${crypto.randomBytes(32).toString('base64url')}`;
+  const connection = await createConnection({
+    name,
+    type: 'key',
+    secret_hash: hashSecret(key),
+    key_prefix: key.slice(0, KEY_PREFIX_LENGTH),
+    user_id: requester.user_id,
+    owner_id,
+    created_by: requester.email,
+    updated_by: requester.email,
+  });
+  return { ...toView(connection), key };
+};
+
+export const deleteMcpConnectionService = async (id: string, requester: JwtPayload): Promise<void> => {
+  const owner_id = ownerOf(requester);
+  assertUuid(id, 'id', 'ID sambungan');
+  if (!(await deleteConnection(id, owner_id, requester.email))) throw new NotFoundError('Sambungan tidak ditemukan');
+};
+
+const findConnection = async (credential: string): Promise<McpConnection | null> => {
+  if (credential.startsWith(KEY_START)) return findConnectionByKeyHash(hashSecret(credential));
+  const claims = readMcpToken('access', credential);
+  return claims && findLoginConnection(claims.connection_id);
+};
+
+/**
+ * Pemilik key atau token dari aplikasi AI; null = tidak dikenal. Sambungannya dibaca setiap kali, jadi tombol
+ * Putuskan langsung berlaku.
+ */
+export const authenticateMcpCaller = async (credential: string | undefined): Promise<McpCaller | null> => {
+  const connection = credential ? await findConnection(credential) : null;
+  if (!connection) return null;
+
+  const user = await findUserById(connection.user_id);
+  if (user?.role !== OWNER_ROLE) return null;
+
+  await touchConnection(connection);
+  return { ownerId: connection.owner_id, email: user.email };
+};

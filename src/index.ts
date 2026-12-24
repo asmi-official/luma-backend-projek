@@ -6,6 +6,7 @@ import { startServer } from './databases';
 import { startWorkers } from './worker';
 import httpLogger from './middlewares/http-logger';
 import router from './router/indext';
+import mcpPublicRoute from './services/mcp-connections/public-route';
 import { attachAILoginScreenProxy } from './services/ai-connector/vnc-proxy';
 
 dotenv.config();
@@ -33,6 +34,7 @@ app.get('/', (_req, res) => {
 });
 
 app.use('/api', router);
+app.use(mcpPublicRoute);
 
 // worker & proxy layar login AI (WebSocket) dinyalakan setelah database & server siap
 startServer(app, PORT, (server) => {
