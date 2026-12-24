@@ -32,35 +32,25 @@ const createCategories = (copies: CategoryCopy[], owner_id: string, requester: C
   );
 
 /**
- * Kategori untuk produk yang disalin: dikenali dari kategori asalnya lalu dari namanya, dan dibuat bila belum ada.
- * Kategori yang sudah ada tidak diubah.
+ * Kategori cabang tujuan untuk produk yang disalin: dikenali dari kategori asalnya lalu dari namanya, null bila belum
+ * ada. Tidak pernah membuat kategori, supaya isi cabang tujuan hanya yang sengaja disalin atau dibuat pemiliknya.
  */
-export const matchBranchCategories = async (
-  needs: { category_id: string | null; branch: Company }[],
-  source_company_id: string,
-  owner_id: string,
-  requester: CopyActor,
-  t: Transaction
-) => {
-  const branches = [...new Map(needs.map(({ branch }) => [branch.id, branch])).values()];
+export const matchBranchCategories = async (source_company_id: string, branches: Company[], t: Transaction) => {
   const categories = await findBranchCategories([source_company_id, ...branches.map((branch) => branch.id)], t);
-  const keyOf = (category_id: string | null, branch_id: string) => `${branch_id}:${category_id}`;
-  const needed = new Set(needs.map(({ category_id, branch }) => keyOf(category_id, branch.id)));
-
   const sources = categories.filter((row) => row.company_id === source_company_id);
-  const plan = planCopies(sources, branches, categories, identify, false)
-    .filter(({ source, branch }) => needed.has(keyOf(source.id, branch.id)));
-  await createCategories(plan.filter((copy) => !copy.target), owner_id, requester, t);
+  const keyOf = (category_id: string, branch: Company) => `${branch.id}:${category_id}`;
 
-  const planned = new Map(plan.map((copy) => [keyOf(copy.source.id, copy.branch.id), { id: copy.id, name: copy.target?.value_param ?? copy.name }]));
-  const byName = new Map(categories.map((row) => [nameKey(row.company_id, row.value_param), { id: row.id, name: row.value_param }]));
+  const matched = new Map(
+    planCopies(sources, branches, categories, identify, false).map(({ source, branch, target }) => [keyOf(source.id, branch), target])
+  );
+  const byName = new Map(categories.map((row) => [nameKey(row.company_id, row.value_param), row]));
   const sourceById = new Map(sources.map((row) => [row.id, row]));
 
-  return (category_id: string | null, branch: Company): { id: string; name: string } | null => {
+  return (category_id: string | null, branch: Company): FlexParam | null => {
     const source = sourceById.get(category_id ?? '');
     if (!source) return null;
-    // tidak ada di rencana = namanya dipakai kategori dari asal lain, jadi kategori bernama sama itulah yang dipakai
-    return planned.get(keyOf(source.id, branch.id)) ?? byName.get(nameKey(branch.id, source.value_param)) ?? null;
+    // nama yang dipakai kategori dari asal lain tetap berarti kategori yang sama bagi produknya
+    return matched.get(keyOf(source.id, branch)) ?? byName.get(nameKey(branch.id, source.value_param)) ?? null;
   };
 };
 
