@@ -15,11 +15,7 @@ import { assertBranchAccess, branchCondition, resolveCompanyCode, resolveOwnerId
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
 import { findProductsByIds } from '../products/repository';
-import {
-  uploadDocumentService,
-  updateDocumentService,
-  deleteDocumentService,
-} from '../documents/service';
+import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { NotFoundError, BadRequestError } from '../../utils/app-error';
 import type { PurchaseItemCreationAttributes } from '../purchase-items/model';
 import { CreatePurchaseInput, UpdatePurchaseInput, PurchaseItemInput } from './types';
@@ -168,24 +164,13 @@ export const createPurchaseService = async (
 
   // bukti belanja (foto struk / invoice PDF), opsional.
   // kalau file diupload, id & url-nya dari documents service — bukan dari body
-  let attachment_id: string | null = input.attachment_id || null;
-  let attachment_url: string | null = input.attachment_url || null;
-
-  if (file) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: id,
-        ref_type: 'FILE_PURCHASE',
-      },
-      t
-    );
-    attachment_id = doc.id;
-    attachment_url = doc.file_url;
-  }
+  const attachment = await saveAttachment(
+    file,
+    // file baru selalu jadi dokumen baru, tidak menimpa dokumen yang id-nya dikirim client
+    file ? { id: null, url: null } : { id: input.attachment_id || null, url: input.attachment_url || null },
+    { ref_id: id, ref_type: 'FILE_PURCHASE', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   const { rows, total_amount } = buildItems(input.items, {
     purchase_id: id,
@@ -205,8 +190,8 @@ export const createPurchaseService = async (
       note: input.note?.trim() || null,
       total_amount,
       status: input.status ?? 'Draft',
-      attachment_id,
-      attachment_url,
+      attachment_id: attachment.id,
+      attachment_url: attachment.url,
       user_id: requester.user_id,
       owner_id,
       created_by: requester.email,
@@ -279,6 +264,20 @@ export const getPurchaseByIdService = async (
   return purchase;
 };
 
+// sync penuh: baris lama dibuang, ditulis ulang dari input. mengembalikan total barunya
+const replaceItems = async (
+  items: PurchaseItemInput[],
+  purchase: { purchase_id: string; company_id: string; owner_id: string },
+  requester: { user_id: string; email: string },
+  t: Transaction
+): Promise<string> => {
+  await assertOwnedProducts(items, purchase.owner_id, purchase.company_id, t);
+  const { rows, total_amount } = buildItems(items, { ...purchase, user_id: requester.user_id, email: requester.email });
+  await deleteItemsByPurchaseId(purchase.purchase_id, t);
+  await bulkCreatePurchaseItems(rows, t);
+  return total_amount;
+};
+
 export const updatePurchaseService = async (
   id: string,
   input: UpdatePurchaseInput,
@@ -312,57 +311,17 @@ export const updatePurchaseService = async (
     await assertOwnedCompany(input.company_id, owner_id, requester, t);
   }
 
-  // rincian dikirim = sync penuh: baris lama dibuang, ditulis ulang dari input
-  let total_amount = purchase.total_amount;
+  // tanpa rincian baru, rincian dan totalnya tetap
+  const total_amount = input.items
+    ? await replaceItems(input.items, { purchase_id: id, company_id: effectiveCompanyId, owner_id }, requester, t)
+    : purchase.total_amount;
 
-  if (input.items) {
-    await assertOwnedProducts(input.items, owner_id, effectiveCompanyId, t);
-
-    const built = buildItems(input.items, {
-      purchase_id: id,
-      company_id: effectiveCompanyId,
-      user_id: requester.user_id,
-      owner_id,
-      email: requester.email,
-    });
-
-    await deleteItemsByPurchaseId(id, t);
-    await bulkCreatePurchaseItems(built.rows, t);
-    total_amount = built.total_amount;
-  }
-
-  // bukti belanja: file baru menimpa yang lama kalau sudah ada,
-  // atau dibuatkan dokumen baru kalau sebelumnya belum punya
-  let attachment_id = purchase.attachment_id;
-  let attachment_url = purchase.attachment_url;
-
-  if (file && purchase.attachment_id) {
-    const updatedDoc = await updateDocumentService(
-      purchase.attachment_id,
-      {
-        updated_by: requester.email,
-        ref_id: purchase.id,
-        ref_type: 'FILE_PURCHASE',
-      },
-      t,
-      file
-    );
-    attachment_url = updatedDoc?.file_url ?? attachment_url;
-  } else if (file) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: purchase.id,
-        ref_type: 'FILE_PURCHASE',
-      },
-      t
-    );
-    attachment_id = doc.id;
-    attachment_url = doc.file_url;
-  }
+  const attachment = await saveAttachment(
+    file,
+    { id: purchase.attachment_id, url: purchase.attachment_url },
+    { ref_id: id, ref_type: 'FILE_PURCHASE', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   // field diambil eksplisit, tidak pakai ...input, supaya kolom kepemilikan
   // (user_id/owner_id) dan purchase_number tidak bisa ikut tertimpa lewat body
@@ -377,8 +336,8 @@ export const updatePurchaseService = async (
       }),
       ...(input.note !== undefined && { note: input.note?.trim() || null }),
       ...(input.status && { status: input.status }),
-      attachment_id,
-      attachment_url,
+      attachment_id: attachment.id,
+      attachment_url: attachment.url,
       updated_by: requester.email,
     },
     t

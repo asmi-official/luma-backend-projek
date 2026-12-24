@@ -8,7 +8,7 @@ import { RegisterInput, LoginInput, CreateEmployeeInput, UpdateProfileInput } fr
 import { assertNotOwnerRole, findOwnerId } from '../access/service';
 import { createCompanyService } from '../company/service';
 import { findCompanyById } from '../company/repository';
-import { uploadDocumentService, updateDocumentService } from '../documents/service';
+import { saveAttachment } from '../documents/service';
 import { findKaryawanByUserId, touchKaryawanLastLogin } from '../karyawan/repository';
 
 export const registerService = async (input: RegisterInput, t: Transaction) => {
@@ -175,38 +175,19 @@ export const updateProfileService = async (
     }
   }
 
-  let photo_id = user.photo_id;
-  let photo_url = user.photo_url;
-
-  if (file && user.photo_id) {
-    // sudah punya foto → update document (hapus file lama dari disk, simpan baru)
-    const updatedDoc = await updateDocumentService(user.photo_id, {
-      updated_by: user.email,
-      ref_id: user.id,
-      ref_type: 'FILE_USER',
-    }, t, file);
-
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !user.photo_id) {
-    // belum punya foto → create document baru
-    const doc = await uploadDocumentService(file, {
-      user_id: user.id,
-      created_by: user.email,
-      updated_by: user.email,
-      ref_id: user.id,
-      ref_type: 'FILE_USER',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: user.photo_id, url: user.photo_url },
+    { ref_id: user.id, ref_type: 'FILE_USER', user_id: user.id, email: user.email },
+    t
+  );
 
   // field diambil eksplisit supaya role, company_id, dan header_id tidak bisa diubah lewat profil sendiri
   await updateUser(userId, {
     ...(input.full_name !== undefined && { full_name: input.full_name }),
     ...(input.phone !== undefined && { phone: input.phone }),
-    photo_id,
-    photo_url,
+    photo_id: photo.id,
+    photo_url: photo.url,
   }, t);
 
   return findUserById(userId, t);

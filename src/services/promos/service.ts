@@ -13,7 +13,7 @@ import {
   toggleActivePromo,
   deletePromo,
 } from "./repository";
-import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch } from "../access/service";
+import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch, resolveOwnerId } from "../access/service";
 import { syncProductPromoService } from "../products/service";
 import {
   findProductsByPromoId,
@@ -23,25 +23,12 @@ import {
   NotFoundError,
   ConflictError,
   BadRequestError,
+  invalid,
 } from "../../utils/app-error";
 import type { PromoStatus } from "./model";
 import { CreatePromoInput, UpdatePromoInput } from "./types";
-import { resolveOwnerId } from "../access/service";
-
-// terima 'HH:mm' maupun 'HH:mm:ss', selalu disimpan sebagai 'HH:mm:ss'.
-// kosong / null → null, artinya promo berlaku kapan saja sepanjang hari
-const normalizeTime = (value: string | null | undefined): string | null => {
-  const time = value?.trim();
-  if (!time) return null;
-
-  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(time)) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "time", message: "Format jam harus HH:mm atau HH:mm:ss" },
-    ]);
-  }
-
-  return time.length === 5 ? `${time}:00` : time;
-};
+import { assertDiscount, assertHasProducts, assertPeriod, assertStartNotPast } from "./validation";
+import { normalizeTime } from "../../utils/time";
 
 // status default dihitung dari periode promo kalau client tidak menentukan sendiri
 const resolveStatusFromPeriod = (
@@ -55,104 +42,16 @@ const resolveStatusFromPeriod = (
   return "Aktif";
 };
 
-// validasi spesifik per tipe diskon
-const validateDiscountInput = (
-  input: CreatePromoInput | UpdatePromoInput,
-  isCreate: boolean,
-) => {
-  const discountType = input.discount_type;
-
-  if (isCreate && !discountType) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "discount_type", message: "Tipe diskon wajib diisi" },
+const assertNameAvailable = async (
+  name: string,
+  company_id: string | null,
+  t: Transaction,
+  excludeId?: string,
+): Promise<void> => {
+  if (await findPromoByName(name, company_id, t, excludeId)) {
+    throw new ConflictError("Nama promo sudah digunakan", [
+      { field: "name", message: "Nama promo sudah digunakan" },
     ]);
-  }
-
-  if (discountType === "percentage") {
-    if (
-      isCreate &&
-      (input.discount_value === undefined || input.discount_value === null)
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Nilai diskon persentase wajib diisi",
-        },
-      ]);
-    }
-    if (
-      input.discount_value !== undefined &&
-      Number(input.discount_value) > 100
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Diskon persentase tidak boleh lebih dari 100%",
-        },
-      ]);
-    }
-    if (
-      input.discount_value !== undefined &&
-      Number(input.discount_value) < 0
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Diskon persentase tidak boleh negatif",
-        },
-      ]);
-    }
-  }
-
-  if (discountType === "fixed") {
-    if (
-      isCreate &&
-      (input.discount_value === undefined || input.discount_value === null)
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Nilai diskon nominal wajib diisi",
-        },
-      ]);
-    }
-    if (
-      input.discount_value !== undefined &&
-      Number(input.discount_value) < 0
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Diskon nominal tidak boleh negatif",
-        },
-      ]);
-    }
-  }
-
-  // harga spesial disimpan di discount_value, tidak ada kolom terpisah
-  if (discountType === "special_price") {
-    if (
-      isCreate &&
-      (input.discount_value === undefined || input.discount_value === null)
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Harga spesial wajib diisi untuk tipe harga spesial",
-        },
-      ]);
-    }
-    if (
-      input.discount_value !== undefined &&
-      Number(input.discount_value) < 0
-    ) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "discount_value",
-          message: "Harga spesial tidak boleh negatif",
-        },
-      ]);
-    }
   }
 };
 
@@ -161,69 +60,20 @@ export const createPromoService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
 ) => {
-  if (!input.name) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "name", message: "Nama promo wajib diisi" },
-    ]);
-  }
-
-  if (!input.start_date) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "start_date", message: "Tanggal mulai wajib diisi" },
-    ]);
-  }
-
-  if (!input.end_date) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "end_date", message: "Tanggal selesai wajib diisi" },
-    ]);
-  }
-
-  // tanggal dibandingkan sebagai string: format 'YYYY-MM-DD' sudah urut
-  // secara leksikografis, jadi tidak perlu Date yang rawan geser timezone
-  const today = new Date().toISOString().split("T")[0] as string;
-
-  if (input.start_date < today) {
-    throw new BadRequestError("Validasi gagal", [
-      {
-        field: "start_date",
-        message: "Tanggal mulai tidak boleh sebelum hari ini",
-      },
-    ]);
-  }
-
-  if (input.end_date < input.start_date) {
-    throw new BadRequestError("Validasi gagal", [
-      {
-        field: "end_date",
-        message: "Tanggal selesai tidak boleh sebelum tanggal mulai",
-      },
-    ]);
-  }
-
-  if (!Array.isArray(input.products) || input.products.length === 0) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "products", message: "Produk promo wajib diisi minimal 1" },
-    ]);
-  }
-
-  // validasi per tipe diskon
-  validateDiscountInput(input, true);
+  if (!input.name) throw invalid("name", "Nama promo wajib diisi");
+  if (!input.start_date) throw invalid("start_date", "Tanggal mulai wajib diisi");
+  if (!input.end_date) throw invalid("end_date", "Tanggal selesai wajib diisi");
+  assertStartNotPast(input.start_date);
+  assertPeriod(input.start_date, input.end_date);
+  assertHasProducts(input.products);
+  assertDiscount(input, true);
 
   const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
 
-  // cek nama duplikat
-  const duplicateName = await findPromoByName(input.name, company_id, t);
-  if (duplicateName) {
-    throw new ConflictError("Nama promo sudah digunakan", [
-      { field: "name", message: "Nama promo sudah digunakan" },
-    ]);
-  }
+  await assertNameAvailable(input.name, company_id, t);
 
   const id = crypto.randomUUID();
-  const start_time = normalizeTime(input.start_time);
-  const end_time = normalizeTime(input.end_time);
 
   // discount_value menampung ketiga tipe:
   // percentage → nilai %, fixed → nominal potongan, special_price → harga tetap
@@ -238,8 +88,8 @@ export const createPromoService = async (
       discount_description: input.discount_description ?? null,
       start_date: input.start_date,
       end_date: input.end_date,
-      start_time,
-      end_time,
+      start_time: normalizeTime(input.start_time, "time"),
+      end_time: normalizeTime(input.end_time, "time"),
       // status dihitung dari periode kalau client tidak menentukan sendiri
       status:
         input.status ??
@@ -356,95 +206,37 @@ export const updatePromoService = async (
     ]);
   }
 
-  // cek nama duplikat jika nama diubah
   if (input.name && input.name !== promo.name) {
-    const duplicateName = await findPromoByName(input.name, promo.company_id, t, id);
-    if (duplicateName) {
-      throw new ConflictError("Nama promo sudah digunakan", [
-        { field: "name", message: "Nama promo sudah digunakan" },
-      ]);
-    }
+    await assertNameAvailable(input.name, promo.company_id, t, id);
   }
 
-  // validasi tanggal
   // DATEONLY disimpan & dikembalikan sebagai string 'YYYY-MM-DD',
   // tidak dikonversi ke Date supaya tidak bergeser karena timezone
   const startDate = input.start_date ?? promo.start_date;
   const endDate = input.end_date ?? promo.end_date;
 
-  // start_date hanya boleh digeser ke hari ini atau ke depan.
-  // dicek hanya kalau start_date memang ikut diubah, supaya promo yang sudah
+  // dicek hanya kalau start_date ikut diubah, supaya promo yang sudah
   // berjalan (start_date-nya di masa lalu) tetap bisa diupdate field lainnya
-  if (input.start_date) {
-    const today = new Date().toISOString().split("T")[0] as string;
+  if (input.start_date) assertStartNotPast(input.start_date);
+  assertPeriod(startDate, endDate);
+  assertHasProducts(input.products);
+  assertDiscount(input, false);
 
-    if (input.start_date < today) {
-      throw new BadRequestError("Validasi gagal", [
-        {
-          field: "start_date",
-          message: "Tanggal mulai tidak boleh sebelum hari ini",
-        },
-      ]);
-    }
-  }
-
-  if (endDate < startDate) {
-    throw new BadRequestError("Validasi gagal", [
-      {
-        field: "end_date",
-        message: "Tanggal selesai tidak boleh sebelum tanggal mulai",
-      },
-    ]);
-  }
-
-  // products wajib minimal 1: promo tanpa produk tidak ada gunanya.
-  // dicek di awal, sebelum promo sempat diupdate
-  if (!Array.isArray(input.products) || input.products.length === 0) {
-    throw new BadRequestError("Validasi gagal", [
-      { field: "products", message: "Produk promo wajib diisi minimal 1" },
-    ]);
-  }
-
-  // validasi per tipe diskon
-  const effectiveType = input.discount_type ?? promo.discount_type;
-  if (input.discount_type) {
-    validateDiscountInput(input, false);
-  }
-
-  // discount_value menampung ketiga tipe, termasuk harga tetap untuk special_price
-  const discountValue =
-    input.discount_value !== undefined
-      ? String(Number(input.discount_value))
-      : promo.discount_value;
-
+  // field yang tidak dikirim (undefined) tidak ikut diubah
   await updatePromo(
     id,
     {
       name: input.name ?? promo.name,
-      description:
-        input.description !== undefined
-          ? (input.description ?? null)
-          : promo.description,
-      discount_type: effectiveType,
-      discount_value: discountValue,
-      discount_text:
-        input.discount_text !== undefined
-          ? (input.discount_text ?? null)
-          : promo.discount_text,
-      discount_description:
-        input.discount_description !== undefined
-          ? (input.discount_description ?? null)
-          : promo.discount_description,
+      description: input.description,
+      discount_type: input.discount_type ?? promo.discount_type,
+      // menampung ketiga tipe, termasuk harga tetap untuk special_price
+      ...(input.discount_value !== undefined && { discount_value: String(Number(input.discount_value)) }),
+      discount_text: input.discount_text,
+      discount_description: input.discount_description,
       start_date: startDate,
       end_date: endDate,
-      start_time:
-        input.start_time !== undefined
-          ? normalizeTime(input.start_time)
-          : promo.start_time,
-      end_time:
-        input.end_time !== undefined
-          ? normalizeTime(input.end_time)
-          : promo.end_time,
+      ...(input.start_time !== undefined && { start_time: normalizeTime(input.start_time, "time") }),
+      ...(input.end_time !== undefined && { end_time: normalizeTime(input.end_time, "time") }),
       status: input.status ?? promo.status,
       updated_by: requester.email,
     },

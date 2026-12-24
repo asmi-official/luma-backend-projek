@@ -14,7 +14,7 @@ import {
 } from './repository';
 import { generateSerialNumber } from '../naming-series/service';
 import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
-import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
+import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
@@ -70,24 +70,12 @@ export const createProductService = async (
   const sku = await generateSerialNumber('PRODUCT', owner_id, 'PROD', currentYear, company_code, t);
   const id = crypto.randomUUID();
 
-  let photo_id: string | null = null;
-  let photo_url: string | null = null;
-
-  if (file) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t
-    );
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: null, url: null },
+    { ref_id: id, ref_type: 'FILE_PRODUCT', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   return createProduct(
     {
@@ -102,8 +90,8 @@ export const createProductService = async (
       stock: Number(input.stock ?? 0),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
-      photo_id,
-      photo_url,
+      photo_id: photo.id,
+      photo_url: photo.url,
       user_id: requester.user_id,
       owner_id,
       company_id,
@@ -189,36 +177,12 @@ export const updateProductService = async (
     await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
   }
 
-  let photo_id = product.photo_id;
-  let photo_url = product.photo_url;
-
-  if (file && product.photo_id) {
-    const updatedDoc = await updateDocumentService(
-      product.photo_id,
-      {
-        updated_by: requester.email,
-        ref_id: product.id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t,
-      file
-    );
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !product.photo_id) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: product.id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t
-    );
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: product.photo_id, url: product.photo_url },
+    { ref_id: id, ref_type: 'FILE_PRODUCT', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   await updateProduct(
     id,
@@ -232,14 +196,44 @@ export const updateProductService = async (
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
       stock: input.stock !== undefined ? Number(input.stock) : product.stock,
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
-      photo_id,
-      photo_url,
+      photo_id: photo.id,
+      photo_url: photo.url,
       updated_by: requester.email,
     },
     t
   );
 
   return findProductById(id, t);
+};
+
+// 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.
+// promo berstatus Selesai / Nonaktif tidak dihitung bentrok karena tidak jalan,
+// jadi produknya boleh dipindah ke promo ini
+const assertNotInRunningPromo = async (
+  productIds: string[],
+  promo: { id: string; owner_id: string },
+  t: Transaction
+): Promise<void> => {
+  const products = await findProductsWithOtherPromo(productIds, promo.owner_id, promo.id, t);
+  if (products.length === 0) return;
+
+  const promoIds = Array.from(new Set(products.map((p) => p.promo_id).filter((id): id is string => !!id)));
+  const runningPromos = await Promo.findAll({
+    where: { id: promoIds, status: ['Aktif', 'Terjadwal'] },
+    attributes: ['id', 'name', 'status'],
+    transaction: t,
+  });
+  const promoById = new Map(runningPromos.map((running) => [running.id, running]));
+
+  const conflicts = products.flatMap((product) => {
+    const running = product.promo_id ? promoById.get(product.promo_id) : undefined;
+    return running
+      ? [{ field: 'products', message: `${product.name} sedang dipakai promo "${running.name}" (${running.status})` }]
+      : [];
+  });
+  if (conflicts.length > 0) {
+    throw new ConflictError('Ada produk yang masih terikat promo lain yang sedang berjalan', conflicts);
+  }
 };
 
 // sync produk yang terikat 1 promo: daftar yang dikirim jadi acuan penuh.
@@ -273,44 +267,7 @@ export const syncProductPromoService = async (
     throw new NotFoundError(`Produk tidak ditemukan: ${missingIds.join(', ')}`);
   }
 
-  // 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.
-  // promo berstatus Selesai / Nonaktif tidak dihitung bentrok karena tidak jalan,
-  // jadi produknya boleh dipindah ke promo ini
-  const withOtherPromo = await findProductsWithOtherPromo(targetIds, owner_id, promo_id, t);
-
-  if (withOtherPromo.length > 0) {
-    const otherPromoIds = Array.from(
-      new Set(withOtherPromo.map((p) => p.promo_id).filter((id): id is string => !!id))
-    );
-    const otherPromos = await Promo.findAll({
-      where: { id: otherPromoIds },
-      attributes: ['id', 'name', 'status'],
-      transaction: t,
-    });
-
-    const runningPromos = new Map(
-      otherPromos
-        .filter((promo) => promo.status === 'Aktif' || promo.status === 'Terjadwal')
-        .map((promo) => [promo.id, promo])
-    );
-
-    const conflicts = withOtherPromo.filter(
-      (product) => product.promo_id && runningPromos.has(product.promo_id)
-    );
-
-    if (conflicts.length > 0) {
-      throw new ConflictError(
-        'Ada produk yang masih terikat promo lain yang sedang berjalan',
-        conflicts.map((product) => {
-          const promo = runningPromos.get(product.promo_id!)!;
-          return {
-            field: 'products',
-            message: `${product.name} sedang dipakai promo "${promo.name}" (${promo.status})`,
-          };
-        })
-      );
-    }
-  }
+  await assertNotInRunningPromo(targetIds, promo, t);
 
   // produk yang sebelumnya pakai promo ini tapi tidak ada di daftar baru → dilepas
   const currentProducts = await findProductsByPromoId(promo_id, owner_id, t);

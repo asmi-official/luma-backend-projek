@@ -27,6 +27,7 @@ import {
   BadRequestError,
   InternalServerError,
 } from '../../utils/app-error';
+import { normalizeTime } from '../../utils/time';
 import { CompanyCreationAttributes } from './model';
 import {
   CreateCompanyInput,
@@ -125,20 +126,6 @@ export const deleteCompanyService = async (
 // header_id menunjuk ke company pusat milik owner.
 // tidak ada tabel terpisah supaya tidak ada dua sumber kebenaran.
 // ============================================================
-
-// terima 'HH:mm' maupun 'HH:mm:ss', selalu disimpan sebagai 'HH:mm:ss'
-const normalizeTime = (value: string | null | undefined, field: string): string | null => {
-  const time = value?.trim();
-  if (!time) return null;
-
-  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(time)) {
-    throw new BadRequestError('Validasi gagal', [
-      { field, message: 'Format jam harus HH:mm atau HH:mm:ss' },
-    ]);
-  }
-
-  return time.length === 5 ? time + ':00' : time;
-};
 
 // hanya Owner yang boleh mengelola cabang
 const resolveCabangOwner = (requester: { user_id: string; role: string }): string => {

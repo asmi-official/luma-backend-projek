@@ -366,7 +366,7 @@ describe('inventory terhubung dengan produk', () => {
 describe('akses karyawan mengikuti role dan cabang', () => {
   // satu usaha: pusat + 2 cabang, dan bantuan untuk membuat role serta karyawan yang bisa login
   const setup = async (name: string) => {
-    const { token } = await register(name);
+    const { account, token } = await register(name);
     const owner = api(token);
 
     // menu tidak dibuat oleh migration, jadi disiapkan di sini (nama grup dan menunya sama seperti di aplikasi)
@@ -411,7 +411,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       company_id, purchase_date: '2026-12-23', items: [{ item_name: 'Beras', quantity: 1, unit: 'kg', unit_price: 1000 }],
     });
 
-    return { owner, pusat, cabang, role, payload, karyawan, belanja };
+    return { owner, account, pusat, cabang, role, payload, karyawan, belanja };
   };
 
   it('menu di luar role ditolak, menu yang diberikan ikut membuka turunannya', async () => {
@@ -841,6 +841,84 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await produk(katPusat.body.data.id, pusat, staf.call)).status, 404);
     const kopi = await staf.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Kopi' });
     assert.equal(kopi.body.data.company_id, b);
+  });
+
+  it('promo: isian diperiksa, yang tidak dikirim tetap, dan produknya tidak bentrok', async () => {
+    const { owner } = await setup('PromoIsi');
+    const kategori = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' })).body.data.id;
+    const produk = async (name: string): Promise<string> =>
+      (await owner('POST', '/products', { name, category: 'Makanan', category_id: kategori, unit: 'pcs', sell_price: 10000 })).body.data.id;
+    const [nasi, mie] = [await produk('Nasi'), await produk('Mie')];
+    const besok = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    const promo = {
+      name: 'Hemat', description: 'Akhir tahun', discount_type: 'percentage', discount_value: 20,
+      start_date: besok, end_date: besok, start_time: '08:00', end_time: '12:00', products: [{ id: nasi }],
+    };
+    const salah: [Record<string, unknown>, string][] = [
+      [{ name: '' }, 'name'], [{ start_date: '2020-01-01' }, 'start_date'], [{ end_date: '2020-01-01' }, 'end_date'],
+      [{ products: [] }, 'products'], [{ discount_type: undefined }, 'discount_type'], [{ discount_value: 101 }, 'discount_value'],
+      [{ discount_value: -1 }, 'discount_value'], [{ discount_type: 'fixed', discount_value: null }, 'discount_value'], [{ start_time: 'pagi' }, 'time'],
+    ];
+    for (const [isian, field] of salah) {
+      const res = await owner('POST', '/promos', { ...promo, ...isian });
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field], JSON.stringify(res.body));
+    }
+
+    const { id } = (await owner('POST', '/promos', promo)).body.data;
+    assert.equal((await owner('POST', '/promos', promo)).status, 409);
+    const bentrok = await owner('POST', '/promos', { ...promo, name: 'Lain' });
+    assert.equal(bentrok.status, 409);
+    assert.match(bentrok.body.errors[0].message, /Nasi sedang dipakai promo "Hemat" \(Terjadwal\)/);
+
+    const ubah = await owner('PUT', `/promos/${id}`, { discount_value: 30, end_time: null, products: [{ id: mie }] });
+    assert.equal(ubah.status, 200, JSON.stringify(ubah.body));
+    const { name, description, discount_type, discount_value, start_time, end_time, products } = ubah.body.data;
+    assert.deepEqual(
+      [name, description, discount_type, Number(discount_value), start_time, end_time, products.map((row: any) => row.id)],
+      ['Hemat', 'Akhir tahun', 'percentage', 30, '08:00:00', null, [mie]],
+    );
+    assert.equal((await owner('PUT', `/promos/${id}`, { discount_type: 'percentage', discount_value: 101, products: [{ id: mie }] })).status, 400);
+  });
+
+  it('karyawan dan belanja: ubah sebagian tidak menghapus isian lain, dan bukti belanja bisa diganti', async () => {
+    const { owner, account, pusat, role, karyawan, payload, belanja } = await setup('Sebagian');
+    const kasir = await role('Kasir', ['Kasir']);
+    const gudang = await role('Gudang', ['Inventory']);
+    const { id, data } = await karyawan(kasir, pusat);
+    const ubah = await owner('PUT', `/karyawan/${id}`, { namaLengkap: 'Baru', flexParamsRoleId: gudang });
+    assert.equal(ubah.status, 200, JSON.stringify(ubah.body));
+    assert.deepEqual(
+      ['namaLengkap', 'role', 'email', 'nomorHp', 'idKaryawan', 'cabangId', 'active'].map((key) => ubah.body.data[key]),
+      ['Baru', 'Gudang', data.email, data.nomorHp, data.idKaryawan, pusat, true],
+    );
+    for (const [isian, field] of [[{ email: 'x' }, 'email'], [{ nomorHp: '1' }, 'nomorHp'], [{ username: '' }, 'username'], [{ password: 'pendek' }, 'password']] as const) {
+      const res = await owner('PUT', `/karyawan/${id}`, isian);
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field]);
+    }
+
+    // akun login baru dibuat saat akses login diaktifkan
+    const tanpaAkun = await owner('POST', '/karyawan', { ...payload(kasir, pusat), loginAccess: false, username: undefined, password: undefined });
+    assert.equal(tanpaAkun.body.data.userId, null);
+    assert.equal((await owner('PUT', `/karyawan/${tanpaAkun.body.data.id}`, { loginAccess: true })).status, 400);
+    const aktif = await owner('PUT', `/karyawan/${tanpaAkun.body.data.id}`, { loginAccess: true, username: `u${Date.now()}`, password: 'Rahasia123!' });
+    assert.ok(aktif.body.data.userId, JSON.stringify(aktif.body));
+
+    const beli = (await owner('POST', '/purchases', { ...belanja(pusat), note: 'pasar' })).body.data;
+    const login = (await (await post('/api/users/login', { email: account.email, password: account.password })).json()) as any;
+    const kirimBukti = async (isi: string) => {
+      const form = new FormData();
+      form.append('attachment', new Blob([isi], { type: 'image/png' }), 'struk.png');
+      const res = await fetch(`${URL}/api/purchases/${beli.id}`, { method: 'PUT', headers: { Authorization: `Bearer ${login.data.access_token}` }, body: form });
+      return ((await res.json()) as any).data;
+    };
+    const pertama = await kirimBukti('satu');
+    const kedua = await kirimBukti('dua');
+    assert.ok(pertama.attachment_id && kedua.attachment_id === pertama.attachment_id);
+    assert.notEqual(kedua.attachment_url, pertama.attachment_url);
+    const items = [{ item_name: 'Gula', quantity: 2, unit: 'kg', unit_price: 5000 }];
+    const akhir = (await owner('PUT', `/purchases/${beli.id}`, { items, status: 'Selesai' })).body.data;
+    assert.deepEqual([Number(akhir.total_amount), akhir.items.length, akhir.note, akhir.attachment_id], [10000, 1, 'pasar', kedua.attachment_id]);
+    assert.equal((await owner('PUT', `/purchases/${beli.id}`, { note: 'x' })).status, 400);
   });
 
   it('data Pemasaran milik satu cabang', async () => {

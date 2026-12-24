@@ -94,6 +94,29 @@ export const updateDocumentService = async (
   return findDocumentById(id, t);
 };
 
+type StoredFile = { id: string | null; url: string | null };
+
+/**
+ * Satu lampiran milik sebuah baris (foto produk, bukti belanja): file baru menimpa yang lama,
+ * dan tanpa file baru lampiran lamanya tetap.
+ */
+export const saveAttachment = async (
+  file: Express.Multer.File | undefined,
+  current: StoredFile,
+  owner: { ref_id: string; ref_type: string; user_id: string; email: string },
+  t: Transaction
+): Promise<StoredFile> => {
+  if (!file) return current;
+  const { ref_id, ref_type, user_id, email } = owner;
+
+  if (current.id) {
+    const document = await updateDocumentService(current.id, { updated_by: email, ref_id, ref_type }, t, file);
+    return { id: current.id, url: document?.file_url ?? current.url };
+  }
+  const document = await uploadDocumentService(file, { user_id, created_by: email, updated_by: email, ref_id, ref_type }, t);
+  return { id: document.id, url: document.file_url };
+};
+
 export const bulkUploadDocumentService = async (
   files: Express.Multer.File[],
   input: UploadDocumentInput,

@@ -9,8 +9,7 @@ import {
 import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, findOwnerId, getAllowedMenus, resolveBranch } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import {
-  uploadDocumentService,
-  updateDocumentService,
+  saveAttachment,
   deleteDocumentService,
 } from '../documents/service';
 import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
@@ -112,22 +111,12 @@ export const createFlexParamService = async (
     }
   }
 
-  let photo_id: string | null = null;
-  let photo_url: string | null = null;
-
-  // jika ada file → upload ke documents dulu, ambil id dan url nya
-  if (file) {
-    const doc = await uploadDocumentService(file, {
-      user_id: input.user_id,
-      created_by: input.created_by,
-      updated_by: input.updated_by,
-      ref_id: id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: null, url: null },
+    { ref_id: id, ref_type: 'FILE_FLEX_PARAM', user_id: input.user_id, email: input.created_by },
+    t
+  );
 
   return createFlexParam({
     ...input,
@@ -135,8 +124,8 @@ export const createFlexParamService = async (
     owner_id,
     company_id,
     level,
-    photo_id,
-    photo_url,
+    photo_id: photo.id,
+    photo_url: photo.url,
   } as FlexParamCreationAttributes, t);
 };
 
@@ -201,33 +190,14 @@ export const updateFlexParamService = async (
     }
   }
 
-  let photo_id = flexParam.photo_id;
-  let photo_url = flexParam.photo_url;
+  const photo = await saveAttachment(
+    file,
+    { id: flexParam.photo_id, url: flexParam.photo_url },
+    { ref_id: flexParam.id, ref_type: 'FILE_FLEX_PARAM', user_id: flexParam.user_id, email: input.updated_by },
+    t
+  );
 
-  if (file && flexParam.photo_id) {
-    // sudah punya photo → update document (hapus file lama dari disk, simpan baru)
-    const updatedDoc = await updateDocumentService(flexParam.photo_id, {
-      updated_by: input.updated_by,
-      ref_id: flexParam.id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t, file);
-
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !flexParam.photo_id) {
-    // belum punya photo → create document baru
-    const doc = await uploadDocumentService(file, {
-      user_id: flexParam.user_id,
-      created_by: input.updated_by,
-      updated_by: input.updated_by,
-      ref_id: flexParam.id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
-
-  await updateFlexParam(id, { ...input, company_id: flexParam.company_id, level, photo_id, photo_url }, t);
+  await updateFlexParam(id, { ...input, company_id: flexParam.company_id, level, photo_id: photo.id, photo_url: photo.url }, t);
 
   return findFlexParamById(id, t);
 };
