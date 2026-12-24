@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { sendCreated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
-import { createApiKeyService, deleteApiKeyService, getApiKeysService } from './service';
+import { createApiKeyService, deleteApiKeyService, getApiKeysService, resetApiSandboxService } from './service';
 
 export const getApiKeys = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -24,6 +24,15 @@ export const deleteApiKey = async (req: Request, res: Response): Promise<void> =
   try {
     await deleteApiKeyService(req.params.id as string, req.user!);
     sendSuccess(res, null, 'Key API berhasil dicabut');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const resetApiSandbox = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await resetApiSandboxService(req.user!);
+    sendSuccess(res, null, 'Data contoh berhasil dikembalikan seperti semula');
   } catch (err) {
     handleError(err, res);
   }

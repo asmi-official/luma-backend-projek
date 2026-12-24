@@ -1,7 +1,7 @@
 import { Transaction } from 'sequelize';
 import path from 'path';
 import fs from 'fs';
-import { createDocument, findDocumentById, updateDocument, deleteDocument, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds } from './repository';
+import { createDocument, findDocumentById, updateDocument, deleteDocument, bulkCreateDocument, bulkUpdateDocument, findDocumentByIds, findDocumentsByUploader, purgeDocuments } from './repository';
 import { NotFoundError } from '../../utils/app-error';
 import { findOwnerId, resolveOwnerId, type Requester } from '../access/service';
 import { findUsersByIds } from '../users/repository';
@@ -250,4 +250,11 @@ export const deleteDocumentService = async (id: string, deleted_by: string, t: T
 
   // hapus file fisik dari disk setelah soft delete berhasil
   deleteFileFromDisk(document.file_url);
+};
+
+/** Menghapus permanen semua file yang diunggah satu akun, beserta catatannya */
+export const purgeUploadsService = async (user_id: string, t: Transaction): Promise<void> => {
+  const documents = await findDocumentsByUploader(user_id, t);
+  await purgeDocuments(documents.map((document) => document.id), t);
+  documents.forEach((document) => deleteFileFromDisk(document.file_url));
 };

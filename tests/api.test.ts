@@ -2047,4 +2047,68 @@ describe('API integrasi', () => {
     assert.deepEqual([statuses.filter((status) => status === 200).length, statuses.filter((status) => status === 429).length], [120, 1]);
     assert.ok(Number((await luar('GET', '/products')).headers.get('retry-after')) > 0);
   });
+
+  it('key uji coba hanya membuka usaha contoh, pembayarannya simulasi, dan datanya bisa dikembalikan', async () => {
+    const { owner, createKey } = await setup('ApiSandbox');
+    // master ini bisa sudah dibuat tes lain; yang belum ada tidak membuat usaha contoh gagal
+    for (const name of ['TUNAI', 'QRIS', 'VA', 'E-WALLET']) await createMaster('PAYMENT_METHODS', name);
+    const kategori = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Asli' })).body.data.id;
+    await owner('POST', '/products', { name: 'Produk Asli', category: 'Asli', category_id: kategori, unit: 'pcs', cost_price: 1, sell_price: 2, stock: 1 });
+
+    const [created, kedua] = await Promise.all([createKey(ALL, { test: true }), createKey(ALL, { test: true })]);
+    assert.match(created.key, /^luma_test_[\w-]{43}$/);
+    assert.equal((await owner('GET', '/api-keys')).body.data.keys[0].access.test, true);
+    const uji = withKey(created.key);
+
+    // satu usaha contoh untuk dua key yang dibuat bersamaan
+    const cabang = (await uji('GET', '/cabangs')).body.data;
+    assert.equal(cabang.length, 2);
+    assert.deepEqual((await withKey(kedua.key)('GET', '/cabangs')).body.data.map((row: any) => row.id), cabang.map((row: any) => row.id));
+    for (const route of ['/products', '/flex-params/type/CATEGORY_OWNER', '/promos', '/transactions', '/payment-methods', '/inventories/batches', '/purchases', '/karyawan']) {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      assert.ok(res.body.data.length > 0, route);
+    }
+    const produk = (await uji('GET', '/products?limit=100')).body.data;
+    assert.ok(produk.every((row: any) => row.name !== 'Produk Asli'));
+    assert.deepEqual((await owner('GET', '/products')).body.data.map((row: any) => row.name), ['Produk Asli']);
+    assert.equal((await owner('GET', '/transactions')).body.data.length, 0);
+    assert.ok((await uji('GET', '/dashboard')).body.data.totals.sales.value > 0);
+
+    const teh = produk.find((row: any) => row.name === 'Es Teh Lemon');
+    const pesan = (extra: object) =>
+      uji('POST', '/transactions', { company_id: teh.company_id, total: 26400, items: [{ product_id: teh.id, quantity: 2 }], ...extra });
+    for (const extra of [
+      { payment_method: 'QRIS' }, { payment_method: 'VA', bank: 'bca' }, { payment_method: 'VA', bank: 'mandiri' }, { payment_method: 'VA', bank: 'permata' },
+      { payment_method: 'E-WALLET', ewallet: 'gopay' }, { payment_method: 'E-WALLET', ewallet: 'ovo', phone: '081234567890' },
+    ]) {
+      const res = await pesan(extra);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id, transaction_no } = res.body.data.transaction;
+      assert.equal(res.body.data.transaction.status, 'pending');
+      assert.equal(qrisOrders.has(transaction_no), false, 'tidak boleh sampai ke Midtrans');
+      const cek = await uji('POST', `/transactions/${id}/check-payment`);
+      assert.equal(cek.body.data.status, 'paid', JSON.stringify(cek.body));
+    }
+    const batal = (await pesan({ payment_method: 'QRIS' })).body.data.transaction.id;
+    assert.equal((await uji('POST', `/transactions/${batal}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await pesan({ payment_method: 'TUNAI' })).body.data.transaction.status, 'paid');
+    assert.equal((await uji('GET', `/products/${teh.id}`)).body.data.stock, teh.stock - 14);
+
+    // AI dan posting sosmed tidak punya sambungan di usaha contoh
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'processing');
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'failed');
+    assert.equal((await uji('GET', '/marketing-social-accounts')).body.data.length, 0);
+
+    assert.equal((await uji('POST', '/api-keys/sandbox/reset')).status, 403);
+    const reset = await owner('POST', '/api-keys/sandbox/reset');
+    assert.equal(reset.status, 200, JSON.stringify(reset.body));
+    assert.equal((await uji('GET', '/transactions')).body.meta.total, 60);
+    assert.equal((await uji('GET', '/products?limit=100')).body.data.find((row: any) => row.name === 'Es Teh Lemon').stock, teh.stock);
+    assert.deepEqual((await owner('GET', '/products')).body.data.map((row: any) => row.name), ['Produk Asli']);
+
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: 'ya' })).status, 400);
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: true, branch_ids: [cabang[0].id] })).status, 400);
+    assert.equal((await withKey(kedua.key)('GET', '/companies')).status, 403);
+  });
 });

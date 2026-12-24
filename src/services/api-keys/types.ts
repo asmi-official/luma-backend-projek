@@ -5,10 +5,13 @@ export interface ApiKeyAccess {
   modules: Partial<Record<ApiModuleKey, ApiAccessLevel>>;
   /** null = semua cabang, termasuk yang dibuat nanti */
   branch_ids: string[] | null;
+  /** Key uji coba: hanya membuka usaha contoh, bukan data usaha pemiliknya */
+  test?: boolean;
 }
 
 export interface CreateApiKeyInput {
   name?: unknown;
+  test?: unknown;
   modules?: unknown;
   branch_ids?: unknown;
   expires_in_days?: unknown;

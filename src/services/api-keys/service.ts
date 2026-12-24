@@ -13,6 +13,7 @@ import {
 } from '../mcp-connections/repository';
 import { parseKeyName } from '../mcp-connections/service';
 import { hashSecret } from '../mcp-connections/tokens';
+import { ensureSandboxService, resetSandboxService, sandboxOwnerId } from '../sandbox/service';
 import { OWNER_ROLE } from '../users/model';
 import { findUserById } from '../users/repository';
 import { API_MODULE_KEYS, API_MODULES, findApiModule, type ApiModuleKey } from './modules';
@@ -20,6 +21,7 @@ import { hitRateLimit, REQUESTS_PER_MINUTE } from './rate-limit';
 import type { ApiKeyAccess, ApiKeyView, CreateApiKeyInput } from './types';
 
 const KEY_START = 'luma_api_';
+const TEST_KEY_START = 'luma_test_';
 const KEY_PREFIX_LENGTH = 16;
 const MAX_EXPIRY_DAYS = 3650;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -63,6 +65,13 @@ const parseBranchIds = async (value: unknown, owner_id: string): Promise<string[
   return ids;
 };
 
+const parseTest = (value: unknown, branch_ids: unknown): boolean => {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'boolean') throw invalid('test', 'test harus true atau false');
+  if (value && Array.isArray(branch_ids)) throw invalid('branch_ids', 'Key uji coba selalu membuka semua cabang contoh');
+  return value;
+};
+
 const parseExpiry = (days: unknown): Date | null => {
   if (days === undefined || days === null) return null;
   if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > MAX_EXPIRY_DAYS) {
@@ -77,15 +86,17 @@ export const createApiKeyService = async (input: CreateApiKeyInput, requester: J
   const name = parseKeyName(input.name);
   const modules = parseModules(input.modules);
   const expires_at = parseExpiry(input.expires_in_days);
+  const test = parseTest(input.test, input.branch_ids);
   const branch_ids = await parseBranchIds(input.branch_ids, owner_id);
+  if (test) await ensureSandboxService(owner_id);
 
-  const key = `${KEY_START}${crypto.randomBytes(32).toString('base64url')}`;
+  const key = `${test ? TEST_KEY_START : KEY_START}${crypto.randomBytes(32).toString('base64url')}`;
   const connection = await createConnection({
     name,
     type: 'api',
     secret_hash: hashSecret(key),
     key_prefix: key.slice(0, KEY_PREFIX_LENGTH),
-    access: { modules, branch_ids },
+    access: { modules, branch_ids, ...(test && { test }) },
     expires_at,
     user_id: requester.user_id,
     owner_id,
@@ -100,6 +111,8 @@ export const deleteApiKeyService = async (id: string, requester: JwtPayload): Pr
   assertUuid(id, 'id', 'ID key');
   if (!(await deleteConnection(id, owner_id, requester.email, ['api']))) throw new NotFoundError('Key tidak ditemukan');
 };
+
+export const resetApiSandboxService = (requester: JwtPayload): Promise<void> => resetSandboxService(ownerOf(requester));
 
 const assertModuleAccess = ({ modules }: ApiKeyAccess, baseUrl: string, method: string): void => {
   const module = findApiModule(baseUrl);
@@ -116,7 +129,8 @@ const assertModuleAccess = ({ modules }: ApiKeyAccess, baseUrl: string, method: 
  * dicabut langsung mati.
  */
 export const authenticateApiKey = async (key: string, baseUrl: string, method: string): Promise<JwtPayload> => {
-  const connection = key.startsWith(KEY_START) ? await findConnectionByKeyHash(hashSecret(key), 'api') : null;
+  const isKey = [KEY_START, TEST_KEY_START].some((start) => key.startsWith(start));
+  const connection = isKey ? await findConnectionByKeyHash(hashSecret(key), 'api') : null;
   const owner = connection && (await findUserById(connection.user_id));
   if (!connection?.access || owner?.role !== OWNER_ROLE) {
     throw new UnauthorizedError('x-api-key tidak berlaku', [
@@ -132,7 +146,7 @@ export const authenticateApiKey = async (key: string, baseUrl: string, method: s
 
   const granted = Object.keys(connection.access.modules) as ApiModuleKey[];
   return {
-    user_id: connection.owner_id,
+    user_id: connection.access.test ? sandboxOwnerId(connection.owner_id) : connection.owner_id,
     // tercatat di created_by dan updated_by, supaya perubahan lewat API bisa dibedakan dari perubahan Owner
     email: `API: ${connection.name}`,
     username: connection.name,
