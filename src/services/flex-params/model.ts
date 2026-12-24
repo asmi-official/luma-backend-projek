@@ -5,6 +5,9 @@ import sequelize from '../../databases';
 // satuan turunan menunjuk satuan dasarnya lewat header_id: 1 satuan ini = conversion x satuan dasar
 export const UNIT_TYPE_PARAM = 'UNIT';
 
+// asal transaksi (LUMA, nanti marketplace). global dan diisi lewat migration
+export const TRANSACTION_SOURCE_TYPE_PARAM = 'TRANSACTION_SOURCE';
+
 export interface FlexParamAttributes {
   id: string;
   type_param: string;
