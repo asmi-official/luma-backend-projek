@@ -10,6 +10,7 @@ import {
   updateCabangService,
   deleteCabangService,
 } from './service';
+import { getCabangSummaryService, getCabangTodayTotalsService } from './summary';
 import { findAllCompanies, findCompanyById } from './repository';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError, NotFoundError, ForbiddenError } from '../../utils/app-error';
@@ -211,6 +212,30 @@ export const getCabangById = async (req: Request, res: Response): Promise<void> 
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail cabang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const getCabangTodayTotals = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await getCabangTodayTotalsService(req.user!, t);
+    await t.commit();
+    sendSuccess(res, result, 'Berhasil mengambil angka cabang hari ini');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const getCabangSummary = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await getCabangSummaryService(req.params['id'] as string, req.user!, t);
+    await t.commit();
+    sendSuccess(res, result, 'Berhasil mengambil ringkasan cabang');
   } catch (err) {
     await t.rollback();
     handleError(err, res);

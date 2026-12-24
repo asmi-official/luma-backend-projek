@@ -1,6 +1,6 @@
 import { Transaction } from 'sequelize';
 import { findProductSales, findProductSalesByWeekday, type SalesPeriod } from '../transactions/product-sales';
-import { wibDate } from '../../utils/time';
+import { wibDate, wibDayStart } from '../../utils/time';
 import { getProductByIdService } from './service';
 
 const PERIOD_DAYS = 30;
@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 30 hari terakhir termasuk hari ini (WIB), dan 30 hari sebelumnya */
 const lastDays = (now: Date): SalesPeriod => {
-  const end = new Date(`${wibDate(now)}T00:00:00+07:00`).getTime() + DAY_MS;
+  const end = wibDayStart(wibDate(now)).getTime() + DAY_MS;
   const start = end - PERIOD_DAYS * DAY_MS;
   return { previousStart: new Date(start - PERIOD_DAYS * DAY_MS), start: new Date(start), end: new Date(end) };
 };

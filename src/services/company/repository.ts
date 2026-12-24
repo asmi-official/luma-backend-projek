@@ -17,6 +17,11 @@ export const findCompanyById = async (id: string, t?: Transaction) => {
   return Company.findByPk(id, { transaction: t });
 };
 
+export const findCompanyIds = async (where: WhereOptions, t?: Transaction): Promise<string[]> => {
+  const companies = await Company.findAll({ where, attributes: ['id'], transaction: t });
+  return companies.map((company) => company.id);
+};
+
 export const countOwnedCompanies = async (ids: string[], owner_id: string, t?: Transaction): Promise<number> => {
   return Company.count({ where: { id: ids, owner_id }, transaction: t });
 };

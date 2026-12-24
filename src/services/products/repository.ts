@@ -162,3 +162,18 @@ export const deleteProduct = async (
   await Product.update({ deleted_by }, { where: { id }, transaction: t });
   return Product.destroy({ where: { id }, transaction: t });
 };
+
+/** Sama dengan batas stok berwarna merah di halaman Produk */
+const LOW_STOCK_LIMIT = 10;
+
+/** Produk aktif yang stoknya menipis di satu cabang: jumlah semuanya, dan beberapa yang paling sedikit */
+export const findLowStockProducts = async (company_id: string, limit: number, t: Transaction) => {
+  const { count, rows } = await Product.findAndCountAll({
+    where: { company_id, active: true, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
+    attributes: ['id', 'name', 'stock', 'unit'],
+    order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    limit,
+    transaction: t,
+  });
+  return { count, items: rows };
+};
