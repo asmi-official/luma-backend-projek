@@ -34,7 +34,7 @@ const createCatalog = async ({ t, now, own }: SeedContext, company_id: string, b
     })),
     { transaction: t }
   );
-  return { id: company_id, products, promos: [promo] };
+  return { id: company_id, tax_rate: 0, products, promos: [promo] };
 };
 
 const createInventories = async ({ t, own }: SeedContext, branches: SeededBranch[]): Promise<void> => {

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById, midtransCallback } from './controller';
+import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById, midtransCallback, refundTransaction } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 
@@ -17,5 +17,7 @@ router.get('/', history, getAllTransactions);
 router.get('/:id', history, getTransactionById);
 router.post('/:id/check-payment', history, checkPayment);
 router.post('/:id/cancel-payment', kasir, cancelPayment);
+// sengaja bukan menu Kasir: kasir yang bisa membatalkan sendiri bisa mengantongi uangnya
+router.post('/:id/refund', requireMenu({ write: ['Riwayat Transaksi'] }), refundTransaction);
 
 export default router;

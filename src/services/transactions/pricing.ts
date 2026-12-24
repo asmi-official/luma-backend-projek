@@ -1,8 +1,5 @@
 import type { DiscountType } from '../promos/model';
 
-/** PPN di atas subtotal. Kasir memakai angka yang sama (TAX_RATE di frontend) */
-export const TAX_RATE = 0.1;
-
 type PricedProduct = { sell_price: string | number; promo_discount?: string | null };
 type RunningPromo = { discount_type: DiscountType; discount_value: string };
 
@@ -21,10 +18,10 @@ export const getPromoPrice = (product: PricedProduct, promo: RunningPromo | unde
   return price < normal ? price : normal;
 };
 
-/** Rupiah bulat, karena QRIS tidak menerima sen */
-export const getTotals = (items: { quantity: number; normal_price: number; price: number }[]) => {
+/** Rupiah bulat, karena QRIS tidak menerima sen. `tax_rate` = persen pajak cabangnya; Kasir menghitungnya dengan cara yang sama */
+export const getTotals = (items: { quantity: number; normal_price: number; price: number }[], tax_rate: number) => {
   const subtotal = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0));
   const normal = Math.round(items.reduce((sum, item) => sum + item.normal_price * item.quantity, 0));
-  const tax = Math.round(subtotal * TAX_RATE);
-  return { subtotal, discount: normal - subtotal, tax, total: subtotal + tax };
+  const tax = Math.round((subtotal * tax_rate) / 100);
+  return { subtotal, discount: normal - subtotal, tax_rate, tax, total: subtotal + tax };
 };

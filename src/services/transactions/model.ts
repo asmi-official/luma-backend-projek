@@ -37,11 +37,17 @@ export interface TransactionAttributes {
   status_note?: string | null;
   subtotal: string | number;   // setelah promo
   discount: string | number;   // hemat dari promo, sudah dipotong di subtotal
+  tax_rate: string | number;   // persen pajak cabang saat dijual
   tax: string | number;
   total: string | number;      // subtotal + tax
+  cash_received?: string | number | null; // khusus Tunai; null = tidak dicatat kasir
   paid_at?: Date | null;
+  refunded_at?: Date | null;
+  refunded_by?: string | null; // user yang membatalkan transaksi lunas, alasannya di status_note
   payment_proof?: PaymentProof | null;
   is_test: boolean;            // dibayar lewat Midtrans Sandbox: tidak memotong stok dan tidak dihitung sebagai penjualan
+  shift_id?: string | null;        // cashier_shifts tempat uangnya masuk; kosong = tidak lewat layar Kasir
+  refund_shift_id?: string | null; // cashier_shifts yang mengembalikan uangnya
   company_id: string;
   owner_id: string;
   user_id: string;             // kasir
@@ -52,7 +58,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'paid_at' | 'payment_proof' | 'is_test'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -66,11 +72,17 @@ class SalesTransaction
   declare status_note: string | null;
   declare subtotal: string;
   declare discount: string;
+  declare tax_rate: string;
   declare tax: string;
   declare total: string;
+  declare cash_received: string | null;
   declare paid_at: Date | null;
+  declare refunded_at: Date | null;
+  declare refunded_by: string | null;
   declare payment_proof: PaymentProof | null;
   declare is_test: boolean;
+  declare shift_id: string | null;
+  declare refund_shift_id: string | null;
   declare company_id: string;
   declare owner_id: string;
   declare user_id: string;
@@ -86,6 +98,7 @@ class SalesTransaction
     SalesTransaction.belongsTo(models['FlexParam'], { foreignKey: 'payment_method_id', as: 'payment_method', constraints: false });
     SalesTransaction.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
     SalesTransaction.belongsTo(models['User'], { foreignKey: 'user_id', as: 'cashier', constraints: false });
+    SalesTransaction.belongsTo(models['User'], { foreignKey: 'refunded_by', as: 'refunder', constraints: false });
   }
 }
 
@@ -99,11 +112,17 @@ SalesTransaction.init(
     status_note: { type: DataTypes.STRING(255), allowNull: true },
     subtotal: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
     discount: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+    tax_rate: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
     tax: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
     total: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+    cash_received: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
     paid_at: { type: DataTypes.DATE, allowNull: true },
+    refunded_at: { type: DataTypes.DATE, allowNull: true },
+    refunded_by: { type: DataTypes.UUID, allowNull: true },
     payment_proof: { type: DataTypes.JSONB, allowNull: true },
     is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    shift_id: { type: DataTypes.UUID, allowNull: true },
+    refund_shift_id: { type: DataTypes.UUID, allowNull: true },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: false },

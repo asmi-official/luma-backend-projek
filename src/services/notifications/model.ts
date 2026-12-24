@@ -3,6 +3,8 @@ import sequelize from '../../databases';
 
 // PAYMENT_SUCCESS     → pembayaran lewat Midtrans (QRIS, VA, e-wallet) masuk; Tunai tidak dikirim
 // PAYMENT_STOCK_SHORT → pembayaran masuk, tetapi stoknya kurang
+// TRANSACTION_REFUNDED → transaksi lunas dibatalkan
+// SHIFT_DIFFERENCE    → uang di laci tidak cocok saat kasir ditutup
 // STOCK_LOW / EMPTY   → stok produk menipis / habis karena penjualan
 // PROMO_ENDING        → promo berakhir besok
 // CONTENT_*           → tayang terjadwal berhasil / tidak jadi diposting
@@ -10,6 +12,8 @@ import sequelize from '../../databases';
 export type NotificationType =
   | 'PAYMENT_SUCCESS'
   | 'PAYMENT_STOCK_SHORT'
+  | 'TRANSACTION_REFUNDED'
+  | 'SHIFT_DIFFERENCE'
   | 'STOCK_LOW'
   | 'STOCK_EMPTY'
   | 'PROMO_ENDING'

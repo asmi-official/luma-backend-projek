@@ -59,7 +59,7 @@ const seedPaymentMethods = async ({ t, own }: SeedContext, allowed: string[] | n
 };
 
 /** Penjualan karangan dua minggu terakhir, supaya daftar transaksi dan Dashboard langsung ada isinya */
-const buildSales = ({ now, own }: SeedContext, { id: company_id, products, promos }: SeededBranch, source_id: string, methodIds: string[]) => {
+const buildSales = ({ now, own }: SeedContext, { id: company_id, tax_rate, products, promos }: SeededBranch, source_id: string, methodIds: string[]) => {
   const sellable = products.filter((product) => product.active);
   if (sellable.length === 0) return [];
   const promoById = new Map(promos.filter((promo) => promo.status === 'Aktif').map((promo) => [promo.id, promo]));
@@ -85,7 +85,7 @@ const buildSales = ({ now, own }: SeedContext, { id: company_id, products, promo
     });
     const transaction = {
       ...own,
-      ...getTotals(items),
+      ...getTotals(items, tax_rate),
       id,
       transaction_no: `TRX-${wibDate(paid_at).replace(/-/g, '')}-${id.slice(0, 8).toUpperCase()}`,
       source_id,

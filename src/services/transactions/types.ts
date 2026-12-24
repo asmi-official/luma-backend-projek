@@ -7,6 +7,10 @@ export interface CreateTransactionInput {
   items?: { product_id: string; quantity: number }[];
   /** Total yang dilihat kasir; ditolak kalau harga atau promonya sudah berubah */
   total?: number;
+  /** Khusus TUNAI: uang dari pelanggan, supaya kembaliannya tercatat */
+  cash_received?: number | null;
+  /** Shift kasir yang sedang buka, dari layar Kasir */
+  shift_id?: string | null;
 }
 
 export interface TransactionListQuery {

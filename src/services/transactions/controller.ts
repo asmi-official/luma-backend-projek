@@ -6,6 +6,7 @@ import {
   getAllTransactionsService,
   getTransactionByIdService,
   midtransCallbackService,
+  refundTransactionService,
 } from './service';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
@@ -77,6 +78,14 @@ export const cancelPayment = async (req: Request, res: Response): Promise<void> 
   try {
     const transaction = await checkPaymentService(req.params['id'] as string, req.user!, { cancel: true });
     sendSuccess(res, transaction, transaction.status === 'paid' ? 'Pelanggan sudah membayar' : 'Status pembayaran diperbarui');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const refundTransaction = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await refundTransactionService(req.params['id'] as string, req.body, req.user!), 'Transaksi berhasil dibatalkan');
   } catch (err) {
     handleError(err, res);
   }

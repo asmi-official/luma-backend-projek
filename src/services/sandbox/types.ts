@@ -12,6 +12,7 @@ export interface SeedContext {
 /** Cabang usaha contoh yang sudah tersimpan, beserta katalognya */
 export interface SeededBranch {
   id: string;
+  tax_rate: number;
   products: Product[];
   promos: Promo[];
 }

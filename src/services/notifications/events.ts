@@ -59,6 +59,52 @@ export const notifyPayment = async (transaction: SoldTransaction, short: string[
   );
 };
 
+/** Transaksi lunas yang dibatalkan, supaya Owner tahu siapa yang membatalkan dan alasannya */
+export const notifyRefund = async (
+  transaction: SoldTransaction & { refunder?: { full_name: string } | null },
+  reason: string,
+  t: Transaction
+): Promise<void> => {
+  const amount = `Rp${Number(transaction.total).toLocaleString('id-ID')}`;
+  await createNotifications(
+    [
+      {
+        type: 'TRANSACTION_REFUNDED',
+        title: 'Transaksi dibatalkan',
+        message: `${transaction.refunder?.full_name ?? 'Karyawan'} membatalkan ${transaction.transaction_no} senilai ${amount}. Alasan: ${reason}`,
+        menu: 'Riwayat Transaksi',
+        reference_id: transaction.id,
+        company_id: transaction.company_id,
+        owner_id: transaction.owner_id,
+      },
+    ],
+    t
+  );
+};
+
+/** Uang di laci tidak cocok saat kasir ditutup. `difference` negatif = kurang */
+export const notifyShiftDifference = async (
+  shift: { id: string; note: string | null; company_id: string; owner_id: string; cashier?: { full_name: string } | null },
+  difference: number,
+  t: Transaction
+): Promise<void> => {
+  const amount = `Rp${Math.abs(difference).toLocaleString('id-ID')}`;
+  await createNotifications(
+    [
+      {
+        type: 'SHIFT_DIFFERENCE',
+        title: difference < 0 ? 'Uang kasir kurang' : 'Uang kasir lebih',
+        message: `Kasir ${shift.cashier?.full_name ?? '-'} ditutup dengan uang ${difference < 0 ? 'kurang' : 'lebih'} ${amount}.${shift.note ? ` Catatan: ${shift.note}` : ''}`,
+        menu: 'Riwayat Transaksi',
+        reference_id: shift.id,
+        company_id: shift.company_id,
+        owner_id: shift.owner_id,
+      },
+    ],
+    t
+  );
+};
+
 /**
  * Hasil tayang terjadwal; `error` null berarti terposting. Notifikasi yang gagal disimpan hanya dicatat di log,
  * supaya konten yang sudah tayang tidak ikut ditandai gagal lalu diposting dua kali.
