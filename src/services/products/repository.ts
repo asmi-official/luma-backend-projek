@@ -129,6 +129,23 @@ export const findProductsByIds = async (
   });
 };
 
+/** Produk satu cabang, semuanya atau hanya id yang diminta */
+export const findBranchProducts = async (company_id: string, ids: string[] | undefined, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id, ...(ids && { id: ids }) },
+    order: [['created_at', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
+export const findProductNames = async (company_ids: string[], t: Transaction) => {
+  return Product.findAll({ where: { company_id: company_ids }, attributes: ['name', 'company_id'], transaction: t });
+};
+
+export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: Transaction) => {
+  return Product.bulkCreate(data, { transaction: t });
+};
+
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
 // (harga spesial tiap produk tidak sama).
 // pakai bulkCreate + updateOnDuplicate supaya cukup 1 query, bukan N query update.

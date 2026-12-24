@@ -149,3 +149,12 @@ export const updateFlexParam = async (id: string, data: Partial<FlexParamCreatio
 export const deleteFlexParam = async (id: string, t?: Transaction) => {
   return FlexParam.destroy({ where: { id }, transaction: t });
 };
+
+/** Kategori produk milik beberapa cabang sekaligus */
+export const findBranchCategories = async (company_ids: string[], t: Transaction) => {
+  return FlexParam.findAll({ where: { type_param: 'CATEGORY_OWNER', company_id: company_ids }, transaction: t });
+};
+
+export const bulkCreateFlexParams = async (data: FlexParamCreationAttributes[], t: Transaction) => {
+  return FlexParam.bulkCreate(data, { transaction: t });
+};

@@ -23,3 +23,10 @@ export interface UpdateProductInput {
   description?: string;
   active?: boolean;
 }
+
+export interface CopyProductsInput {
+  from_company_id: string;
+  company_ids: string[];    // cabang tujuan
+  product_ids?: string[];   // tidak dikirim = semua produk cabang asal
+  copy_stock?: boolean;     // default stok di cabang tujuan mulai dari 0
+}

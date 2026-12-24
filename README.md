@@ -483,6 +483,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat produk (multipart, field foto: `photo`) |
+| POST | `/copy` | Bearer | Salin produk ke cabang lain |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
 | GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
@@ -490,6 +491,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
+- `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), dan `copy_stock` (default `false`, stok mulai dari 0). Foto digandakan, kategori dicocokkan dari namanya dan dibuat bila belum ada, promo tidak ikut. Produk yang namanya sudah ada di cabang tujuan dilewati. Balasannya `copied` dan `skipped` per cabang. Maksimal 1.000 salinan sekali kirim
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil

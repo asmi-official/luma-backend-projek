@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  copyProducts,
   createProduct,
   getAllProducts,
   getProductById,
@@ -18,6 +19,7 @@ router.use(authenticate);
 const productMenu = requireMenu({ read: 'any', write: ['Produk'] });
 
 router.post('/', productMenu, upload.single('photo'), createProduct);
+router.post('/copy', productMenu, copyProducts);
 router.get('/', getAllProducts);
 router.get('/:id', getProductById);
 // angka penjualan, jadi tidak ikut terbuka seperti daftar produk

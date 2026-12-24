@@ -9,24 +9,22 @@ import { UploadDocumentInput, UpdateDocumentInput } from './types';
 
 const getUploadDir = () => path.resolve(process.env.PATH_FILE_UPLOAD?.trim() ?? 'files');
 
-const saveFileToDisk = (file: Express.Multer.File): { fileUrl: string; filePath: string } => {
-  const uploadDir = getUploadDir();
-
-  if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true });
-  }
-
-  const ext = path.extname(file.originalname);
-  const uniqueName = `${crypto.randomUUID()}${ext}`;
-  const filePath = path.join(uploadDir, uniqueName);
-
-  fs.writeFileSync(filePath, file.buffer);
-
+/** Nama file baru yang unik di folder upload, beserta alamat publiknya */
+const newFileLocation = (originalName: string): { fileUrl: string; filePath: string } => {
+  const uniqueName = `${crypto.randomUUID()}${path.extname(originalName)}`;
+  const filePath = path.join(getUploadDir(), uniqueName);
   const uploadFolder = process.env.PATH_FILE_UPLOAD?.trim() ?? 'files';
   const baseUrl = process.env.BASE_URL ?? 'http://localhost:4000';
   const fileUrl = `${baseUrl}/${uploadFolder}/${uniqueName}`;
 
   return { fileUrl, filePath };
+};
+
+const saveFileToDisk = (file: Express.Multer.File): { fileUrl: string; filePath: string } => {
+  fs.mkdirSync(getUploadDir(), { recursive: true });
+  const location = newFileLocation(file.originalname);
+  fs.writeFileSync(location.filePath, file.buffer);
+  return location;
 };
 
 const deleteFileFromDisk = (fileUrl: string): void => {
@@ -141,6 +139,34 @@ export const saveAttachment = async (
   }
   const document = await uploadDocumentService(file, { user_id, created_by: email, updated_by: email, ref_id, ref_type }, t);
   return { id: document.id, url: document.file_url };
+};
+
+/**
+ * Lampiran yang sama untuk baris lain (ref_id). Filenya ikut digandakan, supaya mengganti atau menghapus
+ * salah satunya tidak menghilangkan gambar yang lain. Lampiran yang filenya sudah tidak ada dilewati.
+ */
+export const copyAttachments = async (
+  items: { document_id: string; ref_id: string }[],
+  { user_id, email }: { user_id: string; email: string },
+  t: Transaction
+): Promise<Map<string, { id: string; url: string }>> => {
+  const documents = await findDocumentByIds([...new Set(items.map((item) => item.document_id))], t);
+  const documentById = new Map(documents.map((document) => [document.id, document]));
+  const rows = [];
+
+  for (const { document_id, ref_id } of items) {
+    const document = documentById.get(document_id);
+    const source = document && path.join(getUploadDir(), path.basename(document.file_url));
+    if (!document || !source || !fs.existsSync(source)) continue;
+
+    const { fileUrl, filePath } = newFileLocation(source);
+    await fs.promises.copyFile(source, filePath);
+    const { file_name, file_type, ref_type } = document;
+    rows.push({ id: crypto.randomUUID() as string, file_name, file_type, file_url: fileUrl, ref_id, ref_type, user_id, created_by: email, updated_by: email });
+  }
+
+  await bulkCreateDocument(rows, t);
+  return new Map(rows.map((row) => [row.ref_id, { id: row.id, url: row.file_url }]));
 };
 
 export const bulkUploadDocumentService = async (

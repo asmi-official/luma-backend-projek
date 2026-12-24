@@ -26,10 +26,10 @@ export const createNamingSeries = async (
   return NamingSeries.create(data, { transaction: t });
 };
 
-export const incrementSeq = async (id: string, t?: Transaction) => {
+export const incrementSeq = async (id: string, by: number, t?: Transaction) => {
   return NamingSeries.increment("seq", {
     where: { id },
     transaction: t,
-    by: 1,
+    by,
   });
 };

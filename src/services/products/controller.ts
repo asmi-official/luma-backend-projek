@@ -7,6 +7,7 @@ import {
   updateProductService,
   deleteProductService,
 } from './service';
+import { copyProductsService } from './copy';
 import { getProductSalesAnalyticsService } from './sales-analytics';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
@@ -56,6 +57,19 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
 
     await t.commit();
     sendCreated(res, result, 'Produk berhasil dibuat');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const copyProducts = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await copyProductsService(req.body, req.user!, t);
+
+    await t.commit();
+    sendCreated(res, result, 'Produk berhasil disalin');
   } catch (err) {
     await t.rollback();
     handleError(err, res);
