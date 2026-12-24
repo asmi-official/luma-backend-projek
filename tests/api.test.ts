@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { Sequelize } from 'sequelize';
@@ -113,7 +114,21 @@ const fakeMidtrans = http.createServer(async (req, res) => {
   });
 });
 
+// pengganti luma-mcp: mencatat header yang sampai, supaya terlihat siapa yang dikenali backend
+const LUMA_MCP_PORT = 4996;
+let lumaMcpStatus = 200;
+let lastMcpRequest: { headers: http.IncomingHttpHeaders; body: any } | null = null;
+const fakeLumaMcp = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  lastMcpRequest = { headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) };
+  res.writeHead(lumaMcpStatus, { 'Content-Type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}');
+});
+
 const aiEnv = {
+  LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
+  LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
+  FRONTEND_URL: 'https://app.luma.test/',
   MIDTRANS_BASE_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
   PUBLIC_BASE_URL: 'https://api.luma.test/',
   MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
@@ -163,6 +178,7 @@ before(async () => {
   assertTestDatabase();
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
+  fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
     env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
   });
@@ -182,6 +198,7 @@ after(() => {
   server?.kill();
   fakeMiddleware.close();
   fakeMidtrans.close();
+  fakeLumaMcp.close();
 });
 
 describe('API', () => {
@@ -418,6 +435,10 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   it('menu di luar role ditolak, menu yang diberikan ikut membuka turunannya', async () => {
     const { owner, pusat, role, karyawan, belanja } = await setup('Menu');
     const kasir = await karyawan(await role('Kasir', ['Kasir', 'Data Master']), pusat);
+
+    // menyambungkan AI ke seluruh data usaha hanya untuk Owner
+    assert.equal((await kasir.call('GET', '/mcp-connections')).status, 403);
+    assert.equal((await kasir.call('POST', '/mcp-connections', { name: 'x' })).status, 403);
 
     const profil = (await kasir.call('GET', '/users/profile')).body.data;
     assert.deepEqual(profil.menus.sort(), ['Data Master', 'Kasir', 'Kategori', 'Role Pengguna']);
@@ -1254,5 +1275,146 @@ describe('Chat AI', () => {
       assert.equal(res.status, 400);
       assert.match(res.body.errors[0].message, message);
     }
+  });
+});
+
+describe('Luma MCP', () => {
+  const MCP_URL = 'https://api.luma.test/mcp';
+  const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+  const toolsList = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+
+  const callMcp = (headers: Record<string, string>) =>
+    fetch(`${URL}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(toolsList) });
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const userIdOf = (token: string): string => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()).user_id;
+  const contextOf = () => JSON.parse(Buffer.from((lastMcpRequest!.headers['x-luma-context'] as string).split('.')[1]!, 'base64url').toString());
+
+  const registerClient = async (redirect_uris: string[], client_name = 'Claude') => {
+    const res = await post('/oauth/register', { client_name, redirect_uris });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const token = async (params: Record<string, string>) => {
+    const res = await fetch(`${URL}/oauth/token`, { method: 'POST', body: new URLSearchParams(params) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  // dari klik Connect di aplikasi AI sampai halaman Izinkan terbuka
+  const askPermission = async (client_id: string, redirect_uri: string, extra: Record<string, string> = {}) => {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const query = new URLSearchParams({
+      client_id, redirect_uri, response_type: 'code', state: 'st&1', resource: MCP_URL,
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', ...extra,
+    });
+    const res = await fetch(`${URL}/oauth/authorize?${query}`, { redirect: 'manual' });
+    const location = res.headers.get('location');
+    return { status: res.status, location, request: location ? new globalThis.URL(location).searchParams.get('request')! : '', verifier };
+  };
+
+  it('key mengenali Owner tanpa membocorkan key backend, dan langsung mati saat diputuskan', async () => {
+    const { token: jwt, account } = await register('McpKey');
+    const call = api(jwt);
+    assert.equal((await call('POST', '/mcp-connections', { name: ' ' })).status, 400);
+    const created = (await call('POST', '/mcp-connections', { name: 'Laptop' })).body.data;
+    assert.match(created.key, /^luma_[\w-]{43}$/);
+
+    const list = await call('GET', '/mcp-connections');
+    assert.equal(list.body.data.url, MCP_URL);
+    assert.equal(list.body.data.connections[0].key_prefix, created.key.slice(0, 12));
+    assert.ok(!JSON.stringify(list.body).includes(created.key));
+    assert.ok(!JSON.stringify(list.body).includes('secret_hash'));
+
+    // header yang mengaku usaha lain tidak ikut diteruskan
+    const res = await callMcp({ 'X-Api-Key': created.key, 'X-Luma-Context': 'palsu', 'X-Owner-Id': 'orang-lain', 'Mcp-Protocol-Version': '2025-11-25' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { jsonrpc: '2.0', id: 1, result: { tools: [] } });
+    assert.deepEqual(lastMcpRequest!.body, toolsList);
+    assert.equal(lastMcpRequest!.headers['x-api-key'], aiEnv.LUMA_MCP_API_KEY);
+    assert.equal(lastMcpRequest!.headers['x-owner-id'], undefined);
+    assert.equal(lastMcpRequest!.headers['mcp-protocol-version'], '2025-11-25');
+    const { owner_id, env, email } = contextOf();
+    assert.deepEqual({ owner_id, env, email }, { owner_id: userIdOf(jwt), env: 'dev', email: account.email });
+    assert.ok((await call('GET', '/mcp-connections')).body.data.connections[0].last_used_at);
+    assert.equal((await callMcp(bearer(created.key))).status, 200);
+
+    // key backend yang salah bukan salah user
+    lumaMcpStatus = 401;
+    assert.equal((await callMcp({ 'X-Api-Key': created.key }).finally(() => (lumaMcpStatus = 200))).status, 502);
+
+    const lain = api((await register('McpLain')).token);
+    assert.equal((await lain('GET', '/mcp-connections')).body.data.connections.length, 0);
+    assert.equal((await lain('DELETE', `/mcp-connections/${created.id}`)).status, 404);
+    assert.equal((await call('DELETE', `/mcp-connections/${created.id}`)).status, 200);
+    assert.equal((await callMcp({ 'X-Api-Key': created.key })).status, 401);
+  });
+
+  it('tanpa login memberi petunjuk halaman login, dan token Luma biasa tidak laku', async () => {
+    const { token: jwt } = await register('McpTanpa');
+    for (const headers of [{}, bearer(jwt), { 'X-Api-Key': 'luma_salah' }]) {
+      const res = await callMcp(headers as Record<string, string>);
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get('www-authenticate'), 'Bearer resource_metadata="https://api.luma.test/.well-known/oauth-protected-resource/mcp"');
+    }
+    const resource = (await (await fetch(`${URL}/.well-known/oauth-protected-resource/mcp`)).json()) as any;
+    assert.equal(resource.resource, MCP_URL);
+    const server = (await (await fetch(`${URL}/.well-known/oauth-authorization-server`)).json()) as any;
+    assert.equal(resource.authorization_servers[0], server.issuer);
+    assert.deepEqual(server.code_challenge_methods_supported, ['S256']);
+  });
+
+  it('login Luma: Izinkan, tukar kode sekali pakai, perbarui token, lalu putuskan', async () => {
+    const { token: jwt, account } = await register('McpLogin');
+    const call = api(jwt);
+    const { client_id } = (await registerClient([CALLBACK])).body;
+    const { status, location, request, verifier } = await askPermission(client_id, CALLBACK);
+    assert.equal(status, 302);
+    assert.ok(location!.startsWith('https://app.luma.test/hubungkan-ai?request='));
+    const asked = await call('GET', `/mcp-connections/authorization?request=${request}`);
+    assert.deepEqual(asked.body.data, { client_name: 'Claude', redirect_host: 'claude.ai', is_local: false, account_email: account.email });
+
+    const denied = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: false })).body.data.redirect_url);
+    assert.equal(denied.searchParams.get('error'), 'access_denied');
+    assert.equal((await call('GET', '/mcp-connections')).body.data.connections.length, 0);
+
+    const back = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: true })).body.data.redirect_url);
+    assert.equal(`${back.origin}${back.pathname}`, CALLBACK);
+    assert.equal(back.searchParams.get('state'), 'st&1');
+    const code = back.searchParams.get('code')!;
+    assert.equal((await callMcp(bearer(code))).status, 401);
+
+    const exchange = { grant_type: 'authorization_code', code, client_id, redirect_uri: CALLBACK, code_verifier: verifier };
+    assert.equal((await token({ ...exchange, code_verifier: 'salah' })).body.error, 'invalid_grant');
+    const both = await Promise.all([token(exchange), token(exchange)]);
+    assert.deepEqual(both.map((res) => res.status).sort(), [200, 400]);
+    const first = both.find((res) => res.status === 200)!.body;
+    assert.equal((await callMcp(bearer(first.access_token))).status, 200);
+    assert.equal(contextOf().owner_id, userIdOf(jwt));
+    assert.equal((await callMcp(bearer(first.refresh_token))).status, 401);
+    // token untuk AI hanya laku di /mcp
+    assert.equal((await api(first.access_token)('GET', '/products')).status, 401);
+
+    const refreshWith = (refresh_token: string, id = client_id) => token({ grant_type: 'refresh_token', refresh_token, client_id: id });
+    assert.equal((await refreshWith(first.refresh_token, (await registerClient([CALLBACK])).body.client_id)).body.error, 'invalid_grant');
+    const second = await refreshWith(first.refresh_token);
+    assert.equal(second.status, 200);
+    assert.equal((await refreshWith(first.refresh_token)).body.error, 'invalid_grant');
+
+    const [connection] = (await call('GET', '/mcp-connections')).body.data.connections;
+    assert.deepEqual([connection.name, connection.type], ['Claude', 'login']);
+    await call('DELETE', `/mcp-connections/${connection.id}`);
+    assert.equal((await callMcp(bearer(second.body.access_token))).status, 401);
+    assert.equal((await refreshWith(second.body.refresh_token)).body.error, 'invalid_grant');
+  });
+
+  it('menolak alamat kembali yang berbahaya, dan membolehkan port lokal yang berubah', async () => {
+    for (const uri of ['http://jahat.test/cb', 'javascript:alert(1)', 'https://a.test/#x', 'bukan alamat']) {
+      assert.equal((await registerClient([uri])).body.error, 'invalid_redirect_uri', uri);
+    }
+    const { client_id } = (await registerClient(['http://localhost:1234/callback', CALLBACK], 'Claude Code')).body;
+    assert.equal((await askPermission(client_id, 'http://localhost:5678/callback')).status, 302);
+    for (const uri of ['http://localhost:5678/lain', 'https://claude.ai/lain', 'https://jahat.test/cb']) {
+      assert.equal((await askPermission(client_id, uri)).status, 400, uri);
+    }
+    assert.equal((await askPermission(client_id, CALLBACK, { code_challenge_method: 'plain' })).status, 400);
+    assert.equal((await askPermission(client_id, CALLBACK, { resource: 'https://lain.test/mcp' })).status, 400);
+    assert.equal((await askPermission('palsu', CALLBACK)).status, 400);
   });
 });

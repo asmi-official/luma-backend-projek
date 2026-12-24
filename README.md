@@ -77,6 +77,7 @@ luma-backend-projek/
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
 │       ├── feedback-responses/         # Tanggapan tim Luma atas laporan
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
+│       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
 ├── files/                              # File upload (dibuat otomatis)
@@ -541,6 +542,28 @@ Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middlew
 | WebSocket | `/api/ai-connector/login/vnc?ticket=...` | Layar login (noVNC), diteruskan ke middleware. Akses lewat tiket dari `POST /login`, tanpa header Authorization |
 
 Error 401 dari middleware (key salah) dikembalikan sebagai **502**, supaya FE tidak mengira sesi login Luma habis.
+
+## Luma MCP (`/mcp` dan `/api/mcp-connections`)
+
+Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend, dan aksesnya hanya baca.
+
+Semua sambungan ada di satu tabel, `mcp_connections`, dan rahasianya hanya disimpan sebagai hash. Dua cara masuk:
+
+- **Login Luma (`login`)** untuk Claude dan ChatGPT: OAuth dengan PKCE dan pendaftaran otomatis (`oauth.ts`). `client_id` dan permintaan izin berupa token bertanda tangan, jadi tidak perlu tabel sendiri. Access token berlaku 1 jam; refresh token 30 hari dan sekali pakai.
+- **x-api-key (`key`)** untuk Claude Code dan alat developer: dibuat di menu, ditampilkan sekali, dikirim di header `X-Api-Key` (atau `Authorization: Bearer`).
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/mcp-connections` | `url` (alamat MCP, null bila server belum lengkap) dan `connections` milik usaha ini. Khusus Owner, begitu juga yang di bawah |
+| POST | `/api/mcp-connections` | Buat key `{ "name" }`. Key utuh hanya ada di respons ini |
+| DELETE | `/api/mcp-connections/:id` | Putuskan sambungan, langsung berlaku |
+| GET | `/api/mcp-connections/authorization?request=` | Nama dan alamat aplikasi AI yang minta izin, untuk halaman Izinkan |
+| POST | `/api/mcp-connections/authorization` | `{ "request", "allow": true/false }` → `redirect_url` untuk kembali ke aplikasi AI |
+| POST | `/mcp` | Pesan MCP (Streamable HTTP tanpa sesi), diteruskan ke luma-mcp |
+| GET | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server` | Petunjuk login untuk aplikasi AI |
+| POST / GET / POST | `/oauth/register`, `/oauth/authorize`, `/oauth/token` | Pendaftaran aplikasi, permintaan izin (membuka `FRONTEND_URL/hubungkan-ai`), dan penukaran token |
+
+Error 401 dari luma-mcp (key backend salah) dikembalikan sebagai **502**, supaya aplikasi AI tidak mengira login Luma habis. Domain backend harus meneruskan `/mcp`, `/oauth`, dan `/.well-known` ke backend, bukan hanya `/api`.
 
 ## Akun Sosial Media (`/api/marketing-social-accounts`)
 
