@@ -1139,8 +1139,33 @@ describe('Chat AI', () => {
     Object.entries(input).forEach(([key, value]) => form.append(key, typeof value === 'string' ? value : JSON.stringify(value)));
     files.forEach(([name, content]) => form.append('files', new Blob([new Uint8Array(content)]), name));
     const res = await fetch(`${URL}/api/ai-analyst/chat`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
-    return { status: res.status, body: (await res.json()) as any };
+    const body = (await res.json()) as any;
+    return res.status === 202 ? answerOf(token, body.data.answer_id) : { status: res.status, body };
   };
+  /** Menanyakan jawabannya berkala seperti layar */
+  const answerOf = async (token: string, id: string): Promise<{ status: number; body: any }> => {
+    for (;;) {
+      const answer = await api(token)('GET', `/ai-analyst/answers/${id}`);
+      if (answer.body.data?.status !== 'processing') return answer;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  it('jawaban diambil terpisah, hanya oleh user yang bertanya', async () => {
+    const { token } = await register('ChatTunggu');
+    const call = api(token);
+    const asked = await call('POST', '/ai-analyst/chat', { content: 'Omzet?' });
+    assert.equal(asked.status, 202, JSON.stringify(asked.body));
+    const { answer_id } = asked.body.data;
+    assert.equal((await api((await register('ChatIntip')).token)('GET', `/ai-analyst/answers/${answer_id}`)).status, 404);
+    const done = await answerOf(token, answer_id);
+    assert.deepEqual([done.status, done.body.data.status, done.body.data.message.answer], [200, 'done', 'Jawaban AI']);
+    assert.equal((await call('POST', '/ai-analyst/chat', { content: '' })).status, 400);
+
+    aiAnswer = '';
+    const failed = await ask(token, { content: 'Lagi' }).finally(() => (aiAnswer = 'Jawaban AI'));
+    assert.deepEqual([failed.status, failed.body.message], [502, 'AI tidak mengembalikan jawaban']);
+  });
 
   it('melanjutkan obrolan dari server, dengan lampiran lama yang dikirim ulang', async () => {
     const { token } = await register('Chat');
@@ -1177,7 +1202,7 @@ describe('Chat AI', () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ content: 'Halo' }),
     });
-    const { chat_id } = ((await res.json()) as any).data;
+    const { chat_id } = (await answerOf(token, ((await res.json()) as any).data.answer_id)).body.data;
     assert.equal(lastChat.messages[1].content, 'Halo');
     await ask(token, { content: `Laporan 100% ${'panjang '.repeat(20)}` });
     await ask(token, { chat_id, content: 'Lagi' });

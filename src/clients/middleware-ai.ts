@@ -243,14 +243,14 @@ const toGenerationError = (err: AxiosError<OpenAIErrorBody>): AppError => {
   return new AppError('Tidak dapat terhubung ke middleware AI, pastikan servernya berjalan', 502);
 };
 
-const generationRequest = async <T>(auth: { apiKey: string }, method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>) => {
+const generationRequest = async <T>(auth: { apiKey: string }, method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>, timeout = generationTimeout()) => {
   const router = routerConfig();
   try {
     const { data } = await axios.request<T>({
       method,
       url: `${getMiddlewareBaseUrl()}${path}`,
       data: body,
-      timeout: generationTimeout(),
+      timeout,
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
       headers: {
@@ -283,7 +283,7 @@ const LUMA_APP_ENVS = ['dev', 'uat', 'prod'];
  * Token X-Luma-Context untuk luma-mcp (pengetahuan & data bisnis Luma), dikirim bersama chat ke middleware.
  * Middleware meneruskannya apa adanya ke server MCP "luma" (forward_headers di mcp.json); hanya luma-mcp yang
  * memeriksanya dengan LUMA_CONTEXT_SECRET yang sama. Karena ditandatangani di sini, middleware maupun user tidak
- * bisa meminta data usaha lain. Berlaku 5 menit, lebih lama dari batas tunggu satu chat (generationTimeout). Null bila LUMA_CONTEXT_SECRET atau
+ * bisa meminta data usaha lain. Berlaku 5 menit, lebih lama dari batas tunggu satu chat (ANSWER_TIMEOUT_MS di ai-analyst). Null bila LUMA_CONTEXT_SECRET atau
  * LUMA_APP_ENV belum diisi: chat tetap jalan, hanya tanpa tool luma-mcp.
  */
 export const lumaContextToken = (context: LumaContext): string | null => {
@@ -329,7 +329,7 @@ export interface ChatMessage {
 export const chatCompletion = async (
   auth: { apiKey: string },
   messages: ChatMessage[],
-  options: { conversationId?: string; maxTokens?: number; tools?: boolean; context?: LumaContext } = {}
+  options: { conversationId?: string; maxTokens?: number; tools?: boolean; context?: LumaContext; timeoutMs?: number } = {}
 ): Promise<string> => {
   const { model } = routerConfig();
   const data = await generationRequest<{ choices?: { message?: { content?: string | null } }[] }>(
@@ -346,7 +346,8 @@ export const chatCompletion = async (
     {
       ...(options.conversationId && { 'X-Conversation-Id': options.conversationId }),
       ...lumaContextHeaders(options.context),
-    }
+    },
+    options.timeoutMs
   );
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) throw new AppError('AI tidak mengembalikan jawaban', 502);

@@ -35,6 +35,9 @@ export interface AnalystChatResult {
   message: AnalystMessage;
 }
 
+/** Hasil GET /ai-analyst/answers/:id */
+export type AnalystAnswer = { status: 'processing' } | ({ status: 'done' } & AnalystChatResult);
+
 export interface AnalystChatDetail {
   id: string;
   title: string;

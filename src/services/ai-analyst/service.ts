@@ -14,10 +14,11 @@ import {
   type ChatOwner,
 } from '../ai-chats/repository';
 import { withBusinessMiddleware } from '../ai-connector/service';
+import { readAnswer, startAnswer } from './answers';
 import { attachmentName, toContentParts } from './attachments';
 import { extractFiles, renderFile } from './file-maker';
 import { answerForHistory, attachmentNote, loadRecentTurns, summarizeInBackground, summaryPrompt } from './history';
-import type { AnalystChatDetail, AnalystChatInput, AnalystChatResult, AnalystFile, AnalystMessage, Requester } from './types';
+import type { AnalystAnswer, AnalystChatDetail, AnalystChatInput, AnalystFile, AnalystMessage, Requester } from './types';
 
 /**
  * Chat AI: Owner bertanya apa saja, AI menjawab dari data usaha itu sendiri dan dari lampiran yang dikirim.
@@ -33,6 +34,8 @@ const MAX_CHARS = 12000; // sama dengan batas di kotak chat frontend
 const MAX_FILE_CHARS = 80000;
 const MAX_TITLE = 60;
 const PAGE_SIZE = 30;
+// tidak dibatasi proxy karena berjalan di latar belakang; harus di bawah umur token X-Luma-Context (5 menit)
+const ANSWER_TIMEOUT_MS = 280000;
 const FILES_ONLY_TEXT = 'Tolong baca lampiran ini dan jelaskan isinya.';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -104,11 +107,12 @@ const saveTurn = (
     return { chat, message: await createChatMessage({ chat_id: chatId, ...turn, ...who }, t) };
   });
 
+/** Memeriksa pertanyaan, lalu AI menjawab di latar belakang; hasilnya diambil lewat getAnswerService */
 export const analystChatService = async (
   input: AnalystChatInput,
   files: Express.Multer.File[],
   requester: Requester
-): Promise<AnalystChatResult> => {
+): Promise<{ answer_id: string }> => {
   const question = typeof input.content === 'string' ? input.content.trim() : '';
   const fileOwners = parseFileOwners(input.file_message_ids, files.length);
   if (!question && !fileOwners.includes('')) {
@@ -143,15 +147,20 @@ export const analystChatService = async (
     }),
     { role: 'user', content: withFiles(question, partsOf('')) },
   ];
-  const answer = await withBusinessMiddleware(owner_id, requester, (auth) =>
-    chatCompletion(auth, messages, { conversationId: chatId, context })
-  );
-
   const attachments = files.filter((_, i) => fileOwners[i] === '').map(attachmentName);
-  const saved = await saveTurn(chat, chatId, { question, attachments, answer }, requester);
-  summarizeInBackground(saved.chat, requester);
-  return { chat_id: chatId, message: toMessage(saved.message) };
+
+  const answer_id = startAnswer(requester, async () => {
+    const answer = await withBusinessMiddleware(owner_id, requester, (auth) =>
+      chatCompletion(auth, messages, { conversationId: chatId, context, timeoutMs: ANSWER_TIMEOUT_MS })
+    );
+    const saved = await saveTurn(chat, chatId, { question, attachments, answer }, requester);
+    summarizeInBackground(saved.chat, requester);
+    return { chat_id: chatId, message: toMessage(saved.message) };
+  });
+  return { answer_id };
 };
+
+export const getAnswerService = (id: string, requester: Requester): Promise<AnalystAnswer> => readAnswer(id, requester);
 
 export const listChatsService = (search: string | undefined, page: number, limit: number, requester: Requester) =>
   findChats(chatOwner(requester), search?.trim(), page, limit);
