@@ -63,6 +63,7 @@ luma-backend-projek/
 │       ├── documents/                  # Upload file (tableName: files)
 │       ├── flex-params/                # Master data: kategori, menu, role, metode bayar
 │       ├── company/                    # Perusahaan + company_code (kode nomor dokumen)
+│       ├── dashboard/                  # Angka Dashboard + insight AI (tanpa tabel sendiri)
 │       ├── role-menu-permissions/      # Akses menu per role
 │       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA/E-Wallet)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
@@ -361,6 +362,20 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk PPN. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
+
+### Dashboard — `/api/dashboard`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer, menu Cabang | Angka satu periode dibanding periode sebelumnya, grafik, jam ramai, produk, stok menipis, aktivitas |
+| GET | `/insight` | Bearer, menu Cabang | Insight dan rekomendasi yang ditulis AI dari angka itu |
+| GET | `/products` | Bearer, menu Cabang | Produk terjual + pagination, `search`, `category`, `sort` (rank, sold, revenue, growth), `order` |
+| GET | `/products/:id` | Bearer, menu Cabang | Penjualan satu produk sepanjang periode dan per jam |
+| GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
+
+- `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
+- Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk PPN; laba dan angka produk sebelum PPN. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
+- Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
+- `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` diulang dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
 | Method | URL | Auth | Keterangan |

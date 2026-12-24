@@ -1,8 +1,8 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
 
-/** Dua periode berurutan yang dibandingkan: [previousStart, start) dan [start, end) */
-export type SalesPeriod = { previousStart: Date; start: Date; end: Date };
+/** Dua periode berurutan yang dibandingkan: [previousStart, previousEnd) dan [start, end) */
+export type SalesPeriod = { previousStart: Date; previousEnd: Date; start: Date; end: Date };
 
 export interface ProductSalesRow {
   sold: number;
@@ -31,9 +31,9 @@ export const findProductSales = async (
     `WITH sales AS (${PAID_SALES}), per_product AS (
        SELECT p.id,
          COALESCE(SUM(s.quantity) FILTER (WHERE s.sold_at >= :start), 0) AS sold,
-         COALESCE(SUM(s.quantity) FILTER (WHERE s.sold_at < :start), 0) AS previous_sold,
+         COALESCE(SUM(s.quantity) FILTER (WHERE s.sold_at < :previous_end), 0) AS previous_sold,
          COALESCE(SUM(s.revenue) FILTER (WHERE s.sold_at >= :start), 0) AS revenue,
-         COALESCE(SUM(s.revenue) FILTER (WHERE s.sold_at < :start), 0) AS previous_revenue
+         COALESCE(SUM(s.revenue) FILTER (WHERE s.sold_at < :previous_end), 0) AS previous_revenue
        FROM products p LEFT JOIN sales s ON s.product_id = p.id
        WHERE p.company_id = :company_id AND p.category_id IS NOT DISTINCT FROM CAST(:category_id AS uuid) AND p.deleted_at IS NULL
        GROUP BY p.id
@@ -42,7 +42,7 @@ export const findProductSales = async (
      )
      SELECT sold, previous_sold, revenue, previous_revenue, rank FROM ranked WHERE id = :id`,
     {
-      replacements: { ...product, from: period.previousStart, start: period.start, end: period.end },
+      replacements: { ...product, from: period.previousStart, previous_end: period.previousEnd, start: period.start, end: period.end },
       type: QueryTypes.SELECT,
       transaction: t,
     }

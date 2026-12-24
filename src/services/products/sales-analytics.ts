@@ -1,21 +1,22 @@
 import { Transaction } from 'sequelize';
 import { findProductSales, findProductSalesByWeekday, type SalesPeriod } from '../transactions/product-sales';
+import { growthPercent } from '../../utils/growth';
 import { wibDate, wibDayStart } from '../../utils/time';
 import { getProductByIdService } from './service';
 
 const PERIOD_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 30 hari terakhir termasuk hari ini (WIB), dan 30 hari sebelumnya */
+/**
+ * 30 hari terakhir termasuk hari ini (WIB), dan 30 hari sebelumnya. Hari ini belum selesai, jadi pembandingnya
+ * berhenti di jam yang sama, seperti di Dashboard
+ */
 const lastDays = (now: Date): SalesPeriod => {
   const end = wibDayStart(wibDate(now)).getTime() + DAY_MS;
   const start = end - PERIOD_DAYS * DAY_MS;
-  return { previousStart: new Date(start - PERIOD_DAYS * DAY_MS), start: new Date(start), end: new Date(end) };
+  const previousEnd = new Date(now.getTime() - PERIOD_DAYS * DAY_MS);
+  return { previousStart: new Date(start - PERIOD_DAYS * DAY_MS), previousEnd, start: new Date(start), end: new Date(end) };
 };
-
-/** Persen perubahan; null bila periode sebelumnya kosong, karena tidak ada yang bisa dibandingkan */
-const growthPercent = (current: number, previous: number): number | null =>
-  previous === 0 ? null : Math.round(((current - previous) / previous) * 100);
 
 // 30 hari berisi 4 atau 5 kali tiap hari, jadi yang dibandingkan rata-ratanya, bukan jumlahnya
 const averagePerWeekday = (soldPerWeekday: number[], start: Date): number[] => {

@@ -59,36 +59,72 @@ export const findBranchTotals = async (
   }));
 };
 
+export const ACTIVITY_TYPES = ['sale', 'expense', 'stock_in'] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
 export interface BranchActivity {
-  type: 'sale' | 'expense' | 'stock_in';
+  type: ActivityType;
   id: string;
   /** Nomor transaksi, nomor pengeluaran, atau nama barang */
   title: string;
+  /** Produk yang terjual, nama supplier, atau jumlah stok yang masuk */
+  detail: string | null;
   /** Rupiah; null untuk stok masuk */
   amount: number | null;
   user_name: string | null;
   created_at: Date;
 }
 
-/** Penjualan, pengeluaran, dan stok masuk terbaru di satu cabang, dalam satu urutan waktu */
-export const findBranchActivities = async (company_id: string, limit: number, t: Transaction): Promise<BranchActivity[]> => {
+const ACTIVITY_SOURCES: Record<ActivityType, string> = {
+  sale: `SELECT 'sale' AS type, id, transaction_no AS title, total AS amount, user_id, created_at
+    FROM transactions WHERE company_id IN (:company_ids) AND status = 'paid'`,
+  expense: `SELECT 'expense' AS type, id, purchase_number AS title, total_amount AS amount, user_id, created_at
+    FROM purchases WHERE company_id IN (:company_ids) AND status = 'Selesai' AND deleted_at IS NULL`,
+  stock_in: `SELECT 'stock_in' AS type, id, name AS title, NULL::numeric AS amount, user_id, created_at
+    FROM inventories WHERE company_id IN (:company_ids) AND deleted_at IS NULL`,
+};
+const ACTIVITY_TITLES: Record<ActivityType, string> = { sale: 'transaction_no', expense: 'purchase_number', stock_in: 'name' };
+
+type ActivityQuery = { type?: ActivityType; search?: string; limit: number; offset?: number };
+
+const activitySources = ({ type, search }: ActivityQuery): string[] =>
+  (type ? [type] : ACTIVITY_TYPES).map(
+    (source) => `${ACTIVITY_SOURCES[source]}${search ? ` AND ${ACTIVITY_TITLES[source]} ILIKE :pattern` : ''}`
+  );
+
+const activityReplacements = (company_ids: string[], { search, limit, offset = 0 }: ActivityQuery) => ({
+  company_ids, limit, offset, last: offset + limit, pattern: `%${search?.replace(/[\\%_]/g, '\\$&') ?? ''}%`,
+});
+
+/** Penjualan, pengeluaran, dan stok masuk terbaru di cabang yang diminta, dalam satu urutan waktu */
+export const findBranchActivities = async (company_ids: string[], query: ActivityQuery, t: Transaction): Promise<BranchActivity[]> => {
+  // tiap sumber cukup diambil sebanyak yang mungkin tampil, supaya tidak membaca semua riwayat
+  const sources = activitySources(query).map((sql) => `(${sql} ORDER BY created_at DESC, id LIMIT :last)`);
   const rows = await sequelize.query<Omit<BranchActivity, 'amount'> & { amount: string | null }>(
-    `SELECT a.type, a.id, a.title, a.amount, u.full_name AS user_name, a.created_at
-     FROM (
-       (SELECT 'sale' AS type, id, transaction_no AS title, total AS amount, user_id, created_at
-        FROM transactions WHERE company_id = :company_id AND status = 'paid'
-        ORDER BY created_at DESC LIMIT :limit)
-       UNION ALL
-       (SELECT 'expense', id, purchase_number, total_amount, user_id, created_at
-        FROM purchases WHERE company_id = :company_id AND status = 'Selesai' AND deleted_at IS NULL
-        ORDER BY created_at DESC LIMIT :limit)
-       UNION ALL
-       (SELECT 'stock_in', id, name, NULL, user_id, created_at
-        FROM inventories WHERE company_id = :company_id AND deleted_at IS NULL
-        ORDER BY created_at DESC LIMIT :limit)
-     ) a LEFT JOIN users u ON u.id = a.user_id
-     ORDER BY a.created_at DESC, a.id LIMIT :limit`,
-    { replacements: { company_id, limit }, type: QueryTypes.SELECT, transaction: t }
+    `WITH page AS (
+       SELECT * FROM (${sources.join(' UNION ALL ')}) a ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset
+     )
+     SELECT a.type, a.id, a.title, a.amount, u.full_name AS user_name, a.created_at,
+       CASE a.type
+         WHEN 'sale' THEN (SELECT string_agg(i.product_name || ' × ' || i.quantity, ', ' ORDER BY i.product_name)
+           FROM transaction_items i WHERE i.transaction_id = a.id)
+         WHEN 'expense' THEN (SELECT p.supplier_name FROM purchases p WHERE p.id = a.id)
+         ELSE (SELECT '+' || trim_scale(s.stock) || ' ' || f.value_param
+           FROM inventories s JOIN flex_params f ON f.id = s.unit_id WHERE s.id = a.id)
+       END AS detail
+     FROM page a LEFT JOIN users u ON u.id = a.user_id
+     ORDER BY a.created_at DESC, a.id`,
+    { replacements: activityReplacements(company_ids, query), type: QueryTypes.SELECT, transaction: t }
   );
   return rows.map((row) => ({ ...row, amount: row.amount === null ? null : Number(row.amount) }));
+};
+
+export const countBranchActivities = async (company_ids: string[], query: ActivityQuery, t: Transaction): Promise<number> => {
+  const counts = activitySources(query).map((sql) => `(SELECT COUNT(*) FROM (${sql}) s)`);
+  const [row] = await sequelize.query<{ total: string }>(`SELECT ${counts.join(' + ')} AS total`, {
+    replacements: activityReplacements(company_ids, query),
+    type: QueryTypes.SELECT,
+    transaction: t,
+  });
+  return Number(row!.total);
 };

@@ -32,6 +32,6 @@ export const getCabangSummaryService = async (id: string, requester: Requester, 
     today: todayTotals!,
     month: monthTotals!,
     low_stock: await findLowStockProducts(id, LOW_STOCK_ITEMS, t),
-    activities: await findBranchActivities(id, ACTIVITY_ITEMS, t),
+    activities: await findBranchActivities([id], { limit: ACTIVITY_ITEMS }, t),
   };
 };

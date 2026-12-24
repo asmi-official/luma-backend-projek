@@ -1,0 +1,244 @@
+import { QueryTypes, Transaction } from 'sequelize';
+import sequelize from '../../databases';
+import type { DashboardPeriod } from './period';
+
+type Scope = { company_ids: string[]; period: DashboardPeriod };
+
+// Hanya yang Lunas, menurut waktu lunasnya, sama seperti Detail Cabang dan Analitik Penjualan. Batas created_at
+// dilonggarkan sehari supaya index per cabang terpakai tanpa melewatkan pembayaran yang lunasnya lewat tengah malam
+const salesBetween = (start: string, end: string) => `
+  SELECT id, total, COALESCE(paid_at, created_at) AS sold_at FROM transactions
+  WHERE company_id IN (:company_ids) AND status = 'paid'
+    AND created_at >= CAST(${start} AS timestamptz) - INTERVAL '1 day'
+    AND COALESCE(paid_at, created_at) >= ${start} AND COALESCE(paid_at, created_at) < ${end}`;
+
+const CURRENT_SALES = salesBetween(':start', ':end');
+const BOTH_SALES = `
+  SELECT *, true AS is_current FROM (${CURRENT_SALES}) c
+  UNION ALL
+  SELECT *, false FROM (${salesBetween(':previous_start', ':previous_end')}) p`;
+
+const replacementsOf = ({ company_ids, period }: Scope) => ({
+  company_ids,
+  start: period.start,
+  end: period.end,
+  previous_start: period.previousStart,
+  previous_end: period.previousEnd,
+});
+
+export interface SalesTotals {
+  /** Termasuk PPN */
+  sales: number;
+  /** Harga jual dikurangi harga modal, sebelum PPN */
+  profit: number;
+  transactions: number;
+}
+
+export const findSalesTotals = async (scope: Scope, t: Transaction): Promise<{ current: SalesTotals; previous: SalesTotals }> => {
+  const rows = await sequelize.query<{ is_current: boolean; sales: string; profit: string; transactions: string }>(
+    `WITH sales AS (${BOTH_SALES}), margins AS (
+       SELECT i.transaction_id, SUM((i.price - i.cost_price) * i.quantity) AS profit
+       FROM transaction_items i JOIN sales s ON s.id = i.transaction_id GROUP BY 1
+     )
+     SELECT s.is_current, SUM(s.total) AS sales, COALESCE(SUM(m.profit), 0) AS profit, COUNT(*) AS transactions
+     FROM sales s LEFT JOIN margins m ON m.transaction_id = s.id GROUP BY 1`,
+    { replacements: replacementsOf(scope), type: QueryTypes.SELECT, transaction: t }
+  );
+  const totalsOf = (is_current: boolean): SalesTotals => {
+    const row = rows.find((item) => item.is_current === is_current);
+    return { sales: Number(row?.sales ?? 0), profit: Number(row?.profit ?? 0), transactions: Number(row?.transactions ?? 0) };
+  };
+  return { current: totalsOf(true), previous: totalsOf(false) };
+};
+
+export interface TimeRow {
+  /** Tanggal WIB; null pada baris per jam */
+  date: string | null;
+  /** 0-23 WIB; null pada baris per tanggal */
+  hour: number | null;
+  revenue: number;
+  /** Jumlah transaksi, atau jumlah terjual bila satu produk */
+  count: number;
+}
+
+const toTimeRow = (row: Record<'revenue' | 'count', string> & Pick<TimeRow, 'date' | 'hour'>): TimeRow => ({
+  ...row,
+  revenue: Number(row.revenue),
+  count: Number(row.count),
+});
+
+const TIME_GROUPS = `GROUP BY GROUPING SETS ((to_char(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')), (EXTRACT(HOUR FROM sold_at AT TIME ZONE 'Asia/Jakarta')::int))`;
+const TIME_COLUMNS = `to_char(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS date, EXTRACT(HOUR FROM sold_at AT TIME ZONE 'Asia/Jakarta')::int AS hour`;
+
+/** Penjualan per tanggal dan per jam dalam satu query; yang kosong tidak punya baris */
+export const findSalesByTime = async (scope: Scope, t: Transaction): Promise<TimeRow[]> => {
+  const rows = await sequelize.query<Parameters<typeof toTimeRow>[0]>(
+    `WITH sales AS (${CURRENT_SALES}) SELECT ${TIME_COLUMNS}, SUM(total) AS revenue, COUNT(*) AS count FROM sales ${TIME_GROUPS}`,
+    { replacements: replacementsOf(scope), type: QueryTypes.SELECT, transaction: t }
+  );
+  return rows.map(toTimeRow);
+};
+
+export const findProductSalesByTime = async (scope: Scope, product_id: string, t: Transaction): Promise<TimeRow[]> => {
+  const rows = await sequelize.query<Parameters<typeof toTimeRow>[0]>(
+    `WITH sales AS (${CURRENT_SALES})
+     SELECT ${TIME_COLUMNS}, SUM(i.price * i.quantity) AS revenue, SUM(i.quantity) AS count
+     FROM sales s JOIN transaction_items i ON i.transaction_id = s.id AND i.product_id = :product_id ${TIME_GROUPS}`,
+    { replacements: { ...replacementsOf(scope), product_id }, type: QueryTypes.SELECT, transaction: t }
+  );
+  return rows.map(toTimeRow);
+};
+
+export interface ProductSales {
+  id: string;
+  name: string;
+  category: string;
+  sell_price: number;
+  sold: number;
+  previous_sold: number;
+  /** Sebelum PPN */
+  revenue: number;
+  previous_revenue: number;
+  /** Urutan pendapatan di antara semua produk yang terjual; tidak berubah oleh pencarian */
+  rank: number;
+}
+
+const PRODUCT_SALES = `
+  sales AS (${BOTH_SALES}), per_product AS (
+    SELECT i.product_id,
+      COALESCE(SUM(i.quantity) FILTER (WHERE s.is_current), 0) AS sold,
+      COALESCE(SUM(i.quantity) FILTER (WHERE NOT s.is_current), 0) AS previous_sold,
+      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE s.is_current), 0) AS revenue,
+      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE NOT s.is_current), 0) AS previous_revenue
+    FROM sales s JOIN transaction_items i ON i.transaction_id = s.id GROUP BY 1
+  ), ranked AS (
+    SELECT p.id, p.name, p.category, p.sell_price, s.sold, s.previous_sold, s.revenue, s.previous_revenue,
+      ROW_NUMBER() OVER (ORDER BY s.revenue DESC, s.sold DESC, p.id) AS rank
+    FROM per_product s JOIN products p ON p.id = s.product_id
+  )`;
+
+type ProductSalesRow = Record<Exclude<keyof ProductSales, 'id' | 'name' | 'category'>, string> & Pick<ProductSales, 'id' | 'name' | 'category'>;
+
+const toProductSales = ({ id, name, category, ...figures }: ProductSalesRow): ProductSales => ({
+  id, name, category,
+  sell_price: Number(figures.sell_price),
+  sold: Number(figures.sold),
+  previous_sold: Number(figures.previous_sold),
+  revenue: Number(figures.revenue),
+  previous_revenue: Number(figures.previous_revenue),
+  rank: Number(figures.rank),
+});
+const PRODUCT_COLUMNS = 'id, name, category, sell_price, sold, previous_sold, revenue, previous_revenue, rank';
+
+/** Kolom yang boleh diurutkan; produk tanpa pembanding selalu di akhir urutan growth */
+export const PRODUCT_SORTS = {
+  rank: 'rank',
+  sold: 'sold',
+  revenue: 'revenue',
+  growth: '(sold - previous_sold) / NULLIF(previous_sold, 0)::numeric',
+} as const;
+
+export interface ProductSalesQuery {
+  search?: string;
+  category?: string;
+  sort: keyof typeof PRODUCT_SORTS;
+  order: 'ASC' | 'DESC';
+  limit: number;
+  offset: number;
+}
+
+export const findProductRanking = async (
+  scope: Scope,
+  { search, category, sort, order, limit, offset }: ProductSalesQuery,
+  t: Transaction
+): Promise<{ rows: ProductSales[]; count: number; categories: string[] }> => {
+  const conditions = [search && 'name ILIKE :pattern', category && 'category = :category'].filter(Boolean).map((sql) => ` AND ${sql}`).join('');
+  const [result] = await sequelize.query<{ rows: ProductSalesRow[] | null; count: string; categories: string[] | null }>(
+    `WITH ${PRODUCT_SALES}, sold_products AS (SELECT ${PRODUCT_COLUMNS} FROM ranked WHERE sold > 0),
+       matches AS (SELECT *, ROW_NUMBER() OVER (ORDER BY ${PRODUCT_SORTS[sort]} ${order} NULLS LAST, rank) AS position FROM sold_products WHERE true${conditions})
+     SELECT
+       (SELECT json_agg(m ORDER BY position) FROM matches m WHERE position > :offset AND position <= :offset + :limit) AS rows,
+       (SELECT COUNT(*) FROM matches) AS count,
+       (SELECT json_agg(DISTINCT category) FROM sold_products) AS categories`,
+    {
+      replacements: { ...replacementsOf(scope), limit, offset, category, pattern: `%${search?.replace(/[\\%_]/g, '\\$&') ?? ''}%` },
+      type: QueryTypes.SELECT,
+      transaction: t,
+    }
+  );
+  return { rows: (result!.rows ?? []).map(toProductSales), count: Number(result!.count), categories: result!.categories ?? [] };
+};
+
+export const findOneProductSales = async (scope: Scope, product_id: string, t: Transaction): Promise<ProductSales | null> => {
+  const [row] = await sequelize.query<ProductSalesRow>(
+    `WITH ${PRODUCT_SALES} SELECT ${PRODUCT_COLUMNS} FROM ranked WHERE id = :product_id`,
+    { replacements: { ...replacementsOf(scope), product_id }, type: QueryTypes.SELECT, transaction: t }
+  );
+  return row ? toProductSales(row) : null;
+};
+
+// di bawah ini naik turunnya terlalu kecil untuk disebut tren
+const MIN_COMPARED_SOLD = 5;
+const MIN_CHANGE = 0.1;
+
+/** Produk yang pendapatannya paling banyak bertambah dan paling banyak berkurang */
+export const findProductMovers = async (scope: Scope, t: Transaction): Promise<{ growing: ProductSales | null; dropping: ProductSales | null }> => {
+  const pick = (direction: string, change: string) =>
+    `(SELECT '${direction}' AS direction, ${PRODUCT_COLUMNS} FROM ranked
+      WHERE previous_sold >= :min_sold AND sold ${change}
+      ORDER BY ABS(revenue - previous_revenue) DESC, id LIMIT 1)`;
+  const rows = await sequelize.query<ProductSalesRow & { direction: 'growing' | 'dropping' }>(
+    `WITH ${PRODUCT_SALES}
+     ${pick('growing', '>= previous_sold * (1 + :min_change)')} UNION ALL ${pick('dropping', '<= previous_sold * (1 - :min_change)')}`,
+    { replacements: { ...replacementsOf(scope), min_sold: MIN_COMPARED_SOLD, min_change: MIN_CHANGE }, type: QueryTypes.SELECT, transaction: t }
+  );
+  const of = (direction: string) => {
+    const row = rows.find((item) => item.direction === direction);
+    return row ? toProductSales(row) : null;
+  };
+  return { growing: of('growing'), dropping: of('dropping') };
+};
+
+export interface ProductPair {
+  product: string;
+  other_product: string;
+  /** Transaksi yang berisi keduanya, dan yang berisi `product` */
+  together: number;
+  product_transactions: number;
+  /** Harga jual keduanya bila dibeli terpisah */
+  normal_price: number;
+}
+
+const MIN_PAIR_TRANSACTIONS = 3;
+
+/** Dua produk aktif yang paling sering dibeli bersama dalam satu transaksi */
+export const findTopProductPair = async (scope: Scope, t: Transaction): Promise<ProductPair | null> => {
+  const [row] = await sequelize.query<Record<keyof ProductPair, string>>(
+    `WITH sales AS (${CURRENT_SALES}), items AS (
+       SELECT DISTINCT i.transaction_id, i.product_id FROM transaction_items i
+         JOIN sales s ON s.id = i.transaction_id
+         JOIN products p ON p.id = i.product_id AND p.active AND p.deleted_at IS NULL
+     ), pair AS (
+       SELECT a.product_id AS a_id, b.product_id AS b_id, COUNT(*) AS together
+       FROM items a JOIN items b ON b.transaction_id = a.transaction_id AND b.product_id > a.product_id
+       GROUP BY 1, 2 HAVING COUNT(*) >= :min_pair ORDER BY together DESC, a_id, b_id LIMIT 1
+     ), counts AS (
+       SELECT i.product_id, COUNT(*) AS transactions FROM items i JOIN pair ON i.product_id IN (a_id, b_id) GROUP BY 1
+     )
+     SELECT p.name AS product, o.name AS other_product, pair.together, c.transactions AS product_transactions,
+       p.sell_price + o.sell_price AS normal_price
+     FROM pair JOIN counts c ON true
+       JOIN products p ON p.id = c.product_id
+       JOIN products o ON o.id = CASE WHEN c.product_id = a_id THEN b_id ELSE a_id END
+     ORDER BY c.transactions, p.id LIMIT 1`,
+    { replacements: { ...replacementsOf(scope), min_pair: MIN_PAIR_TRANSACTIONS }, type: QueryTypes.SELECT, transaction: t }
+  );
+  if (!row) return null;
+  return {
+    product: row.product,
+    other_product: row.other_product,
+    together: Number(row.together),
+    product_transactions: Number(row.product_transactions),
+    normal_price: Number(row.normal_price),
+  };
+};
