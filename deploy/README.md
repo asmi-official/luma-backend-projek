@@ -3,9 +3,11 @@
 `deploy.sh` disalin CI/CD ke VPS lalu dijalankan di sana (dev: push ke `main`, prod: tag `vX.Y.Z`).
 
 1. Tarik image baru.
-2. Backup database ke `deploy/backups/` (7 terakhir disimpan). Backup gagal = deploy berhenti.
-3. Jalankan migration dengan image baru. Gagal = deploy berhenti, versi lama tetap jalan.
-4. Nyalakan versi baru dan tunggu healthcheck. Tidak sehat = versi sebelumnya dinyalakan lagi, run tetap merah.
+2. Samakan koneksi ke luma-mcp: `LUMA_MCP_URL`, `LUMA_MCP_API_KEY`, dan `LUMA_CONTEXT_SECRET` di `.env.docker` diisi dari
+   container `luma-mcp`. Setelah mengganti key di luma-mcp, jalankan ulang deploy backend.
+3. Backup database ke `deploy/backups/` (7 terakhir disimpan). Backup gagal = deploy berhenti.
+4. Jalankan migration dengan image baru. Gagal = deploy berhenti, versi lama tetap jalan.
+5. Nyalakan versi baru dan tunggu healthcheck. Tidak sehat = versi sebelumnya dinyalakan lagi, run tetap merah.
 
 Log aplikasi dan migration tidak dicetak di GitHub Actions. Isinya ada di `deploy/logs/` di folder aplikasi VPS.
 
