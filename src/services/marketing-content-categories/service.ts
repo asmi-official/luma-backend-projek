@@ -3,8 +3,7 @@ import FlexParam from '../flex-params/model';
 import { createFlexParam, findFlexParamById, updateFlexParam } from '../flex-params/repository';
 import { CONTENT_CATEGORY_TYPE } from '../marketing-contents/model';
 import { hasMenuAccess } from '../role-menu-permissions/service';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { ConflictError, ForbiddenError, NotFoundError, invalid } from '../../utils/app-error';
 import type { CreateContentCategoryInput, Requester, UpdateContentCategoryInput } from './types';
 
@@ -54,7 +53,7 @@ const assertCanManage = async (requester: Requester, t: Transaction) => {
 
 // kategori yang bisa diubah: milik bisnis ini sendiri, bukan bawaan
 const getOwnedCategory = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const category = await findFlexParamById(id, t);
   if (!category || category.type_param !== CONTENT_CATEGORY_TYPE) throw new NotFoundError('Kategori tidak ditemukan');
   if (category.owner_id !== owner_id) {
@@ -82,7 +81,7 @@ const createCategory = async (name: string, description: string | null, owner: C
   );
 
 export const getContentCategoriesService = async (requester: Requester, company_id: string | undefined, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const scope = await branchScope(requester, owner_id, company_id, t);
   const [rows, can_manage] = await Promise.all([
     FlexParam.findAll({
@@ -106,7 +105,7 @@ export const getContentCategoriesService = async (requester: Requester, company_
 
 export const createContentCategoryService = async (input: CreateContentCategoryInput, requester: Requester, t: Transaction) => {
   await assertCanManage(requester, t);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
 
   const name = parseName(input.name);

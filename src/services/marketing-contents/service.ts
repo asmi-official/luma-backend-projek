@@ -19,8 +19,7 @@ import { deleteScenesByContent, findSceneById, findScenesByContent, updateScene 
 import { SCENE_MUSIC_LEVELS, type MarketingContentSceneCreationAttributes, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { resumePublicationsAwaitingApproval } from '../marketing-publications/repository';
 import { deleteDocumentService } from '../documents/service';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, branchScope } from '../access/service';
+import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import { MARKETING_CONTENT_STATUSES, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
@@ -62,7 +61,7 @@ export const resolveReferenceAssetIds = async (value: unknown, company_id: strin
 };
 
 const getOwnedContent = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const content = await findContentById(id, t);
   if (!content || content.owner_id !== owner_id) throw new NotFoundError('Konten tidak ditemukan');
   await assertBranchAccess(requester, content.company_id, t, 'Konten tidak ditemukan');
@@ -171,7 +170,7 @@ export const getAllContentsService = async (
   limit: number,
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const scope = await branchScope(requester, owner_id, query.company_id, t);
   const where = { ...scope };
 

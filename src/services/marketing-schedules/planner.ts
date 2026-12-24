@@ -1,7 +1,8 @@
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { findRunnableSchedules } from './repository';
-import { occurrencesBetween, wibDate } from './occurrences';
+import { occurrencesBetween } from './occurrences';
+import { wibDate } from '../../utils/time';
 import type MarketingSchedule from './model';
 import MarketingContent from '../marketing-contents/model';
 import { formatIdFor } from '../marketing-contents/formats';

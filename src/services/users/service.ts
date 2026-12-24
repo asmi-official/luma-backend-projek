@@ -5,31 +5,11 @@ import { findUserByEmail, findUserByUsername, findUserByPhone, findUserById, cre
 import { OWNER_ROLE } from './model';
 import { ConflictError, UnauthorizedError, BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { RegisterInput, LoginInput, CreateEmployeeInput, UpdateProfileInput } from './types';
-import { assertNotOwnerRole } from '../access/service';
+import { assertNotOwnerRole, findOwnerId } from '../access/service';
 import { createCompanyService } from '../company/service';
-import { findCompanyById, findCompanyByUserId } from '../company/repository';
-import { uploadDocumentService, updateDocumentService } from '../documents/service';
+import { findCompanyById } from '../company/repository';
+import { saveAttachment } from '../documents/service';
 import { findKaryawanByUserId, touchKaryawanLastLogin } from '../karyawan/repository';
-
-// resolve owner_id (pemilik grup usaha) dari seorang user:
-// - kalau dia owner, cari salah satu Company miliknya lalu ambil user_id (dirinya sendiri)
-// - kalau dia karyawan (hrd, dll), ambil company_id-nya lalu lihat Company.user_id (owner grup itu)
-// dipakai supaya owner yang punya banyak company (pusat + cabang) tetap dianggap 1 relasi/grup yang sama
-const resolveOwnerId = async (
-  user: { user_id: string; role: string },
-  t: Transaction
-): Promise<string | null> => {
-  if (user.role === OWNER_ROLE) {
-    const company = await findCompanyByUserId(user.user_id, t);
-    return company ? company.user_id : null;
-  }
-
-  const targetUser = await findUserById(user.user_id, t);
-  if (!targetUser?.company_id) return null;
-
-  const company = await findCompanyById(targetUser.company_id, t);
-  return company ? company.user_id : null;
-};
 
 export const registerService = async (input: RegisterInput, t: Transaction) => {
   const existingEmail = await findUserByEmail(input.email, t);
@@ -161,7 +141,8 @@ export const createEmployeeService = async (
     photo_url: null,
     agree: true,
     company_id: input.company_id,
-    header_id: input.header_id,
+    // selalu owner yang membuatnya, header_id dari client diabaikan
+    header_id: requester.user_id,
   }, t);
 
   return {
@@ -194,38 +175,19 @@ export const updateProfileService = async (
     }
   }
 
-  let photo_id = user.photo_id;
-  let photo_url = user.photo_url;
-
-  if (file && user.photo_id) {
-    // sudah punya foto → update document (hapus file lama dari disk, simpan baru)
-    const updatedDoc = await updateDocumentService(user.photo_id, {
-      updated_by: user.email,
-      ref_id: user.id,
-      ref_type: 'FILE_USER',
-    }, t, file);
-
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !user.photo_id) {
-    // belum punya foto → create document baru
-    const doc = await uploadDocumentService(file, {
-      user_id: user.id,
-      created_by: user.email,
-      updated_by: user.email,
-      ref_id: user.id,
-      ref_type: 'FILE_USER',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: user.photo_id, url: user.photo_url },
+    { ref_id: user.id, ref_type: 'FILE_USER', user_id: user.id, email: user.email },
+    t
+  );
 
   // field diambil eksplisit supaya role, company_id, dan header_id tidak bisa diubah lewat profil sendiri
   await updateUser(userId, {
     ...(input.full_name !== undefined && { full_name: input.full_name }),
     ...(input.phone !== undefined && { phone: input.phone }),
-    photo_id,
-    photo_url,
+    photo_id: photo.id,
+    photo_url: photo.url,
   }, t);
 
   return findUserById(userId, t);
@@ -239,8 +201,8 @@ export const getEmployeeByIdService = async (
   const employee = await findUserById(id, t);
   if (!employee) throw new NotFoundError('User tidak ditemukan');
 
-  const requesterOwnerId = await resolveOwnerId(requester, t);
-  const employeeOwnerId = await resolveOwnerId({ user_id: employee.id, role: employee.role }, t);
+  const requesterOwnerId = await findOwnerId(requester, t);
+  const employeeOwnerId = await findOwnerId({ user_id: employee.id, role: employee.role }, t);
 
   if (!requesterOwnerId || requesterOwnerId !== employeeOwnerId) {
     throw new ForbiddenError('User tersebut bukan karyawan di grup usaha yang sama dengan Anda');
@@ -261,8 +223,8 @@ export const deleteEmployeeService = async (
   const employee = await findUserById(id, t);
   if (!employee) throw new NotFoundError('User tidak ditemukan');
 
-  const requesterOwnerId = await resolveOwnerId(requester, t);
-  const employeeOwnerId = await resolveOwnerId({ user_id: employee.id, role: employee.role }, t);
+  const requesterOwnerId = await findOwnerId(requester, t);
+  const employeeOwnerId = await findOwnerId({ user_id: employee.id, role: employee.role }, t);
 
   if (!requesterOwnerId || requesterOwnerId !== employeeOwnerId) {
     throw new ForbiddenError('User tersebut bukan karyawan di grup usaha yang sama dengan Anda');

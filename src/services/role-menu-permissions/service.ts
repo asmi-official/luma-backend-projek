@@ -16,34 +16,14 @@ import {
 } from '../flex-params/repository';
 import type FlexParam from '../flex-params/model';
 import { createFlexParamService, updateFlexParamService, deleteFlexParamService } from '../flex-params/service';
-import { findUserById } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
-import { getAllowedMenus } from '../access/service';
+import { getAllowedMenus, resolveOwnerId } from '../access/service';
 import { NotFoundError, BadRequestError, ForbiddenError } from '../../utils/app-error';
 import { RoleMenuPermissionCreationAttributes } from './model';
 import { CreateRoleMenuPermissionInput, UpdateRoleMenuPermissionInput } from './types';
 
 const MENU_TYPE_PARAM = 'MENU_APP_LUMA';
 const ROLE_TYPE_PARAM = 'ROLE_OWNER'; // type_param untuk role, value_param-nya (nama role) harus unik per owner_id
-
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError('User tidak ditemukan');
-
-  if (!requesterUser.header_id) {
-    throw new ForbiddenError('Anda tidak memiliki header_id, tidak dapat membuat akses menu untuk role');
-  }
-
-  return requesterUser.header_id;
-};
 
 // siapa boleh membuka menu apa hanya ditentukan owner; karyawan dengan menu Role Pengguna cukup melihat
 const assertOwner = (requester: { role: string }): void => {

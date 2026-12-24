@@ -3,7 +3,7 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { expireMidtransPayment, getMidtransPayment, type MidtransPayment } from '../../clients/midtrans';
-import { assertBranchAccess, branchCondition, resolveBranch } from '../access/service';
+import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByOwner } from '../payment-gateway/repository';
@@ -13,13 +13,13 @@ import {
   PAYMENT_METHOD_TYPE_PARAM,
   requireActivePaymentMethod,
   requireConnectedGateway,
-  resolveOwnerId,
 } from '../payment-methods/service';
 import { findActivePromos } from '../promos/repository';
 import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
 import { decrypt } from '../../utils/encryption';
 import { getPublicBaseUrl } from '../../utils/public-url';
 import { assertUuid } from '../../utils/quantity';
+import { wibDate } from '../../utils/time';
 import {
   createTransaction,
   findAllTransactions,
@@ -44,7 +44,7 @@ const NOT_FOUND = 'Transaksi tidak ditemukan';
 
 // untuk QRIS nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
 const createTransactionNo = (): string => {
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }).replace(/-/g, '');
+  const day = wibDate(new Date()).replace(/-/g, '');
   return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
 };
 

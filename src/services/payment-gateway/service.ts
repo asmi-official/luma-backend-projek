@@ -18,7 +18,7 @@ const DEFAULT_PROVIDER: PaymentGatewayProvider = 'MIDTRANS';
 // staff/hrd ditolak walau terikat ke owner, karena isinya kunci rahasia pembayaran.
 // owner_id tidak pernah dikirim client — selalu user_id milik owner itu sendiri,
 // jadi owner tidak bisa menyentuh credential owner lain
-const resolveOwnerId = (requester: { user_id: string; role: string }): string => {
+const assertOwner = (requester: { user_id: string; role: string }): string => {
   if (requester.role !== OWNER_ROLE) {
     throw new ForbiddenError('Hanya Owner yang dapat mengakses credential payment gateway');
   }
@@ -61,7 +61,7 @@ export const createPaymentGatewayService = async (
 
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
 
-  const owner_id = resolveOwnerId(requester);
+  const owner_id = assertOwner(requester);
 
   // 1 owner hanya boleh menghubungkan sekali; selanjutnya wajib lewat update
   const existing = await findPaymentGatewayByOwner(owner_id, DEFAULT_PROVIDER, t);
@@ -100,7 +100,7 @@ export const getPaymentGatewayService = async (
   t: Transaction,
   reveal = false
 ) => {
-  const owner_id = resolveOwnerId(requester);
+  const owner_id = assertOwner(requester);
   const row = await findPaymentGatewayByOwner(owner_id, DEFAULT_PROVIDER, t);
 
   // belum pernah dihubungkan bukan error — UI butuh tahu statusnya
@@ -122,7 +122,7 @@ export const updatePaymentGatewayService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction
 ) => {
-  const owner_id = resolveOwnerId(requester);
+  const owner_id = assertOwner(requester);
 
   const existing = await findPaymentGatewayByOwner(owner_id, DEFAULT_PROVIDER, t);
   if (!existing) {
@@ -159,7 +159,7 @@ export const deletePaymentGatewayService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction
 ) => {
-  const owner_id = resolveOwnerId(requester);
+  const owner_id = assertOwner(requester);
 
   const existing = await findPaymentGatewayByOwner(owner_id, DEFAULT_PROVIDER, t);
   if (!existing) {

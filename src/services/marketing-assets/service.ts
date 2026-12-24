@@ -19,8 +19,7 @@ import {
 import type MarketingAsset from './model';
 import { MEDIA_IMAGE_MIME_TYPES, MEDIA_VIDEO_MIME_TYPES } from '../../config/multer';
 import { uploadDocumentService, deleteDocumentService } from '../documents/service';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type { AssetListQuery, CreateAssetFolderInput, CreateAssetInput, Requester, UpdateAssetFolderInput, UpdateAssetInput } from './types';
 
@@ -32,7 +31,7 @@ const requiredText = (value: unknown, field: string, label: string, max: number)
 };
 
 const getOwnedFolder = async (id: unknown, requester: Requester, t: Transaction, field = 'id') => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   if (typeof id !== 'string' || !id.trim()) throw invalid(field, 'Folder wajib dipilih');
   const folder = await findAssetFolderById(id.trim(), t);
   if (!folder || folder.owner_id !== owner_id) {
@@ -52,12 +51,12 @@ const assertUniqueFolderName = async (name: string, company_id: string | null, t
 // ---------- Folder ----------
 
 export const getAssetFoldersService = async (requester: { user_id: string; role: string }, company_id: string | undefined, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   return findAllAssetFolders(await branchScope(requester, owner_id, company_id, t), t);
 };
 
 export const createAssetFolderService = async (input: CreateAssetFolderInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const name = requiredText(input.name, 'name', 'Nama folder', 100);
   await assertUniqueFolderName(name, company_id, t);
@@ -103,7 +102,7 @@ const defaultAssetName = (file: Express.Multer.File) =>
   (path.parse(file.originalname).name.trim() || 'Aset').slice(0, 150);
 
 const getOwnedAsset = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const asset = await findAssetById(id, t);
   if (!asset || asset.owner_id !== owner_id) throw new NotFoundError('Aset tidak ditemukan');
   await assertBranchAccess(requester, asset.company_id, t, 'Aset tidak ditemukan');
@@ -117,7 +116,7 @@ export const getAssetsService = async (
   limit: number,
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const where = await branchScope(requester, owner_id, query.company_id, t);
 
   if (query.folder_id) Object.assign(where, { folder_id: query.folder_id });

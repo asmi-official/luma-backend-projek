@@ -23,7 +23,6 @@ export interface CreateEmployeeInput {
   password: string;
   role: string;
   company_id: string;
-  header_id: string;
 }
 
 export interface UpdateProfileInput {

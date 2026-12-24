@@ -21,8 +21,7 @@ import type MarketingBriefAsset from '../marketing-brief-assets/model';
 import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
 import { findDocumentById } from '../documents/repository';
 import { findProductById } from '../products/repository';
-import { resolveOwnerId } from '../products/service';
-import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type MarketingBrief from './model';
 import type { MarketingBriefCreationAttributes } from './model';
@@ -114,7 +113,7 @@ const assertUniqueBrandName = async (brand_name: string, company_id: string | nu
 };
 
 const getOwnedBrief = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const brief = await findBriefById(id, t);
   if (!brief || brief.owner_id !== owner_id) throw new NotFoundError('Brief tidak ditemukan');
   await assertBranchAccess(requester, brief.company_id, t, 'Brief tidak ditemukan');
@@ -124,7 +123,7 @@ const getOwnedBrief = async (id: string, requester: { user_id: string; role: str
 /** Brief untuk membuat konten atau jadwal: aktif dan warna brand-nya sudah diisi */
 export const resolveUsableBrief = async (id: unknown, requester: Requester, t: Transaction) => {
   if (typeof id !== 'string' || !id.trim()) throw invalid('brief_id', 'Brief wajib dipilih');
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const brief = await findBriefById(id.trim(), t);
   if (!brief || brief.owner_id !== owner_id) throw invalid('brief_id', 'Brief tidak ditemukan');
   await assertBranchAccess(requester, brief.company_id, t, 'Brief tidak ditemukan');
@@ -139,7 +138,7 @@ export const resolveUsableBrief = async (id: unknown, requester: Requester, t: T
 // ---------- Brief ----------
 
 export const createBriefService = async (input: CreateBriefInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const fields = parseBriefFields({ ...input, brand_name: input.brand_name ?? '' });
   await assertUniqueBrandName(fields.brand_name!, company_id, t);
@@ -171,7 +170,7 @@ export const getAllBriefsService = async (
   search?: string,
   company_id?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   const scope = await branchScope(requester, owner_id, company_id, t);
   const keyword = search?.trim();

@@ -1,0 +1,79 @@
+import { Op } from 'sequelize';
+import { chatCompletion } from '../../clients/middleware-ai';
+import { AppError } from '../../utils/app-error';
+import { briefSummary, requestSummary, type GenerationContext, type MiddlewareAuth } from './context';
+import MarketingContent from './model';
+
+// ide konten yang sudah pernah dipakai brand ini, supaya ide baru tidak berulang
+const RECENT_IDEAS = 10;
+
+const formatScheduleDate = (at: Date): string =>
+  new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(at);
+
+/** Ide konten untuk jadwal tanpa tema: AI memilih sendiri dari brief, kategori, tanggal tayang & ide sebelumnya */
+export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationContext): Promise<string> => {
+  const { content, brief, platform, category } = context;
+  const recent = await MarketingContent.findAll({
+    where: { brief_id: brief.id, id: { [Op.ne]: content.id }, prompt: { [Op.ne]: '' } },
+    attributes: ['prompt'],
+    order: [['created_at', 'DESC']],
+    limit: RECENT_IDEAS,
+  });
+  const system = [
+    `Kamu perencana konten media sosial. Usulkan SATU ide konten ${platform} untuk brand berikut dalam bahasa Indonesia, 1-2 kalimat: apa yang ditampilkan di gambar dan pesan utamanya.`,
+    briefSummary(brief),
+    brief.target_audience && `Target pembeli: ${brief.target_audience}.`,
+    brief.notes && `Catatan brand: ${brief.notes}`,
+    category && `Kategori konten: ${category.value_param}.${category.description ? ` Arahan: ${category.description}` : ''}`,
+    content.scheduled_at && `Jadwal tayang: ${formatScheduleDate(content.scheduled_at)} WIB. Boleh kaitkan dengan momen di sekitar tanggal itu bila relevan.`,
+    recent.length > 0 && `Ide yang sudah pernah dipakai (jangan diulang, cari sudut lain):\n${recent.map((row) => `- ${row.prompt}`).join('\n')}`,
+    'Jangan mengarang harga, diskon, atau promo yang tidak disebut di brief. Jawab hanya dengan ide itu, tanpa judul, tanpa tanda kutip, tanpa penjelasan.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const idea = await chatCompletion(
+    auth,
+    [
+      { role: 'system', content: system },
+      { role: 'user', content: `Usulkan ide konten ${platform} untuk brand ${brief.brand_name}` },
+    ],
+    { conversationId: `marketing-content-${content.id}`, tools: false }
+  );
+  const cleaned = idea.replace(/^["“]|["”]$/g, '').trim().slice(0, 1000);
+  if (!cleaned) throw new AppError('AI tidak berhasil mengusulkan ide konten, silakan buat ulang', 502);
+  return cleaned;
+};
+
+export const writeCaption = async (auth: MiddlewareAuth, context: GenerationContext): Promise<string> => {
+  const { content, brief, platform, category } = context;
+  const system = [
+    `Kamu copywriter media sosial. Tulis SATU caption ${platform} dalam bahasa Indonesia untuk brand berikut.`,
+    briefSummary(brief),
+    // gaya bahasa caption ditentukan kategori konten
+    category && `Kategori konten: ${category.value_param}.${category.description ? ` Arahan gaya bahasa: ${category.description}` : ''}`,
+    brief.target_audience && `Target pembeli: ${brief.target_audience}.`,
+    brief.notes && `Catatan brand (wajib diikuti untuk caption, termasuk klaim yang boleh, kata terlarang, dan yang wajib disebut): ${brief.notes}`,
+    `Permintaan bisnis: ${content.prompt}`,
+    // hashtag wajib dari brief selalu ikut; AI menambah sendiri yang relevan dengan isi konten
+    brief.hashtags.length > 0
+      ? `Akhiri dengan hashtag ini, lalu tambahkan 2-4 hashtag lain yang relevan dengan isi konten: ${brief.hashtags.join(' ')}`
+      : 'Akhiri dengan 3-6 hashtag yang relevan dengan brand dan isi konten.',
+    'Maksimal 2200 karakter. Jawab hanya dengan isi caption, tanpa judul, tanpa tanda kutip, tanpa penjelasan.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const caption = await chatCompletion(
+    auth,
+    [
+      { role: 'system', content: system },
+      {
+        role: 'user',
+        content: `Tulis caption ${requestSummary(context)}${category ? ` (kategori ${category.value_param})` : ''}`,
+      },
+    ],
+    { conversationId: `marketing-content-${content.id}`, tools: false }
+  );
+  return caption.replace(/^["“]|["”]$/g, '').trim().slice(0, 2200);
+};

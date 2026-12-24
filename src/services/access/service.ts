@@ -6,7 +6,7 @@ import { findKaryawanBranchIds } from '../karyawan-branches/repository';
 import { findDuplicateFlexParam } from '../flex-params/repository';
 import FlexParam from '../flex-params/model';
 import Company from '../company/model';
-import { findCompanyById, findPusatByOwner } from '../company/repository';
+import { findCompanyById, findCompanyByUserId, findPusatByOwner } from '../company/repository';
 import { findRoleMenuPermissionsByRoleId } from '../role-menu-permissions/repository';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
@@ -15,6 +15,7 @@ type Requester = { user_id: string; role: string };
 
 const MENU_TYPE_PARAM = 'MENU_APP_LUMA';
 const ROLE_TYPE_PARAM = 'ROLE_OWNER';
+const DEFAULT_COMPANY_CODE = 'COMP';
 
 // akses peminta dibaca sekali per request: middleware dan service memakai objek req.user yang sama,
 // dan request berikutnya membawa objek baru, jadi perubahan akses tetap langsung berlaku
@@ -32,6 +33,36 @@ const findRequesterUser = (requester: Requester, t?: Transaction) =>
 
 const findRequesterKaryawan = (requester: Requester, t?: Transaction) =>
   oncePerRequest(requester, 'karyawan', () => findKaryawanByUserId(requester.user_id, t));
+
+/**
+ * Pemilik usaha tempat akun ini bekerja; null kalau akun tidak terhubung ke usaha mana pun.
+ * Akun lama ada yang header_id-nya kosong, jadi pemiliknya dibaca dari cabang akun itu.
+ */
+export const findOwnerId = async (account: Requester, t?: Transaction): Promise<string | null> => {
+  if (account.role === OWNER_ROLE) return account.user_id;
+
+  const user = await findRequesterUser(account, t);
+  if (user?.header_id) return user.header_id;
+  if (!user?.company_id) return null;
+  return (await findCompanyById(user.company_id, t))?.owner_id ?? null;
+};
+
+/** Pemilik usaha peminta. Selalu dari database, tidak pernah dari kiriman client. */
+export const resolveOwnerId = async (requester: Requester, t?: Transaction): Promise<string> => {
+  const owner_id = await findOwnerId(requester, t);
+  if (!owner_id) throw new ForbiddenError('Akun Anda belum terhubung ke usaha mana pun');
+  return owner_id;
+};
+
+/** Kode perusahaan peminta, dipakai di nomor dokumen dan ID karyawan. */
+export const resolveCompanyCode = async (requester: Requester, t?: Transaction): Promise<string> => {
+  if (requester.role === OWNER_ROLE) {
+    return (await findCompanyByUserId(requester.user_id, t))?.company_code ?? DEFAULT_COMPANY_CODE;
+  }
+  const user = await findRequesterUser(requester, t);
+  const company = user?.company_id ? await findCompanyById(user.company_id, t) : null;
+  return company?.company_code || DEFAULT_COMPANY_CODE;
+};
 
 // nama role Owner membuka semua akses, jadi tidak boleh dipakai karyawan
 export const assertNotOwnerRole = (role: string | undefined, field: string): void => {

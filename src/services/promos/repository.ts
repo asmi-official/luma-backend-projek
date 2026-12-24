@@ -1,6 +1,7 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from 'sequelize';
 import Promo, { PromoCreationAttributes, PromoStatus } from './model';
 import Product from '../products/model';
+import { wibDate } from '../../utils/time';
 
 // kolom produk yang ikut di response promo — secukupnya untuk ditampilkan di list
 const PRODUCT_ATTRIBUTES = [
@@ -194,7 +195,7 @@ export const findActivePromos = async (
   where: WhereOptions,
   t?: Transaction,
 ) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = wibDate(new Date());
   return Promo.findAll({
     where: {
       ...where,

@@ -1,7 +1,6 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
 import { createBatch, deleteInventory, findAllBatches, findBatch, findBatchProductIds, syncBatchItems, updateInventory } from './repository';
-import { assertBranchAccess, branchCondition } from '../access/service';
-import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, branchCondition, resolveOwnerId } from '../access/service';
 import { findProductsByIds } from '../products/repository';
 import { findCompanyById } from '../company/repository';
 import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
@@ -92,7 +91,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
   const unit_id = assertUuid(input.unit_id, 'unit_id', 'Satuan');
   const stock = parseQuantity(input.stock, 'stock', { positive: true });
 
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const company = await findCompanyById(company_id, t);
   if (!company || company.owner_id !== owner_id) throw new NotFoundError('Cabang tidak ditemukan');
   await assertBranchAccess(requester, company_id, t);
@@ -128,7 +127,7 @@ export const getAllBatchesService = async (
   t: Transaction,
   search?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const branches = await branchCondition(requester, 'company_id', t);
   const keyword = search?.trim();
 
@@ -146,7 +145,7 @@ export const getBatchByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const batch = await findBatch({ id: assertUuid(id, 'id', 'ID'), owner_id }, t);
   if (!batch) throw new NotFoundError('Stok masuk tidak ditemukan');
   await assertBranchAccess(requester, batch.company_id, t, 'Stok masuk tidak ditemukan');
