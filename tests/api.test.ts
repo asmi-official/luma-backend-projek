@@ -153,12 +153,15 @@ const post = (route: string, body: unknown): Promise<Response> =>
     body: JSON.stringify(body),
   });
 
+// selalu 12 digit: angka acak yang kecil tanpa nol di depan ditolak sebagai nomor terlalu pendek
+const randomPhone = () => `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`;
+
 const register = async (name: string) => {
   const unique = `${name}_${Date.now()}`;
   const account = {
     full_name: name,
     email: `${unique}@example.com`,
-    phone: `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`,
+    phone: randomPhone(),
     username: unique,
     password: 'Rahasia123!',
     role: 'Owner',
@@ -1501,7 +1504,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const { id: ownerId } = (await owner('GET', '/users/profile')).body.data;
     const akun = (name: string) => {
       const unique = `${name}${Date.now()}`;
-      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`, password: 'Rahasia123!', role: 'Kasir', agree: true };
+      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: randomPhone(), password: 'Rahasia123!', role: 'Kasir', agree: true };
     };
 
     const dibuat = await owner('POST', '/users', { ...akun('kasir'), company_id: pusat, header_id: lainId });
