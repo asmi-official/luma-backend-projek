@@ -56,7 +56,6 @@ luma-backend-projek/
 │   │   ├── app-error.ts                # Custom error class + handler Sequelize
 │   │   ├── bcrypt.ts                   # hashPassword, comparePassword
 │   │   ├── encryption.ts               # encrypt, decrypt, safeDecrypt (AES-256-GCM)
-│   │   ├── generate-username.ts        # Auto generate username dari full name
 │   │   ├── jwt.ts                      # signToken, verifyToken, generateTokenPair
 │   │   └── query-filter.ts             # Parser filter/sort dari query string
 │   └── services/

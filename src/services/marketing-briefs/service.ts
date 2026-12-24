@@ -23,7 +23,7 @@ import { findDocumentById } from '../documents/repository';
 import { findProductById } from '../products/repository';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch } from '../access/service';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type MarketingBrief from './model';
 import type { MarketingBriefCreationAttributes } from './model';
 import {
@@ -47,8 +47,6 @@ const stableJson = (value: unknown): string =>
       ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
       : item
   );
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 // multipart/form-data mengirim boolean sebagai string: "false" / "0" harus jadi false
 const toBoolean = (value: unknown): boolean => {

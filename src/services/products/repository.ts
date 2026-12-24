@@ -115,22 +115,6 @@ export const findProductsWithOtherPromo = async (
   });
 };
 
-// ambil produk untuk banyak promo sekaligus (1 query IN, bukan N+1),
-// dipakai saat listing promo supaya tiap promo bisa membawa daftar produknya
-export const findProductsByPromoIds = async (
-  promo_ids: string[],
-  owner_id: string,
-  t?: Transaction,
-) => {
-  if (promo_ids.length === 0) return [];
-
-  return Product.findAll({
-    where: { promo_id: promo_ids, owner_id },
-    order: [['name', 'ASC']],
-    transaction: t,
-  });
-};
-
 // ambil produk berdasarkan kumpulan id, dibatasi owner (untuk validasi kepemilikan)
 export const findProductsByIds = async (
   ids: string[],

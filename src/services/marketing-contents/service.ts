@@ -22,7 +22,7 @@ import { deleteDocumentService } from '../documents/service';
 import { resolveOwnerId } from '../products/service';
 import { assertBranchAccess, branchScope } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import { MARKETING_CONTENT_STATUSES, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
 import type MarketingContent from './model';
 import type { ContentListQuery, GenerateContentInput, RegenerateContentInput, Requester, UpdateContentInput, UpdateSceneInput } from './types';
@@ -32,8 +32,6 @@ export const MAX_REFERENCES = 3;
 const MAX_PROMPT_LENGTH = 2000;
 const MAX_PUBLISH_AHEAD_DAYS = 60; // Buat Konten boleh dijadwalkan sejauh ini
 const MAX_CAPTION_LENGTH = 2200; // batas caption Instagram & TikTok
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parsePrompt = (value: unknown): string => {
   if (typeof value !== 'string' || !value.trim()) throw invalid('prompt', 'Perintah untuk AI wajib diisi');

@@ -124,23 +124,6 @@ export const findSocialAccountsExpiringBefore = async (before: Date, t?: Transac
   });
 };
 
-// akun yang boleh dipakai posting otomatis: aktif, mode api, dan terhubung.
-// akun is_active = false selalu diabaikan di sini
-export const findPostableSocialAccounts = async (owner_id: string, platform_id?: string, t?: Transaction) => {
-  return MarketingSocialAccount.findAll({
-    where: {
-      owner_id,
-      is_active: true,
-      publish_mode: 'api',
-      status: 'connected',
-      ...(platform_id && { platform_id }),
-    },
-    include: includePlatform,
-    order: [['created_at', 'ASC']],
-    transaction: t,
-  });
-};
-
 // platform sosial media aktif (flex_params type SOCIAL_PLATFORMS), urut sesuai urutan dibuat
 export const findSocialPlatforms = async (t?: Transaction) => {
   return FlexParam.findAll({

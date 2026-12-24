@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
+import { Transaction, WhereOptions, OrderItem } from 'sequelize';
 import Company, { CompanyCreationAttributes } from './model';
 
 export const createCompany = async (data: CompanyCreationAttributes, t?: Transaction) => {
@@ -60,30 +60,6 @@ export const findAllCabangs = async (
     offset: (page - 1) * limit,
     transaction: t,
   });
-};
-
-// hitung jumlah cabang per status cabang/pusat dalam 1 query
-export const countCompaniesByCabang = async (
-  where: WhereOptions,
-  t?: Transaction
-): Promise<{ total_cabang: number; total_pusat: number }> => {
-  const rows = (await Company.findAll({
-    where,
-    attributes: ['company_cabang', [fn('COUNT', col('id')), 'total']],
-    group: ['company_cabang'],
-    raw: true,
-    transaction: t,
-  })) as unknown as { company_cabang: boolean; total: string }[];
-
-  let total_cabang = 0;
-  let total_pusat = 0;
-
-  for (const row of rows) {
-    if (row.company_cabang) total_cabang = Number(row.total);
-    else total_pusat = Number(row.total);
-  }
-
-  return { total_cabang, total_pusat };
 };
 
 export const updateCompany = async (id: string, data: Partial<CompanyCreationAttributes>, t?: Transaction) => {
