@@ -6,6 +6,7 @@ import sequelize from '../../databases';
 // TRANSACTION_REFUNDED → transaksi lunas dibatalkan
 // SHIFT_DIFFERENCE    → uang di laci tidak cocok saat kasir ditutup
 // STOCK_LOW / EMPTY   → stok produk menipis / habis karena penjualan
+// PRODUCT_COPY_SKIPPED → ada produk yang tidak ikut tersalin ke cabang lain, hanya untuk yang menyalin
 // PROMO_ENDING        → promo berakhir besok
 // CONTENT_*           → tayang terjadwal berhasil / tidak jadi diposting
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
@@ -16,6 +17,7 @@ export type NotificationType =
   | 'SHIFT_DIFFERENCE'
   | 'STOCK_LOW'
   | 'STOCK_EMPTY'
+  | 'PRODUCT_COPY_SKIPPED'
   | 'PROMO_ENDING'
   | 'CONTENT_PUBLISHED'
   | 'CONTENT_FAILED'
