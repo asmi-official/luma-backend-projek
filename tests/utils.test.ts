@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
 import { wibDate, wibTime } from '../src/utils/time';
+import { trackProgress } from '../src/utils/progress';
 import { classifyAIFailure } from '../src/clients/ai-error';
 import { assertStartNotPast } from '../src/services/promos/validation';
 import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
@@ -227,5 +228,17 @@ describe('isi salinan untuk key uji coba', () => {
     assert.deepEqual(pickBranches(companies, products).map(({ id }) => id), ['pusat', 'besar', 'sedang'].slice(0, MAX_BRANCHES));
     const roles = pickEmployees([...Array(9).fill({ role: 'Kasir' }), { role: 'Gudang' }]).map(({ role }) => role);
     assert.deepEqual(roles, ['Kasir', 'Gudang', 'Kasir', 'Kasir', 'Kasir']);
+  });
+});
+
+describe('trackProgress', () => {
+  it('menyimpan persennya, tidak lebih dari dua kali per detik dan tidak pernah 100 sebelum selesai', () => {
+    const saved: number[] = [];
+    const step = trackProgress(4, (percent) => saved.push(percent));
+    step(1);
+    step(1);
+    assert.deepEqual(saved, [25]);
+    trackProgress(1, (percent) => saved.push(percent))(1);
+    assert.deepEqual(saved, [25, 99]);
   });
 });

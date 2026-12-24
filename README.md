@@ -78,6 +78,7 @@ luma-backend-projek/
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
 │       ├── feedback-responses/         # Tanggapan tim Luma atas laporan
+│       ├── copy-jobs/                  # Salin produk dan kategori ke cabang lain di latar belakang
 │       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
 │       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
@@ -341,7 +342,7 @@ Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP
 
 Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usaha itu. Selain itu master bersama: semua usaha bisa membacanya, dan mengubahnya hanya lewat migration atau database (tulis → 403).
 
-`POST /categories/copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `category_ids` (kosongkan untuk semua), dan `update_existing`. Salinan menyimpan id kategori asal di `source_param_id`, dengan aturan yang sama seperti salin produk: yang sudah ada dilewati, atau dengan `update_existing: true` disamakan nama, deskripsi, dan ikonnya; status aktifnya tetap. Balasannya `copied`, `updated`, dan `skipped` per cabang. Mengganti nama kategori ikut mengganti `products.category` milik produknya.
+`POST /categories/copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `category_ids` (kosongkan untuk semua), dan `update_existing`. Salinan menyimpan id kategori asal di `source_param_id`, dengan aturan yang sama seperti salin produk: yang sudah ada dilewati, atau dengan `update_existing: true` disamakan nama, deskripsi, dan ikonnya; status aktifnya tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Mengganti nama kategori ikut mengganti `products.category` milik produknya.
 
 `UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
 
@@ -486,7 +487,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat produk (multipart, field foto: `photo`) |
-| POST | `/copy` | Bearer | Salin produk ke cabang lain |
+| POST | `/copy` | Bearer | Salin produk ke cabang lain, berjalan di latar belakang |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
 | GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
@@ -494,7 +495,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
-- `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Balasannya `copied`, `updated`, dan `skipped` per cabang, dengan `without_category` (berapa yang dilewati karena kategorinya belum ada) dan `missing_categories` (`[{ name, products }]`, jumlah produk per kategorinya); yang menyalin juga mendapat notifikasi berisi laporan itu. Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
+- `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
@@ -571,6 +572,20 @@ Status (`status`): `submitted` → `reviewing` → `in_progress` → `resolved` 
 - Response list membawa `count_submitted`, `count_reviewing`, `count_in_progress`, `count_resolved`, `count_rejected` — dihitung dengan search & periode yang sama, tetapi **tanpa** filter `status`
 - Belum ada endpoint ubah status / balas tanggapan: dilakukan tim Luma langsung, karena belum ada role admin platform
 
+### Salinan — `/api/copy-jobs`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/running` | Bearer, menu Produk atau Kategori | Salinan yang sedang berjalan: `[{ id, kind, source_name, progress }]` |
+| GET | `/:id` | Bearer, menu Produk atau Kategori | Satu salinan milik peminta: `status` (`running`, `done`, `skipped`, `failed`), `message`, dan `progress` atau `results`. Untuk aplikasi luar, karena notifikasi tidak terbuka lewat `x-api-key` |
+
+Dipakai `POST /products/copy` (`kind` `PRODUCT`) dan `POST /flex-params/categories/copy` (`CATEGORY`):
+
+- Isian yang salah langsung ditolak. Selebihnya balasannya `202` dengan `id` notifikasinya, tanpa menunggu salinannya
+- `progress` adalah persen produk (atau kategori) dan foto yang sudah diproses, 0 sampai 99; setelah tersimpan semua, salinannya tidak lagi berjalan
+- Notifikasinya berganti dari `*_COPY_RUNNING` ke hasilnya, dengan `details.results` per cabang: `copied`, `updated`, dan `skipped`. Salin produk menambahkan `without_category` (berapa yang dilewati karena kategorinya belum ada) dan `missing_categories` (`[{ name, products }]`)
+- Satu usaha menjalankan satu salinan per jenis; yang berikutnya ditolak `409` sampai selesai. Produk dan kategori boleh berjalan bersamaan
+- Worker `copy-jobs` menandai gagal salinan yang terputus karena server dimulai ulang
+
 ### Notifikasi — `/api/notifications`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -586,7 +601,10 @@ Semua jenis ada di satu tabel `notifications` dan dibedakan lewat `type`:
 | `TRANSACTION_REFUNDED` | Transaksi lunas dibatalkan | Riwayat Transaksi | transaksi |
 | `SHIFT_DIFFERENCE` | Uang di laci tidak cocok saat kasir ditutup | Riwayat Transaksi | shift kasir |
 | `STOCK_LOW`, `STOCK_EMPTY` | Penjualan membuat stok menjadi 10 atau kurang, atau habis | Produk | produk |
-| `PRODUCT_COPY_SKIPPED` | Salin produk melewati produk yang kategorinya belum ada di cabang tujuan, hanya untuk yang menyalin | Produk | cabang asal |
+| `PRODUCT_COPY_RUNNING`, `CATEGORY_COPY_RUNNING` | Salin ke cabang lain sedang berjalan. Barisnya lalu berganti ke hasilnya; semuanya hanya untuk yang menyalin | Produk atau Kategori | cabang asal |
+| `PRODUCT_COPY_DONE`, `CATEGORY_COPY_DONE` | Salinannya selesai, `details` berisi hasil per cabang | Produk atau Kategori | cabang asal |
+| `PRODUCT_COPY_SKIPPED` | Selesai, tetapi ada produk yang dilewati karena kategorinya belum ada di cabang tujuan | Produk | cabang asal |
+| `PRODUCT_COPY_FAILED`, `CATEGORY_COPY_FAILED` | Salinannya dibatalkan seluruhnya, alasannya di `message` | Produk atau Kategori | cabang asal |
 | `PROMO_ENDING` | Promo berakhir besok | Event Promo | promo |
 | `CONTENT_PUBLISHED`, `CONTENT_FAILED` | Tayang otomatis berhasil, atau gagal dan dilewati | Jadwal Tayang | tayang |
 | `FEEDBACK_STATUS` | Status laporan diubah tim Luma, hanya untuk pelapornya | Bantuan & Feedback | riwayat status |

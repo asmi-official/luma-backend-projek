@@ -604,6 +604,34 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
   });
 
+  type Call = (method: string, route: string, body?: any) => Promise<any>;
+
+  const tungguSalinan = async (call: Call, id: string): Promise<any> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const kabar = (await call('GET', '/notifications?limit=100')).body.data.find((row: any) => row.id === id);
+      if (!kabar.type.endsWith('_COPY_RUNNING')) return kabar;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Salinannya tidak selesai');
+  };
+
+  /** Salinannya berjalan di latar belakang: ditunggu sampai selesai, lalu hasilnya dibaca dari notifikasinya */
+  const salinDitunggu = async (call: Call, route: string, isian: Record<string, unknown>): Promise<{ status: number; body: any; kabar?: any }> => {
+    const res = await call('POST', route, isian);
+    if (res.status !== 202) return res;
+    const kabar = await tungguSalinan(call, res.body.data.id);
+    return { status: res.status, body: { ...res.body, data: kabar.details?.results }, kabar };
+  };
+
+  const query = async (sql: string, replacements: Record<string, unknown>) => {
+    const db = openDatabase();
+    try {
+      return await db.query(sql, { replacements });
+    } finally {
+      await db.close();
+    }
+  };
+
   /** Menjalankan service hasil build di proses terpisah, seperti worker di server */
   const runServices = async (code: string): Promise<void> => {
     const script = `(async () => { await require('./dist/databases').connectDB(); ${code} process.exit(0); })().catch((err) => { console.error(err); process.exit(1); })`;
@@ -1439,7 +1467,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const { id, created_at, ...pembayaran } = data.find((row: any) => row.type === 'PAYMENT_SUCCESS');
     assert.deepEqual(pembayaran, {
       type: 'PAYMENT_SUCCESS', title: 'Pembayaran berhasil', message: `Rp22.000 untuk ${bayar.transaction_no} sudah masuk.`,
-      menu: 'Riwayat Transaksi', reference_id: bayar.id, company_id: pusat, company: pembayaran.company, is_read: false,
+      menu: 'Riwayat Transaksi', reference_id: bayar.id, company_id: pusat, company: pembayaran.company, is_read: false, details: null,
     });
     assert.equal(pembayaran.company.id, pusat);
 
@@ -1589,7 +1617,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: company_id }]));
       return (await owner('GET', `/products?limit=100&sort=name&order=asc&filter=${filter}`)).body.data;
     };
-    const salin = (body: Record<string, unknown>, call = owner) => call('POST', '/products/copy', { from_company_id: pusat, ...body });
+    const salin = (body: Record<string, unknown>, call: Call = owner) => salinDitunggu(call, '/products/copy', { from_company_id: pusat, ...body });
 
     const makanan = await kategori('Makanan', pusat);
     const makananB = await kategori('makanan', b);
@@ -1609,13 +1637,18 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const laporan = async () => (await owner('GET', '/notifications')).body.data.filter((row: any) => row.type === 'PRODUCT_COPY_SKIPPED');
     const [kabar] = await laporan();
     assert.deepEqual([kabar.title, kabar.menu, kabar.company_id], ['2 produk dilewati saat disalin', 'Produk', pusat]);
-    assert.match(kabar.message, /0 produk baru, 0 diperbarui, 2 dilewati karena kategorinya belum ada\. .*Kosong.*: Makanan \(2 produk\)\./);
-    const salinKategori = (company_ids: string[]) => owner('POST', '/flex-params/categories/copy', { from_company_id: pusat, company_ids });
+    assert.equal(tanpaKategori.without_category, kabar.details.results[0].without_category);
+    assert.match(kabar.message, /ke 1 cabang: 0 produk baru, 0 diperbarui, 2 dilewati\. 2 di antaranya karena kategorinya belum ada/);
+    const salinan = (await owner('GET', `/copy-jobs/${kabar.id}`)).body.data;
+    assert.deepEqual([salinan.kind, salinan.status, salinan.results], ['PRODUCT', 'skipped', kabar.details.results]);
+    assert.equal(kabar.is_read, false, 'hasilnya ditandai baru, walau kabar sedang berjalannya tidak');
+    const salinKategori = (company_ids: string[]) => salinDitunggu(owner, '/flex-params/categories/copy', { from_company_id: pusat, company_ids });
     assert.equal((await salinKategori([c])).body.data[0].copied, 1, 'kategorinya memang belum ada');
 
     // semua produk ke dua cabang: yang namanya sudah ada dilewati, harga dan stok ikut
     const res = await salin({ company_ids: [b, c] });
-    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal(res.kabar.type, 'PRODUCT_COPY_DONE');
     assert.deepEqual(res.body.data.map((row: any) => [row.without_category, row.missing_categories]), [[0, []], [0, []]]);
     assert.equal((await laporan()).length, 1, 'tanpa produk yang dilewati tidak ada laporan');
     const hasil = new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.skipped]]));
@@ -1636,7 +1669,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // hanya yang dipilih; menyalin ulang tidak menggandakan
     const d = await cabang('D');
     await salinKategori([d]);
-    assert.equal((await salin({ company_ids: [d], product_ids: [nasi] })).status, 201);
+    assert.equal((await salin({ company_ids: [d], product_ids: [nasi] })).status, 202);
     assert.deepEqual((await isi(d)).map((row) => [row.name, row.stock]), [['Nasi', 7]]);
     assert.deepEqual((await salin({ company_ids: [d] })).body.data.map((row: any) => [row.copied, row.skipped]), [[0, 1]]);
 
@@ -1701,10 +1734,11 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     try {
       await db.query(`ALTER TABLE products ADD CONSTRAINT tes_gagal CHECK (company_id <> '${f}' OR name <> 'Teh') NOT VALID`);
       const jumlahLaporan = (await laporan()).length;
-      assert.equal((await salin({ company_ids: [e, f], update_existing: true })).status, 500);
+      const { kabar: gagal } = await salin({ company_ids: [e, f], update_existing: true });
+      assert.deepEqual([gagal.type, gagal.message], ['PRODUCT_COPY_FAILED', 'Ada gangguan di server. Coba salin lagi. Tidak ada produk yang berubah.']);
       assert.deepEqual([(await isi(e)).length, (await isi(f)).length, (await laporan()).length], [0, 0, jumlahLaporan]);
       await db.query('ALTER TABLE products DROP CONSTRAINT tes_gagal');
-      assert.equal((await salin({ company_ids: [e, f] })).status, 201);
+      assert.equal((await salin({ company_ids: [e, f] })).status, 202);
       assert.equal((await isi(e)).length, (await isi(f)).length);
     } finally {
       await db.query('ALTER TABLE products DROP CONSTRAINT IF EXISTS tes_gagal');
@@ -1722,6 +1756,26 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await salin({ company_ids: [b] }, lain.owner)).status, 404);
     assert.equal((await salin({ company_ids: [b] }, staf.call)).status, 404);
     assert.equal((await staf.call('POST', '/products/copy', { from_company_id: b, company_ids: [c] })).status, 404);
+  
+    // satu usaha satu salinan produk, tetapi salin kategori tidak ikut menunggu; yang terputus karena server dimulai ulang ditandai gagal
+    const [[pemilik]] = (await query('SELECT owner_id FROM companies WHERE id = :pusat', { pusat })) as any;
+    await query(
+      `INSERT INTO notifications (id, type, title, message, menu, owner_id, details, created_at)
+       VALUES (gen_random_uuid(), 'PRODUCT_COPY_RUNNING', 'x', 'x', 'Produk', :owner_id, '{"source_name":"Pusat","progress":40}', now() - interval '2 hours')`,
+      pemilik
+    );
+    const berjalan = (await owner('GET', '/copy-jobs/running')).body.data;
+    assert.deepEqual(berjalan, [{ id: berjalan[0].id, kind: 'PRODUCT', source_name: 'Pusat', progress: 40 }]);
+    assert.equal((await lain.owner('GET', `/copy-jobs/${kabar.id}`)).status, 404);
+    assert.equal((await lain.owner('GET', '/copy-jobs/running')).body.data.length, 0);
+    const bentrok = await salin({ company_ids: [b] });
+    assert.deepEqual([bentrok.status, bentrok.body.message], [409, 'Salin produk sebelumnya masih berjalan. Tunggu sampai selesai, lalu coba lagi.']);
+    assert.equal((await salinKategori([b])).status, 202);
+    await runServices("await require('./dist/services/copy-jobs/service').failInterruptedCopies();");
+    assert.equal((await owner('GET', '/copy-jobs/running')).body.data.length, 0);
+    const bersamaan = await Promise.all([1, 2, 3].map(() => owner('POST', '/products/copy', { from_company_id: pusat, company_ids: [b] })));
+    assert.deepEqual(bersamaan.map(({ status }) => status).sort(), [202, 409, 409]);
+    await tungguSalinan(owner, bersamaan.find(({ status }) => status === 202)!.body.data.id);
   });
 
   it('salin kategori ke cabang lain, dikenali dari kategori asalnya', async () => {
@@ -1733,14 +1787,16 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: company_id }]));
       return (await owner('GET', `/flex-params/type/CATEGORY_OWNER?limit=100&sort=value_param&order=asc&filter=${filter}`)).body.data;
     };
-    const salin = (body: Record<string, unknown>, call = owner) => call('POST', '/flex-params/categories/copy', { from_company_id: pusat, ...body });
+    const salin = (body: Record<string, unknown>, call: Call = owner) => salinDitunggu(call, '/flex-params/categories/copy', { from_company_id: pusat, ...body });
     const jumlah = (res: any) => new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.updated, row.skipped]]));
 
     const makanan = await kategori('Makanan', pusat, { description: 'Menu berat', color_icon: '#111111' });
     const minuman = await kategori('Minuman', pusat, { active: false });
     const makananB = await kategori('makanan', b);
     const res = await salin({ company_ids: [b, c] });
-    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.deepEqual([res.kabar.type, res.kabar.menu], ['CATEGORY_COPY_DONE', 'Kategori']);
+    assert.match(res.kabar.message, /ke 2 cabang: 3 kategori baru, 0 diperbarui, 1 dilewati\.$/);
     assert.deepEqual([jumlah(res).get(b), jumlah(res).get(c)], [[1, 0, 1], [2, 0, 0]]);
     const [makananC, minumanC] = await isi(c);
     assert.deepEqual([makananC.description, makananC.color_icon, makananC.icon, makananC.source_param_id], ['Menu berat', '#111111', 'soup', makanan]);
@@ -1771,7 +1827,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // salin produk memakai kategori yang sama walau namanya sudah diganti di cabang tujuan
     await owner('PUT', `/flex-params/${makananC.id}`, { value_param: 'Hidangan' });
     await owner('DELETE', `/products/${nasiC}`);
-    assert.equal((await owner('POST', '/products/copy', { from_company_id: pusat, company_ids: [c] })).status, 201);
+    const salinProduk = await salinDitunggu(owner, '/products/copy', { from_company_id: pusat, company_ids: [c] });
+    assert.equal(salinProduk.kabar.type, 'PRODUCT_COPY_DONE');
     const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: c }]));
     const [nasiBaru] = (await owner('GET', `/products?filter=${filter}`)).body.data;
     assert.deepEqual([nasiBaru.category_id, nasiBaru.category], [makananC.id, 'Hidangan']);

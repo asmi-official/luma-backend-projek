@@ -18,7 +18,7 @@ interface ApiModule {
  * AI Connect, Chat AI, dokumen lepas, notifikasi, dan laporan bantuan.
  */
 export const API_MODULES = {
-  products: { label: 'Produk', paths: ['/products'], menus: ['Produk'], writable: true },
+  products: { label: 'Produk', paths: ['/products', '/copy-jobs'], menus: ['Produk'], writable: true },
   master: { label: 'Kategori & Satuan', paths: ['/flex-params'], menus: ['Kategori'], writable: true },
   promos: { label: 'Promo', paths: ['/promos'], menus: ['Event Promo', 'Event & Promo'], writable: true },
   transactions: { label: 'Transaksi', paths: ['/transactions'], menus: ['Kasir', 'Riwayat Transaksi'], writable: true },

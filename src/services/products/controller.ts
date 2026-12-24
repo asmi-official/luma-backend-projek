@@ -7,7 +7,8 @@ import {
   updateProductService,
   deleteProductService,
 } from './service';
-import { copyProductsService } from './copy';
+import { startProductCopyService } from './copy';
+import { sendStartedCopy } from '../copy-jobs/controller';
 import { getProductSalesAnalyticsService } from './sales-analytics';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
@@ -63,18 +64,8 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
   }
 };
 
-export const copyProducts = async (req: Request, res: Response): Promise<void> => {
-  const t = await sequelize.transaction();
-  try {
-    const result = await copyProductsService(req.body, req.user!, t);
-
-    await t.commit();
-    sendCreated(res, result, 'Produk berhasil disalin');
-  } catch (err) {
-    await t.rollback();
-    handleError(err, res);
-  }
-};
+export const copyProducts = (req: Request, res: Response): Promise<void> =>
+  sendStartedCopy(res, 'Produk', (t) => startProductCopyService(req.body, req.user!, t));
 
 export const getAllProducts = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();

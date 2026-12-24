@@ -154,13 +154,15 @@ export const saveAttachment = async (
 export const copyAttachments = async (
   items: { document_id: string; ref_id: string }[],
   { user_id, email }: { user_id: string; email: string },
-  t: Transaction
+  t: Transaction,
+  onProgress: (count: number) => void = () => undefined
 ): Promise<Map<string, { id: string; url: string }>> => {
   const documents = await findDocumentByIds([...new Set(items.map((item) => item.document_id))], t);
   const documentById = new Map(documents.map((document) => [document.id, document]));
   const rows = [];
 
   for (const { document_id, ref_id } of items) {
+    onProgress(1);
     const document = documentById.get(document_id);
     const source = document && path.join(getUploadDir(), path.basename(document.file_url));
     if (!document || !source || !fs.existsSync(source)) continue;

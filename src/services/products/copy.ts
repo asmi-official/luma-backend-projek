@@ -4,15 +4,17 @@ import type Product from './model';
 import type { CopyProductsInput } from './types';
 import { parseIds, resolveCopyBranches, summarizeCopies, type CopyActor } from '../access/copy-branches';
 import type Company from '../company/model';
+import { runCopyJob, startCopyJob } from '../copy-jobs/service';
+import type { CopyWork, OnProgress, StartedCopy } from '../copy-jobs/types';
 import { copyAttachments, deleteDocumentsService, isSameFile } from '../documents/service';
 import { matchBranchCategories } from '../flex-params/copy-categories';
 import { generateSerialNumbers } from '../naming-series/service';
-import { notifyProductCopy } from '../notifications/events';
 import { invalid, NotFoundError } from '../../utils/app-error';
 import { planCopies, sourceIdOf, type Copy, type Identity } from '../../utils/copy-plan';
 
 // tiap salinan ikut menggandakan file fotonya di disk
 const MAX_COPIES = 1000;
+const SAVE_BATCH = 100;
 
 type ProductCopy = Copy<Product, Company>;
 type CategoryCheck = (product: Product, branch: Company) => boolean;
@@ -40,12 +42,22 @@ const reserveSkus = async (copies: ProductCopy[], branches: Company[], owner_id:
   return skus;
 };
 
+const hasNewPhoto = ({ source: product, target }: ProductCopy): boolean =>
+  Boolean(product.photo_id && !(target?.photo_id && isSameFile(product.photo_url, target.photo_url)));
+
+/** Bulk per potongan, supaya persennya ikut bergerak selama menyimpan */
+const saveInBatches = async <Row>(rows: Row[], save: (batch: Row[]) => Promise<unknown>, onProgress: OnProgress) => {
+  for (let start = 0; start < rows.length; start += SAVE_BATCH) {
+    const batch = rows.slice(start, start + SAVE_BATCH);
+    await save(batch);
+    onProgress(batch.length);
+  }
+};
+
 /** Foto untuk tiap salinan. Foto yang isinya sudah sama tidak digandakan lagi */
-const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, t: Transaction) => {
-  const changed = copies.filter(
-    ({ source: product, target }) => product.photo_id && !(target?.photo_id && isSameFile(product.photo_url, target.photo_url))
-  );
-  const photos = await copyAttachments(changed.map(({ id, source: product }) => ({ document_id: product.photo_id!, ref_id: id })), requester, t);
+const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, onProgress: OnProgress, t: Transaction) => {
+  const changed = copies.filter(hasNewPhoto);
+  const photos = await copyAttachments(changed.map(({ id, source: product }) => ({ document_id: product.photo_id!, ref_id: id })), requester, t, onProgress);
   const replacedIds = changed.flatMap(({ id, target }) => (photos.has(id) && target?.photo_id ? [target.photo_id] : []));
 
   const photoOf = ({ id, source: product, target }: ProductCopy) => {
@@ -72,12 +84,8 @@ const summarizeProductCopies = (branches: Company[], copies: ProductCopy[], prod
     return { ...result, without_category: rejected.length, missing_categories: countByCategory(rejected) };
   });
 
-/**
- * Menyalin produk satu cabang ke cabang lain. Produk yang sudah ada di cabang tujuan dilewati, atau disamakan dengan
- * asalnya bila update_existing. Stok dan status aktifnya tidak pernah ikut diubah, dan harganya hanya bila update_price,
- * karena harga bisa berbeda tiap wilayah. Produk yang kategorinya belum ada di cabang tujuan dilewati.
- */
-export const copyProductsService = async (input: CopyProductsInput, requester: CopyActor, t: Transaction) => {
+/** Memeriksa isian dan menentukan apa yang dibuat atau diperbarui di tiap cabang, tanpa mengubah apa pun */
+const planProductCopies = async (input: CopyProductsInput, requester: CopyActor, t: Transaction) => {
   const { owner_id, source, branches } = await resolveCopyBranches(input, requester, t);
   const products = await findSourceProducts(source.id, input.product_ids, t);
 
@@ -93,10 +101,20 @@ export const copyProductsService = async (input: CopyProductsInput, requester: C
   if (copies.length > MAX_COPIES) {
     throw invalid('product_ids', `Sekali salin maksimal ${MAX_COPIES.toLocaleString('id-ID')} produk. Kurangi produk atau cabangnya.`);
   }
+  return { owner_id, source, branches, copies, categoryOf, results: summarizeProductCopies(branches, copies, products, hasCategory) };
+};
 
+/**
+ * Menyalin produk satu cabang ke cabang lain. Produk yang sudah ada di cabang tujuan dilewati, atau disamakan dengan
+ * asalnya bila update_existing. Stok dan status aktifnya tidak pernah ikut diubah, dan harganya hanya bila update_price,
+ * karena harga bisa berbeda tiap wilayah. Produk yang kategorinya belum ada di cabang tujuan dilewati.
+ */
+const copyProducts = (input: CopyProductsInput, requester: CopyActor): CopyWork => async (t, track) => {
+  const { owner_id, branches, copies, categoryOf, results } = await planProductCopies(input, requester, t);
   const created = copies.filter((copy) => !copy.target);
+  const onProgress = track(copies.length + copies.filter(hasNewPhoto).length);
   const skus = await reserveSkus(created, branches, owner_id, t);
-  const { photoOf, replacedIds } = await copyPhotos(copies, requester, t);
+  const { photoOf, replacedIds } = await copyPhotos(copies, requester, onProgress, t);
 
   const sharedFields = (copy: ProductCopy) => {
     const { unit, cost_price, sell_price, description } = copy.source;
@@ -107,18 +125,20 @@ export const copyProductsService = async (input: CopyProductsInput, requester: C
     };
   };
 
-  await bulkUpdateCopiedProducts(copies.filter((copy) => copy.target).map(sharedFields), input.update_price === true, t);
-  await bulkCreateProducts(
-    created.map((copy) => ({
-      ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock,
-      owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
-    })),
-    t
-  );
-  const results = summarizeProductCopies(branches, copies, products, hasCategory);
-  await notifyProductCopy(source, { owner_id, user_id: requester.user_id }, results, t);
+  const updatedRows = copies.filter((copy) => copy.target).map(sharedFields);
+  await saveInBatches(updatedRows, (rows) => bulkUpdateCopiedProducts(rows, input.update_price === true, t), onProgress);
+  const createdRows = created.map((copy) => ({
+    ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock,
+    owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
+  }));
+  await saveInBatches(createdRows, (rows) => bulkCreateProducts(rows, t), onProgress);
   // paling akhir, supaya file lama tidak hilang kalau penyimpanan di atas gagal
-  await deleteDocumentsService(replacedIds, requester.email, t);
+  return { results, cleanup: () => deleteDocumentsService(replacedIds, requester.email, t) };
+};
 
-  return results;
+/** Memeriksa isiannya selagi pengirimnya menunggu, lalu mencatat bahwa salinannya mulai berjalan */
+export const startProductCopyService = async (input: CopyProductsInput, requester: CopyActor, t: Transaction): Promise<StartedCopy> => {
+  const { owner_id, source, branches } = await planProductCopies(input, requester, t);
+  const job = await startCopyJob('PRODUCT', source, { owner_id, user_id: requester.user_id }, branches.length, t);
+  return { id: job.id, run: () => runCopyJob(job, copyProducts(input, requester)) };
 };

@@ -2,7 +2,8 @@ import type { Request, Response } from 'express';
 import { Op, type Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { createFlexParamService, bulkCreateFlexParamService, updateFlexParamService, deleteFlexParamService, visibleFlexParams } from './service';
-import { copyCategoriesService } from './copy-categories';
+import { startCategoryCopyService } from './copy-categories';
+import { sendStartedCopy } from '../copy-jobs/controller';
 import { findAllFlexParams, findVisibleFlexParam, findFlexParamsByType, findFlexParamsByHeaderId } from './repository';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError, NotFoundError, BadRequestError } from '../../utils/app-error';
@@ -106,18 +107,8 @@ export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<
   }
 };
 
-export const copyCategories = async (req: Request, res: Response): Promise<void> => {
-  const t = await sequelize.transaction();
-  try {
-    const result = await copyCategoriesService(req.body, req.user!, t);
-
-    await t.commit();
-    sendCreated(res, result, 'Kategori berhasil disalin');
-  } catch (err) {
-    await t.rollback();
-    handleError(err, res);
-  }
-};
+export const copyCategories = (req: Request, res: Response): Promise<void> =>
+  sendStartedCopy(res, 'Kategori', (t) => startCategoryCopyService(req.body, req.user!, t));
 
 export const getAllFlexParams = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
