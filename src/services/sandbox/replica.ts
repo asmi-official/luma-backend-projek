@@ -183,8 +183,9 @@ export const copyBusiness = async (context: SeedContext, source_owner_id: string
   await copyInventories(context, source, newBranch, newProduct);
 
   return {
-    branches: branchIds.map((id) => ({
+    branches: branchIds.map((id, index) => ({
       id,
+      tax_rate: Number(source.companies[index]!.tax_rate),
       products: products.filter((product) => product.company_id === id),
       promos: promos.filter((promo) => promo.company_id === id),
     })),

@@ -5,6 +5,7 @@ export interface CreateCompanyInput {
   phone?: string | null;
   open_time?: string | null;
   close_time?: string | null;
+  tax_rate?: string | number;
   user_id: string;
   header_id?: string;
   created_by: string;
@@ -42,6 +43,7 @@ export interface CreateCabangInput {
   phone: string;              // Nomor Telepon / WhatsApp
   open_time: string;          // Jam Operasional (Buka)
   close_time: string;         // Jam Operasional (Tutup)
+  tax_rate?: string | number; // Pajak di Kasir dalam persen, default 0
   manager?: CabangManagerInput | null;
 }
 
@@ -63,5 +65,6 @@ export interface UpdateCabangInput {
   phone?: string;
   open_time?: string;
   close_time?: string;
+  tax_rate?: string | number;
   manager?: UpdateCabangManagerInput | null;
 }

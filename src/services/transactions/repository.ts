@@ -21,6 +21,7 @@ const includeRelations = [
   { model: FlexParam, as: 'payment_method', attributes: ['id', 'value_param'], paranoid: false },
   { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
   { model: User, as: 'cashier', attributes: ['id', 'full_name'], paranoid: false },
+  { model: User, as: 'refunder', attributes: ['id', 'full_name'], paranoid: false },
 ];
 
 export const createTransaction = async (
@@ -135,3 +136,20 @@ export const reduceProductStock = async (transaction_id: string, updated_by: str
      FROM sold ORDER BY product_name`,
     { replacements: { transaction_id, updated_by }, type: QueryTypes.SELECT, transaction: t }
   );
+
+/** Mengembalikan stok semua produk dari transaksi yang dibatalkan */
+export const returnProductStock = async (transaction_id: string, updated_by: string, t: Transaction): Promise<void> => {
+  await sequelize.query(
+    `WITH returned AS (
+       SELECT i.product_id, i.quantity
+       FROM transaction_items i JOIN products p ON p.id = i.product_id
+       WHERE i.transaction_id = :transaction_id
+       ORDER BY p.id
+       FOR UPDATE OF p
+     )
+     UPDATE products p
+     SET stock = p.stock + returned.quantity, updated_by = :updated_by, updated_at = now()
+     FROM returned WHERE p.id = returned.product_id`,
+    { replacements: { transaction_id, updated_by }, type: QueryTypes.UPDATE, transaction: t }
+  );
+};

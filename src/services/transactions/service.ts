@@ -15,7 +15,9 @@ import {
   requireActivePaymentMethod,
   requireConnectedGateway,
 } from '../payment-methods/service';
-import { notifyPayment, notifySale } from '../notifications/events';
+import { holdRefundShift } from '../cashier-shifts/repository';
+import { holdOwnShift } from '../cashier-shifts/service';
+import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
 import { findActivePromos } from '../promos/repository';
 import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
 import { decrypt } from '../../utils/encryption';
@@ -32,6 +34,7 @@ import {
   lockTransaction,
   markPendingTransaction,
   reduceProductStock,
+  returnProductStock,
   searchCondition,
   summarizeTransactions,
   updateTransaction,
@@ -39,7 +42,7 @@ import {
 import type SalesTransaction from './model';
 import { assertPayableAmount, requestPayment } from './payment';
 import { getPromoPrice, getTotals } from './pricing';
-import { parseItems, parsePayment, type PaymentChoice } from './validation';
+import { assertEnoughCash, parseItems, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
 import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
 
 const LUMA_SOURCE = 'LUMA';
@@ -91,15 +94,15 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
 
   return sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
-    const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
+    const { id: company_id, tax_rate } = await resolveBranch(requester, owner_id, input.company_id, t);
     const paymentMethod = await requireActivePaymentMethod(owner_id, payment.method, t);
     const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [LUMA_SOURCE], t);
     if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
 
     const items = await prepareItems(quantities, owner_id, company_id, t);
-    const totals = getTotals(items);
+    const totals = getTotals(items, Number(tax_rate));
     if (totals.total !== input.total) {
-      throw new ConflictError('Harga atau promo baru saja berubah. Periksa totalnya lalu coba lagi.');
+      throw new ConflictError('Harga, promo, atau pajak baru saja berubah. Periksa totalnya lalu coba lagi.');
     }
 
     const data = {
@@ -107,6 +110,7 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
       source_id,
       payment_method_id: paymentMethod.id,
       ...totals,
+      shift_id: await holdOwnShift(input.shift_id, company_id, requester, t),
       company_id,
       owner_id,
       user_id: requester.user_id,
@@ -114,7 +118,9 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
       updated_by: requester.email,
     };
     if (payment.method === CASH_VALUE_PARAM) {
-      const transaction = await createTransaction({ ...data, status: 'paid', paid_at: new Date() }, items, t);
+      const { cash_received } = payment;
+      assertEnoughCash(cash_received, totals.total);
+      const transaction = await createTransaction({ ...data, cash_received, status: 'paid', paid_at: new Date() }, items, t);
       await notifySale(transaction, await reduceProductStock(transaction.id, requester.email, t), t);
       return { transaction: await findTransactionById(transaction.id, t) };
     }
@@ -191,17 +197,43 @@ const getAccount = async ({ owner_id, is_test }: Pick<SalesTransaction, 'owner_i
   return toAccount(gateway);
 };
 
-const findOwnTransaction = (id: string, requester: Requester) =>
-  sequelize.transaction(async (t) => {
-    assertUuid(id, 'id', 'Transaksi');
-    const owner_id = await resolveOwnerId(requester, t);
-    const transaction = await findTransactionById(id, t);
-    if (!transaction || transaction.owner_id !== owner_id) throw new NotFoundError(NOT_FOUND);
-    await assertBranchAccess(requester, transaction.company_id, t, NOT_FOUND);
-    return transaction;
-  });
+const readOwnTransaction = async (id: string, requester: Requester, t: Transaction) => {
+  assertUuid(id, 'id', 'Transaksi');
+  const owner_id = await resolveOwnerId(requester, t);
+  const transaction = await findTransactionById(id, t);
+  if (!transaction || transaction.owner_id !== owner_id) throw new NotFoundError(NOT_FOUND);
+  await assertBranchAccess(requester, transaction.company_id, t, NOT_FOUND);
+  return transaction;
+};
+
+const findOwnTransaction = (id: string, requester: Requester) => sequelize.transaction((t) => readOwnTransaction(id, requester, t));
 
 export const getTransactionByIdService = findOwnTransaction;
+
+/**
+ * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan dan stok produknya kembali.
+ * Uangnya dikembalikan kasir sendiri, juga untuk QRIS; Luma tidak menarik uang dari Midtrans.
+ */
+export const refundTransactionService = async (id: string, input: { reason?: unknown } | undefined, requester: Requester) => {
+  const reason = parseRefundReason(input?.reason);
+  return sequelize.transaction(async (t) => {
+    await readOwnTransaction(id, requester, t);
+    const transaction = (await lockTransaction(id, t))!;
+    if (transaction.status !== 'paid') throw new ConflictError('Hanya transaksi lunas yang bisa dibatalkan');
+
+    const refund_shift_id = await holdRefundShift(transaction.company_id, transaction.shift_id, requester.user_id, t);
+    await updateTransaction(
+      id,
+      { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, updated_by: requester.email },
+      t
+    );
+    // pembayaran tes tidak pernah memotong stok
+    if (!transaction.is_test) await returnProductStock(id, requester.email, t);
+    const refunded = (await findTransactionById(id, t))!;
+    if (!transaction.is_test) await notifyRefund(refunded, reason, t);
+    return refunded;
+  });
+};
 
 /** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR, nomor VA, atau tagihannya lebih dulu */
 export const checkPaymentService = async (id: string, requester: Requester, { cancel = false } = {}) => {

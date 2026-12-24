@@ -360,7 +360,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 | PUT | `/:id` | Bearer, Owner | Update |
 | DELETE | `/:id` | Bearer, Owner | Hapus (soft delete) |
 
-- Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk PPN. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
+- Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
 
 ### Dashboard — `/api/dashboard`
@@ -373,7 +373,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 | GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
 
 - `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
-- Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk PPN; laba dan angka produk sebelum PPN. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
+- Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk pajak; laba dan angka produk sebelum pajak. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
 - Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
 - `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
@@ -432,20 +432,38 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 
 | Method | URL | Keterangan |
 |--------|-----|-----------|
-| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`), untuk E-WALLET juga `ewallet` (`provider`, `pay_url`, `qr_url`, `expires_at`) |
+| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, cash_received, shift_id, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`), untuk E-WALLET juga `ewallet` (`provider`, `pay_url`, `qr_url`, `expires_at`) |
 | GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
 | GET | `/:id` | Detail |
 | POST | `/:id/check-payment` | Cocokkan QRIS, VA, atau e-wallet yang belum lunas dengan Midtrans |
 | POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
 | POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
+| POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason }`. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir` |
 
-- Harga, promo, PPN, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
+- Pajak = `tax_rate` cabangnya (persen, default 0), diatur Owner lewat `PUT /api/cabangs/:id`. Tarifnya disalin ke transaksi, jadi struk lama tidak berubah
+- `cash_received` khusus TUNAI dan boleh kosong; kalau diisi harus bulat dan tidak kurang dari `total`. Kembalian = `cash_received` - `total`
+- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis
+- Harga, promo, pajak, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
 - Tunai langsung `paid`. QRIS, VA, dan e-wallet `pending` sejak dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan pembayaran jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
 - Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
 - `bank` khusus VA: `bca` (minimal Rp10.000), `bni`, `bri`, `mandiri`, `permata`, `cimb`. Nomornya berlaku 1 jam. Mandiri memakai Bill Payment, jadi pelanggan juga mengisi `biller_code`. Baris flex_params-nya boleh bernama `VA` atau `Virtual Account`
 - `ewallet` khusus E-WALLET: `gopay`, `shopeepay`, `ovo`. `pay_url` membuka aplikasinya di HP pelanggan; GoPay juga memberi `qr_url`. OVO wajib mengirim `phone`, tagihannya muncul di aplikasi OVO dan hanya berlaku 65 detik. DANA belum bisa: Midtrans hanya menyediakannya lewat Snap atau BI-SNAP
 - `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
 - Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration
+
+### Buka & Tutup Kasir — `/api/cashier-shifts`
+
+| Method | URL | Menu | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/current?company_id=` | Kasir | Shift milik sendiri yang masih buka, atau `null`. Sengaja tanpa hitungan laci |
+| POST | `/` | Kasir | Buka kasir `{ company_id, opening_cash }`. Satu kasir satu shift yang buka per cabang (409) |
+| POST | `/:id/close` | Kasir (milik sendiri) atau Riwayat Transaksi | Tutup kasir `{ closing_cash, note }`. Balasannya laporan selisih |
+| GET | `/` | Riwayat Transaksi | Daftar shift beserta laporannya, `company_id` + pagination |
+
+- `expected_cash` = modal + `cash_sales` - `cash_refunds`; `difference` = uang yang dihitung - `expected_cash` (negatif = kurang). QRIS hanya sebagai keterangan di `non_cash_sales`
+- Layar Kasir mengirim `shift_id` saat menjual. Transaksi tanpa `shift_id` (mis. dari API integrasi) tidak masuk hitungan laci
+- Uang transaksi yang dibatalkan keluar dari shift asalnya kalau masih buka, lalu shift yang membatalkan, lalu shift yang terakhir dibuka di cabang itu
+- Tidak bisa dibuka dengan x-api-key
 
 ### Products — `/api/products`
 | Method | URL | Auth | Keterangan |
@@ -461,7 +479,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
-- `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum PPN. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
+- `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum pajak. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
 
 ### Inventory — `/api/inventories`
 | Method | URL | Auth | Keterangan |
@@ -546,6 +564,8 @@ Semua jenis ada di satu tabel `notifications` dan dibedakan lewat `type`:
 |---|---|---|---|
 | `PAYMENT_SUCCESS` | Pembayaran lewat Midtrans lunas (Tunai tidak) | Riwayat Transaksi | transaksi |
 | `PAYMENT_STOCK_SHORT` | Pembayaran lunas tetapi stoknya kurang | Riwayat Transaksi | transaksi |
+| `TRANSACTION_REFUNDED` | Transaksi lunas dibatalkan | Riwayat Transaksi | transaksi |
+| `SHIFT_DIFFERENCE` | Uang di laci tidak cocok saat kasir ditutup | Riwayat Transaksi | shift kasir |
 | `STOCK_LOW`, `STOCK_EMPTY` | Penjualan membuat stok menjadi 10 atau kurang, atau habis | Produk | produk |
 | `PROMO_ENDING` | Promo berakhir besok | Event Promo | promo |
 | `CONTENT_PUBLISHED`, `CONTENT_FAILED` | Tayang otomatis berhasil, atau gagal dan dilewati | Jadwal Tayang | tayang |

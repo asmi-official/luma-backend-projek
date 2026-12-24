@@ -9,7 +9,7 @@ const MAX_QUANTITY = 100_000;
 
 /** Cara bayar yang dipilih, dengan isian yang dibutuhkan tiap metode */
 export type PaymentChoice =
-  | { method: typeof CASH_VALUE_PARAM }
+  | { method: typeof CASH_VALUE_PARAM; cash_received: number | null }
   | { method: typeof QRIS_VALUE_PARAM }
   | { method: typeof VA_VALUE_PARAM; bank: VaBank }
   | { method: typeof EWALLET_VALUE_PARAM; ewallet: Ewallet; phone: string | null };
@@ -19,6 +19,31 @@ const parsePhone = (value: unknown): string => {
   const phone = typeof value === 'string' ? value.replace(/[\s-]/g, '').replace(/^\+?62/, '0') : '';
   if (!/^08\d{7,11}$/.test(phone)) throw invalid('phone', 'Nomor HP yang terdaftar di OVO wajib diisi, mis. 081234567890');
   return phone;
+};
+
+// batas aman NUMERIC(14,2)
+const MAX_CASH = 999_999_999_999;
+const MAX_REASON = 200;
+
+const parseCashReceived = (value: unknown): number | null => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_CASH) {
+    throw invalid('cash_received', 'Uang diterima harus angka bulat');
+  }
+  return value;
+};
+
+export const assertEnoughCash = (cash_received: number | null, total: number): void => {
+  if (cash_received !== null && cash_received < total) {
+    throw invalid('cash_received', `Uang diterima kurang Rp${(total - cash_received).toLocaleString('id-ID')}`);
+  }
+};
+
+export const parseRefundReason = (value: unknown): string => {
+  const reason = typeof value === 'string' ? value.trim() : '';
+  if (!reason) throw invalid('reason', 'Alasan pembatalan wajib diisi');
+  if (reason.length > MAX_REASON) throw invalid('reason', `Alasan maksimal ${MAX_REASON} karakter`);
+  return reason;
 };
 
 /** Jumlah tiap produk, per id produk */
@@ -42,6 +67,7 @@ export const parsePayment = (input: CreateTransactionInput): PaymentChoice => {
   const method = typeof input?.payment_method === 'string' ? input.payment_method.trim().toUpperCase() : '';
   switch (method) {
     case CASH_VALUE_PARAM:
+      return { method, cash_received: parseCashReceived(input.cash_received) };
     case QRIS_VALUE_PARAM:
       return { method };
     case VA_VALUE_PARAM:

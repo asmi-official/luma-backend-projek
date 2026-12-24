@@ -30,6 +30,7 @@ import {
 } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
+import { parseTaxRate } from './tax';
 import { CompanyCreationAttributes } from './model';
 import {
   CreateCompanyInput,
@@ -73,7 +74,8 @@ export const createCompanyService = async (
   const owner_id = await findOwnerId(requester, t);
   const company_code = await generateCompanyCode(t);
 
-  return createCompany({ ...input, owner_id, company_code } as CompanyCreationAttributes, t);
+  const tax_rate = parseTaxRate(input.tax_rate ?? 0);
+  return createCompany({ ...input, tax_rate, owner_id, company_code } as CompanyCreationAttributes, t);
 };
 
 export const getAllCompaniesService = async (
@@ -251,6 +253,7 @@ export const createCabangService = async (
       phone: input.phone.trim(),
       open_time: normalizeTime(input.open_time, 'open_time'),
       close_time: normalizeTime(input.close_time, 'close_time'),
+      tax_rate: parseTaxRate(input.tax_rate ?? 0),
       user_id: requester.user_id,
       owner_id,
       header_id: pusat.id,
@@ -428,6 +431,7 @@ export const updateCabangService = async (
       ...(input.phone !== undefined && { phone: input.phone }),
       ...(input.open_time !== undefined && { open_time: normalizeTime(input.open_time, 'open_time') }),
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
+      ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
       updated_by: requester.email,
     },
     t
