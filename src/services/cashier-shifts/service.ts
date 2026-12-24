@@ -87,6 +87,14 @@ export const closeShiftService = async (id: string, input: CloseShiftInput | und
   return report!;
 };
 
+export const getShiftService = async (id: string, requester: AccessRequester, t: Transaction) => {
+  const shift = await findShiftById(assertUuid(id, 'id', 'Shift'), t);
+  if (!shift || shift.owner_id !== (await resolveOwnerId(requester, t))) throw new NotFoundError(NOT_FOUND);
+  await assertBranchAccess(requester, shift.company_id, t, NOT_FOUND);
+  const [report] = await withReport([shift], t);
+  return report!;
+};
+
 export const getShiftsService = async (company_id: string | undefined, requester: AccessRequester, page: number, limit: number, t: Transaction) => {
   const conditions = [await branchCondition(requester, 'company_id', t), ...(company_id ? [{ company_id: assertUuid(company_id, 'company_id', 'Cabang') }] : [])];
   const { rows, count } = await findShifts({ owner_id: await resolveOwnerId(requester, t), [Op.and]: conditions }, page, limit, t);

@@ -477,6 +477,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/` | Kasir | Buka kasir `{ company_id, opening_cash }`. Satu kasir satu shift yang buka per cabang (409) |
 | POST | `/:id/close` | Kasir (milik sendiri) atau Riwayat Transaksi | Tutup kasir `{ closing_cash, note }`. Balasannya laporan selisih |
 | GET | `/` | Riwayat Transaksi | Daftar shift beserta laporannya, `company_id` + pagination |
+| GET | `/:id` | Riwayat Transaksi | Satu shift beserta laporannya |
 
 - `expected_cash` = modal + `cash_sales` - `cash_refunds`; `difference` = uang yang dihitung - `expected_cash` (negatif = kurang). QRIS hanya sebagai keterangan di `non_cash_sales`
 - Layar Kasir mengirim `shift_id` saat menjual. Transaksi tanpa `shift_id` (mis. dari API integrasi) tidak masuk hitungan laci
@@ -607,7 +608,7 @@ Semua jenis ada di satu tabel `notifications` dan dibedakan lewat `type`:
 | `PRODUCT_COPY_FAILED`, `CATEGORY_COPY_FAILED` | Salinannya dibatalkan seluruhnya, alasannya di `message` | Produk atau Kategori | cabang asal |
 | `PROMO_ENDING` | Promo berakhir besok | Event Promo | promo |
 | `CONTENT_PUBLISHED`, `CONTENT_FAILED` | Tayang otomatis berhasil, atau gagal dan dilewati | Jadwal Tayang | tayang |
-| `FEEDBACK_STATUS` | Status laporan diubah tim Luma, hanya untuk pelapornya | Bantuan & Feedback | riwayat status |
+| `FEEDBACK_STATUS` | Status laporan diubah tim Luma, hanya untuk pelapornya | Bantuan & Feedback | riwayat status; laporannya di `details.feedback_id` |
 
 - Owner melihat semuanya; karyawan hanya dari menu dan cabang yang boleh dibukanya
 - Jenis baru: tambah `type` di `model.ts` dan fungsi pengirimnya di `events.ts`, tanpa tabel baru
