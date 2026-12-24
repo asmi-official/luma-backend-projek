@@ -22,6 +22,8 @@ const AI_PORT = 4998;
 let lastChat: any;
 const chats: any[] = [];
 let aiAnswer = 'Jawaban AI';
+/** Diisi = chat ditolak dengan error ini */
+let aiFailure: { status: number; message: string } | null = null;
 const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 const fakeMiddleware = http.createServer(async (req, res) => {
@@ -34,6 +36,9 @@ const fakeMiddleware = http.createServer(async (req, res) => {
     if (isChatAI(body)) lastChat = body;
   }
   const isChat = req.url === '/v1/chat/completions';
+  if (isChat && aiFailure) {
+    return void res.writeHead(aiFailure.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: aiFailure.message } }));
+  }
   const data: Record<string, unknown> = {
     '/api/auth/register': { data: { access_token: 'token' } },
     '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
@@ -781,10 +786,12 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 22000, items: [{ product_id: nasi, quantity: 2 }] })).status, 201);
     const jawabanBiasa = aiAnswer;
     try {
-      aiAnswer = 'Maaf, saya tidak bisa.';
-      assert.equal((await insight()).status, 'failed');
-      assert.equal((await insight()).status, 'failed');
+      aiFailure = { status: 429, message: 'Too many requests' };
+      const limit = { status: 'failed', message: 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.', code: 'ai_limit' };
+      assert.deepEqual(await insight(), limit);
+      assert.deepEqual(await insight(), limit);
       assert.equal(ditulis(), sebelum + 1, 'kegagalan tidak memanggil AI terus');
+      aiFailure = null;
 
       aiAnswer = '```json\n{"headline":"Penjualan **mulai** jalan","summary":"Nasi terjual **2**.","recommendations":[{"topic":"aneh","title":"Jaga stok","body":"Sisa 48."},{"title":""}]}\n```';
       const hasil = await insight('&retry=true');
@@ -813,6 +820,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
         { id: 'bundling', subject: 'Nasi|Teh', suggestion: saran.suggestion, reason: saran.reason, steps: ['Hitung modalnya', 'Buat promonya'] },
       ]);
     } finally {
+      aiFailure = null;
       aiAnswer = jawabanBiasa;
     }
   });
@@ -1546,6 +1554,25 @@ describe('Chat AI', () => {
     aiAnswer = '';
     const failed = await ask(token, { content: 'Lagi' }).finally(() => (aiAnswer = 'Jawaban AI'));
     assert.deepEqual([failed.status, failed.body.message], [502, 'AI tidak mengembalikan jawaban']);
+  });
+
+  it('AI yang limit atau gangguan dijelaskan tanpa pesan teknis penyedianya', async () => {
+    const { token } = await register('ChatLimit');
+    const cases = [
+      { status: 400, message: '[429]: You exceeded your current quota', expected: [429, 'ai_limit', 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.'] },
+      { status: 503, message: 'overloaded', expected: [502, 'ai_unavailable', 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.'] },
+      { status: 400, message: 'maximum context length', expected: [400, undefined, 'AI: maximum context length'] },
+    ];
+    try {
+      for (const { expected, ...failure } of cases) {
+        aiFailure = failure;
+        const { status, body } = await ask(token, { content: 'Omzet?' });
+        assert.deepEqual([status, body.code, body.message], expected);
+      }
+    } finally {
+      aiFailure = null;
+    }
+    assert.equal((await api(token)('GET', '/ai-analyst/chats')).body.meta.total, 0, 'yang gagal tidak masuk riwayat');
   });
 
   it('melanjutkan obrolan dari server, dengan lampiran lama yang dikirim ulang', async () => {

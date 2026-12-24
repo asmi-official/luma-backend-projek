@@ -1,6 +1,7 @@
 import axios, { AxiosError, type Method } from 'axios';
 import jwt from 'jsonwebtoken';
 import { AppError, BadRequestError, InternalServerError } from '../utils/app-error';
+import { AIError, toAIError } from './ai-error';
 
 /**
  * Client ke Middleware AI (skill, MCP, akun AI Gemini, gambar & video).
@@ -231,19 +232,37 @@ interface OpenAIErrorBody {
   message?: string;
 }
 
+const generationMessage = ({ status, data }: NonNullable<AxiosError<OpenAIErrorBody>['response']>): string => {
+  const body = data && typeof data === 'object' ? data : {};
+  return (typeof body.error === 'string' ? body.error : body.error?.message) ?? body.message ?? `AI menolak permintaan (HTTP ${status})`;
+};
+
 const toGenerationError = (err: AxiosError<OpenAIErrorBody>): AppError => {
   if (err.response) {
-    const { status, data } = err.response;
+    const { status } = err.response;
     if (status === 401) return toAppError(err as unknown as AxiosError<MiddlewareResponse<unknown>>);
-    const body = data && typeof data === 'object' ? data : {};
-    const message = (typeof body.error === 'string' ? body.error : body.error?.message) ?? body.message ?? `AI menolak permintaan (HTTP ${status})`;
-    return new AppError(`AI: ${message}`, status >= 500 ? 502 : 400);
+    return new AppError(`AI: ${generationMessage(err.response)}`, status >= 500 ? 502 : 400);
   }
   if (err.code === 'ECONNABORTED') return new AppError('AI tidak merespons dalam batas waktu, silakan coba lagi', 504);
   return new AppError('Tidak dapat terhubung ke middleware AI, pastikan servernya berjalan', 502);
 };
 
-const generationRequest = async <T>(auth: { apiKey: string }, method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>, timeout = generationTimeout()) => {
+// chat gagal karena limit atau gangguan: pesannya dibuat mudah dimengerti owner. Gambar dan video tetap memakai
+// pesan middleware, karena isinya sudah menjelaskan akun atau model mana yang bermasalah
+const toChatError = (err: AxiosError<OpenAIErrorBody>): AppError => {
+  if (err.response?.status === 401) return toGenerationError(err);
+  return toAIError(err, err.response ? generationMessage(err.response) : err.message) ?? toGenerationError(err);
+};
+
+const generationRequest = async <T>(
+  auth: { apiKey: string },
+  method: Method,
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+  timeout = generationTimeout(),
+  toError = toGenerationError
+) => {
   const router = routerConfig();
   try {
     const { data } = await axios.request<T>({
@@ -263,7 +282,7 @@ const generationRequest = async <T>(auth: { apiKey: string }, method: Method, pa
     });
     return data;
   } catch (err) {
-    throw toGenerationError(err as AxiosError<OpenAIErrorBody>);
+    throw toError(err as AxiosError<OpenAIErrorBody>);
   }
 };
 
@@ -347,10 +366,11 @@ export const chatCompletion = async (
       ...(options.conversationId && { 'X-Conversation-Id': options.conversationId }),
       ...lumaContextHeaders(options.context),
     },
-    options.timeoutMs
+    options.timeoutMs,
+    toChatError
   );
   const text = data.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new AppError('AI tidak mengembalikan jawaban', 502);
+  if (!text) throw new AIError('ai_unavailable', 'AI tidak mengembalikan jawaban');
   return text;
 };
 
