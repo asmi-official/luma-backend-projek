@@ -1,3 +1,4 @@
+import { wibDate } from '../../utils/time';
 import type { MarketingScheduleAttributes } from './model';
 
 /**
@@ -6,16 +7,12 @@ import type { MarketingScheduleAttributes } from './model';
  */
 
 export const SCHEDULE_UTC_OFFSET = '+07:00';
-const OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // batas pencarian tayang berikutnya (jadwal mingguan selalu ketemu jauh sebelum ini)
 const MAX_LOOKAHEAD_DAYS = 400;
 
 export type ScheduleTiming = Pick<MarketingScheduleAttributes, 'repeat_type' | 'days_of_week' | 'publish_times' | 'start_date' | 'end_date'>;
-
-/** tanggal WIB (YYYY-MM-DD) dari sebuah waktu */
-export const wibDate = (at: Date): string => new Date(at.getTime() + OFFSET_MS).toISOString().slice(0, 10);
 
 const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 

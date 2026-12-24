@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { Sequelize } from 'sequelize';
 import { assertTestDatabase } from './test-database';
+import { wibDate } from '../src/utils/time';
 
 const PORT = 4999;
 const URL = `http://127.0.0.1:${PORT}`;
@@ -458,7 +459,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   it('Tunai tersimpan lunas dengan harga dari server, dan stoknya berkurang', async () => {
     const { owner, pusat, cabang, role, karyawan, kasir, produk, metode, stok } = await setupKasir('Tunai');
     const [nasi, teh] = [await produk('Nasi Goreng', 20000, 5), await produk('Es Teh', 5000, 9)];
-    const today = new Date().toISOString().slice(0, 10);
+    const today = wibDate(new Date());
     const promo = await owner('POST', '/promos', {
       name: 'Hemat', discount_type: 'percentage', discount_value: 20, start_date: today, end_date: '2099-01-01', status: 'Aktif',
       company_id: pusat, products: [{ id: nasi }],

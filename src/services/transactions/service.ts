@@ -19,6 +19,7 @@ import { BadRequestError, ConflictError, InternalServerError, NotFoundError } fr
 import { decrypt } from '../../utils/encryption';
 import { getPublicBaseUrl } from '../../utils/public-url';
 import { assertUuid } from '../../utils/quantity';
+import { wibDate } from '../../utils/time';
 import {
   createTransaction,
   findAllTransactions,
@@ -43,7 +44,7 @@ const NOT_FOUND = 'Transaksi tidak ditemukan';
 
 // untuk QRIS nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
 const createTransactionNo = (): string => {
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }).replace(/-/g, '');
+  const day = wibDate(new Date()).replace(/-/g, '');
   return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
 };
 

@@ -28,14 +28,14 @@ import {
 import type { PromoStatus } from "./model";
 import { CreatePromoInput, UpdatePromoInput } from "./types";
 import { assertDiscount, assertHasProducts, assertPeriod, assertStartNotPast } from "./validation";
-import { normalizeTime } from "../../utils/time";
+import { normalizeTime, wibDate, wibTime } from "../../utils/time";
 
 // status default dihitung dari periode promo kalau client tidak menentukan sendiri
 const resolveStatusFromPeriod = (
   start_date: string,
   end_date: string,
 ): PromoStatus => {
-  const today = new Date().toISOString().split("T")[0] as string;
+  const today = wibDate(new Date());
 
   if (end_date < today) return "Selesai";
   if (start_date > today) return "Terjadwal";
@@ -325,8 +325,8 @@ export const syncPromoStatusService = async (
   t?: Transaction,
 ): Promise<SyncPromoStatusResult> => {
   const now = new Date();
-  const today = now.toISOString().split('T')[0] as string;
-  const currentTime = now.toTimeString().slice(0, 8); // 'HH:mm:ss' waktu lokal server
+  const today = wibDate(now);
+  const currentTime = wibTime(now);
 
   // promo yang tanggal DAN jamnya sedang berjalan.
   // promo tanpa jam otomatis lolos filter waktu (berlaku sepanjang hari)

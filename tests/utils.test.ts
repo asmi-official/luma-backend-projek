@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { Op } from 'sequelize';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
+import { wibDate, wibTime } from '../src/utils/time';
+import { assertStartNotPast } from '../src/services/promos/validation';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -15,6 +17,20 @@ import {
   parseFilterQuery,
   parseSortQuery,
 } from '../src/utils/query-filter';
+
+describe('tanggal WIB', () => {
+  it('berganti hari pukul 00.00 WIB, bukan 07.00', () => {
+    assert.equal(wibDate(new Date('2026-12-24T16:59:59Z')), '2026-12-24');
+    assert.equal(wibDate(new Date('2026-12-24T17:00:00Z')), '2026-12-25');
+    assert.equal(wibTime(new Date('2026-12-24T17:00:00Z')), '00:00:00');
+  });
+
+  it('promo tidak bisa dimulai kemarin walau di UTC masih kemarin', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-24T18:00:00Z') }); // 25 Des pukul 01.00 WIB
+    assert.throws(() => assertStartNotPast('2026-12-24'), BadRequestError);
+    assert.doesNotThrow(() => assertStartNotPast('2026-12-25'));
+  });
+});
 
 describe('enkripsi credential', () => {
   const original = process.env.ENCRYPTION_KEY;

@@ -1,4 +1,5 @@
 import { invalid } from '../../utils/app-error';
+import { wibDate } from '../../utils/time';
 import type { CreatePromoInput, PromoProductInput, UpdatePromoInput } from './types';
 
 // pesan isian discount_value untuk tiap tipe diskon.
@@ -40,7 +41,7 @@ export const assertDiscount = (input: CreatePromoInput | UpdatePromoInput, isCre
 // tanggal dibandingkan sebagai string: format 'YYYY-MM-DD' sudah urut
 // secara leksikografis, jadi tidak perlu Date yang rawan geser timezone
 export const assertStartNotPast = (start_date: string): void => {
-  const today = new Date().toISOString().split('T')[0] as string;
+  const today = wibDate(new Date());
   if (start_date < today) throw invalid('start_date', 'Tanggal mulai tidak boleh sebelum hari ini');
 };
 
