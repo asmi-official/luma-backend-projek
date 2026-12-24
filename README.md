@@ -60,6 +60,7 @@ luma-backend-projek/
 │   │   └── query-filter.ts             # Parser filter/sort dari query string
 │   └── services/
 │       ├── users/                      # Register, login, profil, karyawan
+│       ├── password-resets/            # Lupa password: kode OTP lewat email
 │       ├── documents/                  # Upload file (tableName: files)
 │       ├── flex-params/                # Master data: kategori, menu, role, metode bayar
 │       ├── company/                    # Perusahaan + company_code (kode nomor dokumen)
@@ -131,6 +132,10 @@ NODE_ENV=development
 # generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ENCRYPTION_KEY=
 
+
+# Email pengirim kode Lupa Password (Gmail)
+SMTP_USER=                                  # alamat Gmail
+SMTP_PASSWORD=                              # Sandi aplikasi Google, bukan password akunnya
 
 # Luma AI (Middleware AI)
 MIDDLEWARE_BASE_URL=http://localhost:4100   # tanpa /v1 atau /api
@@ -295,6 +300,15 @@ Access token berlaku 15 menit. Kalau expired, pakai refresh token untuk mendapat
 | POST | `/` | Bearer | Tambah karyawan |
 | GET | `/:id` | Bearer | Detail karyawan |
 | DELETE | `/:id` | Bearer | Hapus karyawan |
+
+### Lupa password — `/api/password-resets`
+| Method | URL | Auth | Body | Keterangan |
+|--------|-----|------|------|-----------|
+| POST | `/` | - | `email` | Kirim kode 6 angka ke email. Berlaku 10 menit, jeda 60 detik, maksimal 10 kode per 24 jam (429 + `Retry-After`) |
+| POST | `/verify` | - | `email`, `code` | Cek kode tanpa memakainya. Setelah 5 kali salah harus minta kode baru |
+| POST | `/confirm` | - | `email`, `code`, `password` | Ganti password. Kodenya hangus dan refresh token lama ditolak |
+
+Kode disimpan sebagai hash di `password_resets`. Email dikirim `src/clients/mail.ts` lewat SMTP; tanpa `SMTP_USER` dan `SMTP_PASSWORD` balasannya 503. Tampilan emailnya di `src/services/password-resets/email.ts`. Di server, keduanya diisi dari secret GitHub (lihat `deploy/README.md`).
 
 ### Documents — `/api/documents`
 | Method | URL | Auth | Keterangan |

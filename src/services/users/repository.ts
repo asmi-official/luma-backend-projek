@@ -34,12 +34,18 @@ export const findCabangManager = async (company_id: string, t?: Transaction) => 
   });
 };
 
+/** Permintaan lain untuk user yang sama menunggu sampai transaksi ini selesai */
+export const lockUser = async (id: string, t: Transaction) => {
+  await User.findByPk(id, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
+};
+
 export const createUser = async (data: UserCreationAttributes, t?: Transaction) => {
   return User.create(data, { transaction: t });
 };
 
 export const updateUser = async (id: string, data: Partial<UserCreationAttributes>, t?: Transaction) => {
-  return User.update(data, { where: { id }, transaction: t });
+  const changes = data.password ? { ...data, password_changed_at: new Date() } : data;
+  return User.update(changes, { where: { id }, transaction: t });
 };
 
 export const deleteUser = async (id: string, t?: Transaction) => {

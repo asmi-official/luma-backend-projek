@@ -1,5 +1,6 @@
 import { Router } from "express";
 import userRoute from "../services/users/route";
+import passwordResetRoute from "../services/password-resets/route";
 import documentRoute from "../services/documents/route";
 import flexParamRoute from "../services/flex-params/route";
 import companyRoute from "../services/company/router";
@@ -33,6 +34,7 @@ import marketingPublicationRoute from "../services/marketing-publications/router
 const router = Router();
 
 router.use("/users", userRoute);
+router.use("/password-resets", passwordResetRoute);
 router.use("/documents", documentRoute);
 router.use("/flex-params", flexParamRoute);
 router.use("/companies", companyRoute);
