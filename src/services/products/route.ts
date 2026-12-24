@@ -3,6 +3,7 @@ import {
   createProduct,
   getAllProducts,
   getProductById,
+  getProductSalesAnalytics,
   updateProduct,
   deleteProduct,
 } from './controller';
@@ -19,6 +20,8 @@ const productMenu = requireMenu({ read: 'any', write: ['Produk'] });
 router.post('/', productMenu, upload.single('photo'), createProduct);
 router.get('/', getAllProducts);
 router.get('/:id', getProductById);
+// angka penjualan, jadi tidak ikut terbuka seperti daftar produk
+router.get('/:id/sales-analytics', requireMenu({ write: ['Produk'] }), getProductSalesAnalytics);
 router.put('/:id', productMenu, upload.single('photo'), updateProduct);
 router.delete('/:id', productMenu, deleteProduct);
 

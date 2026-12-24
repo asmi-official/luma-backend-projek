@@ -455,6 +455,12 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
   });
 
+  // untuk data yang tidak bisa dibuat lewat API
+  const openDatabase = () => {
+    const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
+    return new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
+  };
+
   // usaha dengan Kasir yang siap dipakai: Tunai aktif dan satu produk
   const setupKasir = async (name: string) => {
     const usaha = await setup(name);
@@ -541,6 +547,49 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const hasil = await Promise.all([beli(), beli(), beli()]);
     assert.deepEqual(hasil.map((res) => res.status).sort(), [201, 409, 409]);
     assert.equal(await stok(nasi), 0);
+  });
+
+  it('analitik produk membandingkan 30 hari terakhir dengan 30 hari sebelumnya', async () => {
+    const { owner, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Analitik');
+    await (await metode('TUNAI'))(true);
+    const [nasi, teh, roti] = [await produk('Nasi', 10000, 99), await produk('Teh', 5000, 99), await produk('Roti', 5000, 9)];
+    const db = openDatabase();
+    const jual = async (product_id: string, quantity: number, total: number, daysAgo: number, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: [{ product_id, quantity }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      await db.query(
+        `UPDATE transactions SET status = :status, created_at = now() - :daysAgo * INTERVAL '1 day', paid_at = now() - :daysAgo * INTERVAL '1 day' WHERE id = :id`,
+        { replacements: { status, daysAgo, id: res.body.data.transaction.id } },
+      );
+    };
+    await jual(nasi, 3, 33000, 0);
+    await jual(nasi, 3, 33000, 29);
+    await jual(nasi, 4, 44000, 30);
+    await jual(nasi, 5, 55000, 60); // sebelum kedua periode
+    await jual(nasi, 7, 77000, 1, 'cancelled');
+    await jual(teh, 8, 44000, 2);
+    await db.close();
+
+    const analitik = async (id: string, call = owner) => call('GET', `/products/${id}/sales-analytics`);
+    const { status, body } = await analitik(nasi);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { average_per_weekday, ...angka } = body.data;
+    assert.deepEqual(angka, {
+      days: 30, sold: 6, sold_growth_percent: 50, revenue: 60000, revenue_growth_percent: 50, category: 'Makanan', category_rank: 2,
+    });
+    assert.equal(average_per_weekday.length, 7);
+    const hariIni = (new Date(`${wibDate(new Date())}T00:00:00Z`).getUTCDay() + 6) % 7;
+    assert.ok(average_per_weekday[hariIni] > 0);
+    assert.equal(average_per_weekday.filter((rata: number) => rata > 0).length, 2, 'hari ini dan 29 hari lalu');
+
+    assert.deepEqual([(await analitik(teh)).body.data.category_rank, (await analitik(teh)).body.data.sold_growth_percent], [1, null]);
+    const kosong = (await analitik(roti)).body.data;
+    assert.deepEqual([kosong.sold, kosong.revenue, kosong.category_rank], [0, 0, null]);
+
+    // angka penjualan butuh menu Produk dan akses ke cabangnya
+    assert.equal((await analitik(nasi, kasir)).status, 403);
+    const cabangLain = await karyawan(await role('Produk', ['Produk']), await cabang('B'));
+    assert.equal((await analitik(nasi, cabangLain.call)).status, 404);
   });
 
   it('riwayat bisa dicari dan disaring, dan mengikuti cabang serta usahanya', async () => {
@@ -953,8 +1002,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     };
     const platform = (await created('/flex-params', { type_param: 'SOCIAL_PLATFORMS', value_param: 'Platform Tes' })).id;
     // ukuran konten adalah master global, tidak bisa dibuat lewat API
-    const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
-    const db = new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
+    const db = openDatabase();
     await db.query(`INSERT INTO flex_params (id, type_param, value_param, user_id, level, active, created_by, updated_by, created_at, updated_at)
       VALUES (gen_random_uuid(), 'CONTENT_FORMATS', '1080x1350', gen_random_uuid(), 1, true, 'tes', 'tes', now(), now())`);
     await db.close();
