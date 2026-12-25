@@ -33,9 +33,9 @@ const aiAccounts: any[] = [];
 const aiAccountCalls: any[] = [];
 const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
-// Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan gambar ke-N bisa dibuat gagal
+// Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan satu rancangan bisa dibuat gagal sekali
 const imageRequests: any[] = [];
-let failImageNumber = 0;
+let failImagePrompt: string | null = null;
 const marketingAnswer = (chat: any): string | null => {
   const system = String(chat.messages[0].content);
   if (/^You are an art director/.test(system)) {
@@ -76,7 +76,8 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   }
   if (req.url?.startsWith('/v1/images/')) {
     imageRequests.push({ url: req.url, ...body });
-    if (imageRequests.length === failImageNumber) {
+    if (failImagePrompt && String(body.prompt).startsWith(failImagePrompt)) {
+      failImagePrompt = null;
       return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
     }
     const image = await paint(1024, 1280);
@@ -2116,8 +2117,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const input = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips', prompt: 'Tips kasir', media_type: 'carousel' };
     assert.equal((await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 9 })).status, 400);
 
-    imageRequests.length = 0;
-    failImageNumber = 2;
+    failImagePrompt = 'Rancangan 2';
     const dibuat = await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 3 });
     assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
     const { id } = dibuat.body.data[0];
@@ -2140,7 +2140,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(jadi.slides[0].url, gagal.slides[0].url);
     assert.ok(jadi.slides.every((row: any) => row.url) && jadi.result_url && jadi.caption);
     // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
-    assert.deepEqual(imageRequests.map(({ url }) => url), ['/v1/images/generations', ...Array(3).fill('/v1/images/edits')]);
+    // konten dari tes lain bisa ikut dibuat di antrean yang sama
+    const slideRequests = imageRequests.filter(({ prompt }) => String(prompt).startsWith('Rancangan '));
+    assert.deepEqual(slideRequests.map(({ url }) => url), ['/v1/images/generations', ...Array(3).fill('/v1/images/edits')]);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {
