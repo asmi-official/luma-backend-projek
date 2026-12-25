@@ -55,6 +55,7 @@ export const writeCaption = async (auth: MiddlewareAuth, context: GenerationCont
     brief.target_audience && `Target pembeli: ${brief.target_audience}.`,
     brief.notes && `Catatan brand (wajib diikuti untuk caption, termasuk klaim yang boleh, kata terlarang, dan yang wajib disebut): ${brief.notes}`,
     `Permintaan bisnis: ${content.prompt}`,
+    'Jangan mengarang harga, diskon, tanggal, atau klaim yang tidak disebut di brief atau permintaan.',
     // hashtag wajib dari brief selalu ikut; AI menambah sendiri yang relevan dengan isi konten
     brief.hashtags.length > 0
       ? `Akhiri dengan hashtag ini, lalu tambahkan 2-4 hashtag lain yang relevan dengan isi konten: ${brief.hashtags.join(' ')}`
