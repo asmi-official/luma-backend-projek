@@ -11,7 +11,7 @@ import path from 'node:path';
 import { Sequelize } from 'sequelize';
 import sharp from 'sharp';
 import { assertTestDatabase } from './test-database';
-import { decrypt } from '../src/utils/encryption';
+import { decrypt, encrypt } from '../src/utils/encryption';
 import { wibDate } from '../src/utils/time';
 
 const PORT = 4999;
@@ -215,7 +215,27 @@ const fakeSmtp = net.createServer((socket) => {
   });
 });
 
+// pengganti Graph API Meta: satu akun Instagram dengan 200 pengikut
+const META_PORT = 4994;
+const metaRequests: string[] = [];
+const fakeMeta = http.createServer((req, res) => {
+  const { pathname, searchParams } = new globalThis.URL(req.url ?? '', 'http://graph');
+  metaRequests.push(pathname);
+  const metric = searchParams.get('metric') ?? '';
+  const value = (names: string) => ({ data: names.split(',').map((name) => ({ name, total_value: { value: 30 } })) });
+  const people = searchParams.get('breakdown') === 'gender' ? [['F', 150], ['M', 50]] : [];
+  const reply = !pathname.endsWith('/insights')
+    ? { followers_count: 200 }
+    : metric.endsWith('_demographics')
+      ? { data: [{ name: metric, total_value: { breakdowns: [{ results: people.map(([label, count]) => ({ dimension_values: [label], value: count })) }] } }] }
+      : value(metric);
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply));
+});
+
 const aiEnv = {
+  META_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
+  INSTAGRAM_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
+  META_GRAPH_VERSION: 'v1',
   SMTP_HOST: '127.0.0.1',
   SMTP_PORT: String(SMTP_PORT),
   SMTP_USER: 'pengirim@luma.test',
@@ -296,6 +316,7 @@ before(async () => {
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
+  fakeMeta.listen(META_PORT, '127.0.0.1');
   fakeSmtp.listen(SMTP_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
     env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
@@ -317,6 +338,7 @@ after(() => {
   fakeMiddleware.close();
   fakeMidtrans.close();
   fakeLumaMcp.close();
+  fakeMeta.close();
   fakeSmtp.close();
 });
 
@@ -2149,6 +2171,69 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       slideRequests.map(({ url }) => url),
       ['/v1/images/generations', ...Array(3).fill('/v1/images/edits'), '/v1/images/generations']
     );
+  });
+
+  it('Audiens: dibaca dari platform, disimpan per hari, dan dibatasi per cabang', async () => {
+    const { owner, cabang, role, karyawan } = await setup('Audiens');
+    const [a, b] = [await cabang('A'), await cabang('B')];
+    const [instagram, tiktok] = [await createMaster('SOCIAL_PLATFORMS', 'Instagram'), await createMaster('SOCIAL_PLATFORMS', 'TikTok')];
+    const akun = async (platform_id: string, account_name: string) =>
+      (await owner('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name, company_id: a })).body.data.id;
+    const [ig, tt] = [await akun(instagram, 'Toko IG'), await akun(tiktok, 'Toko TT')];
+
+    const audiens = async (call = owner, query = '') => (await call('GET', `/marketing-audience${query}`)).body.data as any[];
+    assert.deepEqual((await audiens()).map((row) => row.status), ['disconnected', 'unsupported']);
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 400);
+    assert.equal((await owner('POST', `/marketing-audience/${tt}/refresh`)).status, 400);
+
+    // akun yang sudah login resmi, dengan snapshot minggu lalu dan dua konten yang sudah tayang
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const db = openDatabase();
+    const run = (sql: string, replacements: object) => db.query(sql, { replacements: replacements as any });
+    await run(`UPDATE marketing_social_accounts SET publish_mode = 'api', status = 'connected', external_id = 'ig-1', access_token = :token WHERE id = :ig`, {
+      ig, token: encrypt('token'),
+    });
+    const [[{ owner_id }]] = (await run('SELECT owner_id FROM marketing_social_accounts WHERE id = :ig', { ig })) as any;
+    await run(
+      `INSERT INTO marketing_audience_snapshots (id, social_account_id, snapshot_date, status, followers, owner_id, company_id, updated_at)
+       VALUES (gen_random_uuid(), :ig, :date, 'ready', 180, :owner_id, :a, now() - interval '7 days')`,
+      { ig, a, owner_id, date: wibDate(new Date(Date.now() - 7 * 86400000)) }
+    );
+    const tayang = (external: string, age: string) =>
+      run(
+        `INSERT INTO marketing_publications (id, social_account_id, status, external_post_id, published_at, scheduled_at, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+         VALUES (gen_random_uuid(), :ig, 'published', :external, now() - CAST(:age AS interval), now(), :owner_id, :owner_id, :a, 'tes', 'tes', now(), now())`,
+        { ig, a, owner_id, external, age }
+      );
+    await tayang('post-baru', '1 day');
+    await tayang('post-lama', '60 days');
+
+    const segar = await owner('POST', `/marketing-audience/${ig}/refresh`);
+    assert.equal(segar.status, 200, JSON.stringify(segar.body));
+    const { status, followers, followers_change, reach, demographics } = segar.body.data;
+    assert.deepEqual([status, followers, followers_change, reach], ['ready', 200, 20, 30]);
+    assert.deepEqual(demographics.followers.gender, [{ label: 'F', value: 150, percent: 75 }, { label: 'M', value: 50, percent: 25 }]);
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 429);
+
+    const posts = (await owner('GET', `/marketing-audience/posts?social_account_id=${ig}`)).body;
+    assert.equal(posts.meta.total, 2);
+    assert.equal(posts.data[0].insights.reach, 30);
+    assert.equal(posts.data[1].insights, null);
+    assert.ok(!metaRequests.some((route) => route.includes('post-lama')), 'postingan di atas 30 hari tidak dibaca lagi');
+
+    // dibaca lagi di hari yang sama memperbarui baris yang sama
+    await run(`UPDATE marketing_audience_snapshots SET updated_at = now() - interval '1 hour' WHERE social_account_id = :ig`, { ig });
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 200);
+    const [[{ total }]] = (await run('SELECT count(*)::int AS total FROM marketing_audience_snapshots WHERE social_account_id = :ig', { ig })) as any;
+    assert.equal(total, 2);
+    await db.close();
+
+    const stafB = await karyawan(await role('Staf Audiens', ['Audiens']), b);
+    assert.deepEqual(await audiens(stafB.call), []);
+    assert.equal((await stafB.call('GET', '/marketing-audience/posts')).body.meta.total, 0);
+    assert.equal((await stafB.call('POST', `/marketing-audience/${ig}/refresh`)).status, 404);
+    const tanpaMenu = await karyawan(await role('Staf Lain', ['Konten']), a);
+    assert.equal((await tanpaMenu.call('GET', '/marketing-audience')).status, 403);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

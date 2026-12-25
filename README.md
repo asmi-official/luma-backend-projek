@@ -770,6 +770,20 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 - Gambar disimpan sebagai JPEG. Slide memakai rasio slide pertama (4:5 sampai 1.91:1), Story 9:16; gambar yang rasionya berbeda tetap utuh dengan latar blur.
 - `slides` berisi semua gambar slide; `result_url` berisi sampulnya (salinan slide pertama).
 
+## Audiens (`/api/marketing-audience`)
+
+Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. Worker `marketing-audience` membaca platform tiap 6 jam per akun dan menyimpan satu baris per akun per hari di `marketing_audience_snapshots`; hasil postingan 30 hari terakhir disimpan di `marketing_publications.insights`.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/marketing-audience` | Semua akun (`?company_id=`): `status`, pengikut dan perubahannya, jangkauan, tayangan, interaksi 28 hari, dan `demographics` (`followers`, `engaged`) per `age`, `gender`, `city`, `country` |
+| GET | `/api/marketing-audience/posts` | Postingan yang sudah tayang beserta `insights` (`?company_id=`, `?social_account_id=`, pagination) |
+| POST | `/api/marketing-audience/:id/refresh` | Baca ulang satu akun sekarang, paling cepat 5 menit sekali |
+
+- Meta baru memberi demografi setelah akun punya 100 pengikut (`status: "too_small"`). Umur dan gender hanya ada untuk Instagram; Facebook hanya memberi kota dan negara. Demografi hanya ada per akun, tidak per postingan.
+- Izin: Instagram `instagram_manage_insights` (Login Terpadu) atau `instagram_business_manage_insights`, Facebook `read_insights`. Akun yang belum memberi izin ditandai `need_permission` dan perlu dihubungkan ulang. Bila login memakai `config_id`, tambahkan izinnya di Konfigurasi dashboard Meta.
+- TikTok belum didukung (`unsupported`).
+
 ## Brief & Aset (`/api/marketing-briefs`)
 
 Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.
@@ -817,10 +831,10 @@ Langkah di dashboard aplikasi Meta:
 2. **Instagram** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola pesan & konten di Instagram** → **API setup with Instagram login**
    - **Instagram app ID** → `INSTAGRAM_APP_ID` (berbeda dari Meta App ID)
    - **Instagram app secret** → `INSTAGRAM_APP_SECRET`
-   - Izin: `instagram_business_basic`, `instagram_business_content_publish`
+   - Izin: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_insights`
    - Redirect URL: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/instagram/callback`
 3. **Facebook (Halaman)** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola semua hal di Halaman Anda**
-   - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`
+   - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `read_insights`
    - **Facebook Login for Business → Pengaturan → URI Pengalihan OAuth yang Valid**: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/facebook/callback`
    - Bila Facebook menolak login karena izin/scope tidak valid: **Facebook Login for Business → Konfigurasi → Buat konfigurasi** (jenis *Token akses pengguna*, izin di atas), lalu isi ID-nya ke `META_LOGIN_CONFIG_ID`
 4. **Peran aplikasi → Peran**: akun Facebook pembuat aplikasi otomatis Admin. Tambahkan akun IG yang diuji sebagai **Penguji Instagram**, lalu terima undangannya di aplikasi Instagram (Pengaturan → Aplikasi dan situs web → Undangan penguji). Akun IG harus **akun profesional** (Bisnis/Kreator).

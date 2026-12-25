@@ -4,6 +4,7 @@ export const MARKETING_MENUS = [
   'Konten',
   'Kategori Konten',
   'Jadwal Tayang',
+  'Audiens',
   'Evaluasi',
   'Iklan',
   'Akun Sosial Media',

@@ -5,6 +5,7 @@ import { marketingContentGenerationWorker } from './marketing-contents/worker';
 import { notificationWorker } from './notifications/worker';
 import { copyJobWorker } from './copy-jobs/worker';
 import { pendingPaymentWorker } from './transactions/worker';
+import { marketingAudienceWorker } from './marketing-audience/worker';
 import { marketingSchedulePlannerWorker, marketingPublisherWorker } from './marketing-schedules/worker';
 
 export interface WorkerDefinition {
@@ -21,6 +22,7 @@ const workers: WorkerDefinition[] = [
   marketingContentGenerationWorker,
   marketingSchedulePlannerWorker,
   marketingPublisherWorker,
+  marketingAudienceWorker,
   pendingPaymentWorker,
   notificationWorker,
   copyJobWorker,
