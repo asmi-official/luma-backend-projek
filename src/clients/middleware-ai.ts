@@ -181,7 +181,11 @@ export const listAIAccounts = (auth: MiddlewareAuth) => request<MiddlewareAIAcco
 export const checkAIAccount = (auth: MiddlewareAuth, id: string) =>
   request<MiddlewareAIAccount>(auth, 'POST', `/api/ai/accounts/${encodeURIComponent(id)}/check`, undefined, CHECK_TIMEOUT_MS);
 
-export const updateAIAccount = (auth: MiddlewareAuth, id: string, input: { enabled?: boolean; name?: string }) =>
+/** Hubungkan akun lewat API key. Key yang ditolak penyedianya tidak disimpan middleware (400) */
+export const createAIAccount = (auth: MiddlewareAuth, input: { provider_id: string; name: string; api_key: string }) =>
+  request<MiddlewareAIAccount>(auth, 'POST', '/api/ai/accounts', input, CHECK_TIMEOUT_MS);
+
+export const updateAIAccount = (auth: MiddlewareAuth, id: string, input: { enabled?: boolean; name?: string; api_key?: string }) =>
   request<MiddlewareAIAccount>(auth, 'PATCH', `/api/ai/accounts/${encodeURIComponent(id)}`, input, CHECK_TIMEOUT_MS);
 
 export const deleteAIAccount = (auth: MiddlewareAuth, id: string) =>

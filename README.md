@@ -638,7 +638,7 @@ const sku = await generateSerialNumber('PRODUCT', owner_id, 'PROD', 2026, compan
 
 ## AI Connect (`/api/ai-connector`)
 
-Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middleware AI, bukan di database Luma**, dan **setiap bisnis punya akun middleware sendiri**, dipakai lewat secret key (`msk_...`) yang disimpan terenkripsi per bisnis di `ai_connector_credentials`. Tidak ada key middleware di `.env`; yang umum untuk semua bisnis hanya `MIDDLEWARE_BASE_URL` dan 9Router (`NINEROUTER_*`). Semua endpoint hanya untuk role **Owner**.
+Akun AI (mis. Google Gemini untuk teks, gambar, dan video, ChatGPT untuk teks dan gambar, atau Claude untuk teks) **disimpan di Middleware AI, bukan di database Luma**, dan **setiap bisnis punya akun middleware sendiri**, dipakai lewat secret key (`msk_...`) yang disimpan terenkripsi per bisnis di `ai_connector_credentials`. Tidak ada key middleware di `.env`; yang umum untuk semua bisnis hanya `MIDDLEWARE_BASE_URL` dan 9Router (`NINEROUTER_*`). Semua endpoint hanya untuk role **Owner**.
 
 - **Akun otomatis (bawaan):** saat Owner pertama kali membuka AI Connect, Luma mendaftarkan akun middleware untuk bisnis itu dengan **email asli Owner** (password acak, terenkripsi), membuat secret key-nya, dan menyimpannya. Owner langsung bisa login Gemini tanpa mendaftar di web middleware; bila ingin membuka web middleware, dia memakai "lupa password" di sana. Bila key-nya suatu saat ditolak, Luma login ulang & membuat key baru sendiri.
 - **Email Owner sudah punya akun middleware:** akun otomatis tidak bisa dibuat (`existing_account_email` di status), jadi AI Connect meminta secret key dari akun itu.
@@ -652,6 +652,7 @@ Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middlew
 | POST | `/api/ai-connector/login` | Mulai login lewat browser di server middleware. Body `{ "provider_id" }` (akun baru) atau `{ "account_id" }` (login ulang). Respons berisi `vnc_path` |
 | GET | `/api/ai-connector/login/:id` | Pantau login sampai `state` = `saved` (akun tersimpan otomatis) atau `failed` |
 | DELETE | `/api/ai-connector/login/:id` | Batalkan login |
+| PUT | `/api/ai-connector/api-key` | Hubungkan layanan yang memakai API key (ChatGPT, Claude) `{ "provider_id", "api_key" }`, atau ganti key-nya. Key dites dulu, disimpan terenkripsi di middleware, dan tidak pernah dikirim balik |
 | POST | `/api/ai-connector/accounts/:id/check` | Cek ulang sesi akun |
 | PATCH | `/api/ai-connector/accounts/:id` | `{ "enabled": true/false }` |
 | DELETE | `/api/ai-connector/accounts/:id` | Putuskan akun (ikut terhapus di middleware) |
