@@ -441,6 +441,10 @@ const readGeneratedImage = async (data: ImagesResponse, requestedModel: string):
   return { buffer, mimeType, model: data.model || requestedModel };
 };
 
+// middleware mencoba akun Gemini bisnis (3 menit) lalu model cadangan (2 menit per model); batas yang lebih pendek
+// membuang gambar cadangan yang sedang dibuat
+const IMAGE_TIMEOUT_MS = 6 * 60 * 1000;
+
 /**
  * Buat satu gambar (POST /v1/images/generations). Middleware memilih model gambar akun bisnis bila model
  * "auto" (model yang menolak dilewati sementara), lalu menyimpan gambarnya ke Galeri Gambar middleware
@@ -451,13 +455,20 @@ export const generateImage = async (
   input: { prompt: string; size: string; alt: string; model?: string }
 ): Promise<GeneratedImageResult> => {
   const requestedModel = input.model || 'auto';
-  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/generations', {
-    model: requestedModel,
-    prompt: input.prompt,
-    n: 1,
-    size: input.size,
-    alt: input.alt,
-  });
+  const data = await generationRequest<ImagesResponse>(
+    auth,
+    'POST',
+    '/v1/images/generations',
+    {
+      model: requestedModel,
+      prompt: input.prompt,
+      n: 1,
+      size: input.size,
+      alt: input.alt,
+    },
+    undefined,
+    IMAGE_TIMEOUT_MS
+  );
   return readGeneratedImage(data, requestedModel);
 };
 
@@ -477,13 +488,20 @@ export const editImage = async (
   input: { prompt: string; size: string; alt: string; images: InputImage[]; model?: string }
 ): Promise<GeneratedImageResult> => {
   const requestedModel = input.model || 'auto';
-  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/edits', {
-    model: requestedModel,
-    prompt: input.prompt,
-    size: input.size,
-    alt: input.alt,
-    images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
-  });
+  const data = await generationRequest<ImagesResponse>(
+    auth,
+    'POST',
+    '/v1/images/edits',
+    {
+      model: requestedModel,
+      prompt: input.prompt,
+      size: input.size,
+      alt: input.alt,
+      images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
+    },
+    undefined,
+    IMAGE_TIMEOUT_MS
+  );
   return readGeneratedImage(data, requestedModel);
 };
 
