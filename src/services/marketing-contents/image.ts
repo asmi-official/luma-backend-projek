@@ -42,7 +42,7 @@ const TIKTOK_SAFE_AREA =
 
 // logo dan segel resmi yang dikarang AI bisa menyesatkan pembeli
 const NO_INVENTED_MARKS =
-  'Do not invent a logo, emblem or brand icon. Do not draw official certification marks or seals (halal certification logo, BPOM, SNI, award badges): a claim such as "Halal" may appear only as plain text.';
+  'Do not invent a logo, emblem or brand icon. Do not draw official certification marks or seals (halal certification logo, BPOM, SNI, award badges): a claim such as "Halal" is an ordinary word in the same font as the supporting text, with no icon, badge or Arabic script beside it.';
 
 // gambar yang masih bermasalah dibuat ulang satu kali; lebih dari itu hanya menghabiskan kuota gambar
 const MAX_IMAGE_ATTEMPTS = 2;
@@ -76,7 +76,7 @@ const imageInstructions = ({ content, brief, format, platform, references, produ
     brief.notes &&
       `Brand notes for the AI. These are RULES to follow, not text to print: never copy their wording into the image. Something that must be mentioned becomes natural customer-facing copy (a note "wajib menyebut halal" becomes "Halal", never "Wajib halal"): ${brief.notes}`,
     `Request from the business: ${content.prompt}`,
-    'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (hex codes), the product, and the requested message>"}',
+    'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (colors named in words such as deep red, never as hex codes, which the generator would print), the product, and the requested message>"}',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -146,11 +146,13 @@ type ImageMedia = Awaited<ReturnType<typeof generateImage>>;
 /** Gambar dibuat lalu diperiksa; yang bermasalah dibuat ulang dengan catatan perbaikan, dan yang paling sedikit masalahnya dipakai */
 const createReviewedImage = async (auth: MiddlewareAuth, context: GenerationContext, prompt: string): Promise<ImageMedia> => {
   const inputs = productInputs(context.product);
+  // dengan gambar bahan, middleware memakai size sebagai rasio persis; tanpa bahan, hanya ukuran GPT Image yang diterima
+  const size = inputs.length > 0 ? context.format : imageSizeFor(context.format);
   const create = (text: string): Promise<ImageMedia> => {
     // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
     const request = {
       prompt: text,
-      size: imageSizeFor(context.format),
+      size,
       alt: requestSummary(context),
       model: process.env.AI_IMAGE_MODEL?.trim() || undefined,
     };
