@@ -80,7 +80,9 @@ const fakeMiddleware = http.createServer(async (req, res) => {
       failImagePrompt = null;
       return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
     }
-    const image = await paint(1024, 1280);
+    // model cadangan kadang membalas gambar kotak bila diberi gambar contoh
+    const isSquare = req.url === '/v1/images/edits' && String(body.prompt).startsWith('Rancangan 3');
+    const image = await paint(1024, isSquare ? 1024 : 1280);
     return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: image.toString('base64') }] }));
   }
   const data: Record<string, unknown> = {
@@ -2142,7 +2144,11 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
     // konten dari tes lain bisa ikut dibuat di antrean yang sama
     const slideRequests = imageRequests.filter(({ prompt }) => String(prompt).startsWith('Rancangan '));
-    assert.deepEqual(slideRequests.map(({ url }) => url), ['/v1/images/generations', ...Array(3).fill('/v1/images/edits')]);
+    // slide 3 datang kotak, jadi dibuat ulang tanpa gambar contoh
+    assert.deepEqual(
+      slideRequests.map(({ url }) => url),
+      ['/v1/images/generations', ...Array(3).fill('/v1/images/edits'), '/v1/images/generations']
+    );
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

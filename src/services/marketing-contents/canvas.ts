@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 
 /**
  * Gambar disesuaikan dengan aturan Instagram sebelum disimpan: JPEG, dan di feed rasionya 4:5 sampai 1.91:1. Instagram
@@ -14,6 +14,8 @@ const MIN_FEED_RATIO = 4 / 5;
 const MAX_FEED_RATIO = 1.91;
 // beda rasio sekecil ini cukup dipotong sedikit di tepi, tanpa latar tambahan
 const SAME_RATIO_TOLERANCE = 0.02;
+
+const PADDING_BLUR = 40;
 
 export const STORY_CANVAS: Canvas = { width: 1080, height: 1920 };
 
@@ -37,16 +39,23 @@ export const feedCanvas = async (firstImage: Buffer): Promise<Canvas> => {
   return { width: FEED_WIDTH, height };
 };
 
-/** Gambar utuh di kanvas; sisa kanvas diisi versi blur gambar itu. Hasilnya JPEG */
+const padded = async (image: Sharp, { width, height }: Canvas): Promise<Sharp> => {
+  const { data, info } = await image.resize(width, height, { fit: 'inside' }).png().toBuffer({ resolveWithObject: true });
+  const left = Math.floor((width - info.width) / 2);
+  const top = Math.floor((height - info.height) / 2);
+  const background = await sharp(data)
+    .extend({ left, top, right: width - info.width - left, bottom: height - info.height - top, extendWith: 'copy' })
+    .toBuffer();
+  return sharp(background).blur(PADDING_BLUR).composite([{ input: data, left, top }]);
+};
+
+/** Gambar utuh di kanvas; sisa kanvas meneruskan warna tepinya (diblur), supaya sambungannya tidak terlihat. Hasilnya JPEG */
 export const fitToCanvas = async (image: Buffer, canvas: Canvas): Promise<Buffer> => {
   const { width, height } = canvas;
   const target = width / height;
   const upright = () => sharp(image).autoOrient().flatten({ background: '#ffffff' });
-  const cover = upright().resize(width, height, { fit: 'cover' });
   const sameRatio = Math.abs((await ratioOf(image)) - target) / target <= SAME_RATIO_TOLERANCE;
 
-  const fitted = sameRatio
-    ? cover
-    : cover.blur(40).composite([{ input: await upright().resize(width, height, { fit: 'inside' }).toBuffer() }]);
+  const fitted = sameRatio ? upright().resize(width, height, { fit: 'cover' }) : await padded(upright(), canvas);
   return fitted.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer();
 };

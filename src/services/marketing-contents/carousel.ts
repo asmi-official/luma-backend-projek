@@ -12,6 +12,7 @@ const carouselTask = (count: number): string =>
     `This post is a CAROUSEL of exactly ${count} images that people swipe through in order. Every rule above applies to each image separately.`,
     'STORY: image 1 makes people stop and want to swipe; the images between explain one point each, in a logical order; the last image is a clear call to action. Never repeat the same headline or scene.',
     'CONSISTENCY: describe the same background treatment, typography, decorations and margins in every prompt, so the images look like one set. Do not write slide numbers.',
+    'SHAPES: never ask for an empty button, label or text box. Every such shape holds one of the listed texts; if there is no text for it, leave the shape out. Illustrated screens and cards show icons only, no words and no numbers.',
     `Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompts": [<exactly ${count} strings, one detailed English prompt per image, each complete on its own, with colors named in words and never as hex codes>]}`,
   ].join('\n\n');
 
@@ -41,9 +42,10 @@ const ensurePlan = async (auth: MiddlewareAuth, context: GenerationContext): Pro
 const makeSlide = async (auth: MiddlewareAuth, context: GenerationContext, index: number, first: Buffer | null) => {
   const { content } = context;
   const prompt = content.slides[index]!.prompt ?? '';
-  const image = first
-    ? await createReviewedImage(auth, context, `${prompt}\n\n${SAME_SET}`, [{ buffer: first, mimeType: 'image/jpeg' }])
-    : await createReviewedImage(auth, context, prompt);
+  const image = await createReviewedImage(auth, context, prompt, {
+    plan: prompt,
+    setSample: first && { image: { buffer: first, mimeType: 'image/jpeg' }, note: SAME_SET },
+  });
   const buffer = await fitToCanvas(image.buffer, canvasOf(context.format));
   await sequelize.transaction(async (t) => {
     const document = await uploadDocumentService(

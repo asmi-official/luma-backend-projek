@@ -298,6 +298,20 @@ describe('gambar untuk Instagram dan Facebook', () => {
     const { format, width, height } = await sharp(await fitToCanvas(rotated, STORY_CANVAS)).metadata();
     assert.deepEqual([format, width, height], ['jpeg', 1080, 1920]);
   });
+
+  it('sisa kanvas meneruskan warna tepi gambar, tanpa garis sambungan', async () => {
+    // latar gelap dengan kartu putih di tengah; warna kartu tidak boleh bocor ke sisa kanvas
+    const card = await paint(600, 600).png().toBuffer();
+    const square = await sharp({ create: { width: 1080, height: 1080, channels: 3, background: '#061530' } })
+      .composite([{ input: card }])
+      .png()
+      .toBuffer();
+    const { data, info } = await sharp(await fitToCanvas(square, { width: 1080, height: 1350 })).raw().toBuffer({ resolveWithObject: true });
+    const pixel = (y: number) => [...data.subarray((y * info.width + 540) * info.channels, (y * info.width + 540) * info.channels + 3)];
+    for (const y of [0, 130, 140, 1210, 1220, 1349]) {
+      pixel(y).forEach((value, channel) => assert.ok(Math.abs(value - [6, 21, 48][channel]!) <= 4, `y=${y}: ${pixel(y).join()}`));
+    }
+  });
 });
 
 describe('posting slide dan Story lewat Graph API', () => {
