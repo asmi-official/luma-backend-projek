@@ -327,15 +327,20 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
   return findContentById(id, t);
 };
 
+/** Hapus konten beserta semua filenya */
+export const discardContent = async (content: MarketingContent, deleted_by: string, t: Transaction) => {
+  if (content.result_file_id) await deleteDocumentService(content.result_file_id, deleted_by, t);
+  if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, deleted_by, t);
+  if (content.music_file_id) await deleteDocumentService(content.music_file_id, deleted_by, t);
+  await removeScenes(content.id, deleted_by, t);
+  await removeSlides(content, deleted_by, t);
+  await deleteContent(content.id, deleted_by, t);
+};
+
 export const deleteContentService = async (id: string, requester: Requester, t: Transaction) => {
   const content = await getOwnedContent(id, requester, t);
 
-  if (content.result_file_id) await deleteDocumentService(content.result_file_id, requester.email, t);
-  if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, requester.email, t);
-  if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
-  await removeScenes(id, requester.email, t);
-  await removeSlides(content, requester.email, t);
   // tayang yang menunggu konten ini tidak bisa diposting lagi
   await skipPendingPublicationsOfContent(id, 'Konten dihapus sebelum jam tayang', requester.email, t);
-  await deleteContent(id, requester.email, t);
+  await discardContent(content, requester.email, t);
 };

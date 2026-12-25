@@ -3,6 +3,7 @@ import logger from '../../config/logger';
 import type { ChatContentPart, InputImage } from '../../clients/middleware-ai';
 import { AppError } from '../../utils/app-error';
 import { findAssetsByBriefId } from '../marketing-brief-assets/repository';
+import type MarketingBriefAsset from '../marketing-brief-assets/model';
 import type MarketingBrief from '../marketing-briefs/model';
 import { readDocumentFile } from '../documents/service';
 import type MarketingContent from './model';
@@ -12,6 +13,8 @@ const MAX_REFERENCE_BYTES = 5 * 1024 * 1024;
 
 // foto produk dari brief yang dikirim sebagai bahan gambar (urut posisi di brief)
 const MAX_PRODUCT_PHOTOS = 3;
+// cukup untuk memperlihatkan kesamaannya; lebih banyak hanya memperbesar setiap permintaan gambar
+const MAX_STYLE_SAMPLES = 3;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -70,8 +73,7 @@ export interface ProductAssets {
   logo: InputImage | null;
 }
 
-const productAssets = async (brief_id: string): Promise<ProductAssets> => {
-  const assets = (await findAssetsByBriefId(brief_id)).filter((asset) => asset.is_active);
+const productAssets = (assets: MarketingBriefAsset[]): ProductAssets => {
   const products = assets
     .filter((asset) => asset.kind === 'foto_produk')
     .flatMap((asset) => {
@@ -83,6 +85,12 @@ const productAssets = async (brief_id: string): Promise<ProductAssets> => {
   const logo = logoAsset ? readImageFile(logoAsset.file_url, `logo ${logoAsset.name ?? logoAsset.id}`) : null;
   return { names: products.map(({ name }) => name).filter(Boolean), photos: products.map(({ image }) => image), logo };
 };
+
+const styleSamples = (assets: MarketingBriefAsset[]): InputImage[] =>
+  assets
+    .filter((asset) => asset.kind === 'contoh_gaya')
+    .flatMap((asset) => readImageFile(asset.file_url, `contoh gaya ${asset.name ?? asset.id}`) ?? [])
+    .slice(0, MAX_STYLE_SAMPLES);
 
 // urutan gambar bahan sama dengan yang dikirim ke pembuat gambar: foto produk dulu, logo terakhir
 export const productInputs = (product: ProductAssets): InputImage[] => [...product.photos, ...(product.logo ? [product.logo] : [])];
@@ -96,17 +104,22 @@ export interface GenerationContext {
   category: FlexParamLike;
   references: InputImage[];
   product: ProductAssets;
+  styleSamples: InputImage[];
 }
 
-export const loadContext = async (content: MarketingContent, brief: MarketingBrief): Promise<GenerationContext> => ({
-  content,
-  brief,
-  format: (content.get('format') as FlexParamLike)?.value_param ?? '1080x1080',
-  platform: (content.get('platform') as FlexParamLike)?.value_param ?? 'media sosial',
-  category: content.get('category') as FlexParamLike,
-  references: referenceImages((content.get('references') as ContentReference[] | undefined) ?? []),
-  product: await productAssets(brief.id),
-});
+export const loadContext = async (content: MarketingContent, brief: MarketingBrief): Promise<GenerationContext> => {
+  const assets = (await findAssetsByBriefId(brief.id)).filter((asset) => asset.is_active);
+  return {
+    content,
+    brief,
+    format: (content.get('format') as FlexParamLike)?.value_param ?? '1080x1080',
+    platform: (content.get('platform') as FlexParamLike)?.value_param ?? 'media sosial',
+    category: content.get('category') as FlexParamLike,
+    references: referenceImages((content.get('references') as ContentReference[] | undefined) ?? []),
+    product: productAssets(assets),
+    styleSamples: styleSamples(assets),
+  };
+};
 
 /** Kunci middleware milik bisnis pemilik konten */
 export interface MiddlewareAuth {

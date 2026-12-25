@@ -35,7 +35,7 @@ const includeDetail = [
       },
     ],
   },
-  { model: MarketingSchedule, as: 'schedule', attributes: ['id', 'name', 'require_approval'], required: false, paranoid: false },
+  { model: MarketingSchedule, as: 'schedule', attributes: ['id', 'name', 'require_approval', 'with_story'], required: false, paranoid: false },
   {
     model: MarketingContentScene,
     as: 'scenes',
@@ -108,8 +108,39 @@ export const deleteContent = async (id: string, deleted_by: string, t?: Transact
   return MarketingContent.destroy({ where: { id }, transaction: t });
 };
 
+// konten yang belum mulai dibuat AI dan tidak dipakai tayang lain
+export const deleteUnusedQueuedContents = async (ids: string[], deleted_by: string, t?: Transaction): Promise<void> => {
+  if (ids.length === 0) return;
+  await sequelize.query(
+    `UPDATE marketing_contents c SET deleted_at = now(), deleted_by = :deleted_by, updated_at = now()
+     WHERE c.id IN (:ids) AND c.status = 'queued' AND c.deleted_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM marketing_publications p WHERE p.content_id = c.id AND p.status <> 'cancelled' AND p.deleted_at IS NULL
+       )`,
+    { replacements: { ids, deleted_by }, transaction: t }
+  );
+};
+
 /**
- * Ambil satu konten antrean (jam tayang paling dekat, lalu paling lama) dan tandai "generating" dalam satu perintah. SKIP LOCKED: bila
+ * Konten jadwal yang gagal (biasanya kuota gambar AI habis) masuk antrean lagi selama tayangnya masih menunggu.
+ * Video tidak ikut, karena setiap percobaan bisa memakai kuota video harian.
+ */
+export const requeueFailedScheduleContents = async (failedBefore: Date, createdAfter: Date): Promise<number> => {
+  const [, count] = await sequelize.query(
+    `UPDATE marketing_contents c SET status = 'queued', error = NULL, updated_at = now(), updated_by = 'system'
+     WHERE c.status = 'failed' AND c.schedule_id IS NOT NULL AND c.deleted_at IS NULL AND c.media_type <> 'video'
+       AND c.scheduled_at > now() AND c.finished_at < :failedBefore AND c.created_at > :createdAfter
+       AND EXISTS (
+         SELECT 1 FROM marketing_publications p WHERE p.content_id = c.id AND p.status = 'pending' AND p.deleted_at IS NULL
+       )`,
+    { replacements: { failedBefore, createdAfter }, type: QueryTypes.UPDATE }
+  );
+  return count;
+};
+
+/**
+ * Ambil satu konten antrean (jam tayang paling dekat, lalu paling lama; stok mingguan jadwal paling akhir supaya
+ * tidak menahan konten yang sedang ditunggu pengguna) dan tandai "generating" dalam satu perintah. SKIP LOCKED: bila
  * ada beberapa instance server, konten yang sama tidak dikerjakan dua kali.
  */
 export const claimNextQueuedContent = async (): Promise<string | null> => {
@@ -118,7 +149,7 @@ export const claimNextQueuedContent = async (): Promise<string | null> => {
      WHERE id = (
        SELECT id FROM marketing_contents
        WHERE status = 'queued' AND deleted_at IS NULL
-       ORDER BY scheduled_at NULLS LAST, created_at
+       ORDER BY (schedule_id IS NOT NULL AND scheduled_at > now() + interval '24 hours'), scheduled_at NULLS LAST, created_at
        LIMIT 1
        FOR UPDATE SKIP LOCKED
      )

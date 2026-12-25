@@ -22,13 +22,15 @@ import { ensureEvaluation } from './evaluation';
 import { makeImage } from './image';
 import { MARKETING_CONTENT_FILE_REF_TYPE } from './model';
 import { findContentById, updateContent } from './repository';
+import { siblingImage, siblingTopic } from './siblings';
 import { makeVideo } from './video';
 
 /**
  * Membuat satu konten AI (dipanggil worker marketing-content-generation; konten dibuat perencana jadwal tayang
  * atau lewat Buat Konten di menu Konten):
  *   0. hasil postingan sebelumnya dievaluasi (evaluation.ts); tanpa tema/perintah, AI mengusulkan ide konten dulu
- *      (berbeda dari ide brand ini sebelumnya, mengikuti evaluasi dan momen terdekat)
+ *      (berbeda dari ide brand ini sebelumnya, mengikuti evaluasi dan momen terdekat). Konten jadwal di jam yang sama memakai topik dan gambar
+ *      yang sama untuk semua platform (siblings.ts)
  *   1. model chat yang bisa melihat gambar membaca referensi → catatan gaya editing (TANPA warna)
  *      + prompt gambar yang memakai warna brand dari brief
  *   2. gambar dibuat lewat middleware, yang memilih model gambar dan menyimpan hasilnya ke Galeri Gambar
@@ -53,7 +55,7 @@ const generate = async (auth: MiddlewareAuth, context: GenerationContext): Promi
   await ensureEvaluation(auth, context);
   // konten jadwal tanpa tema: ide dibuat dulu dan disimpan, supaya terlihat saat ditinjau
   if (!content.prompt.trim()) {
-    content.prompt = await proposeIdea(auth, context);
+    content.prompt = (await siblingTopic(content)) ?? (await proposeIdea(auth, context));
     await updateContent(content.id, { prompt: content.prompt, updated_by: 'system' });
   }
 
@@ -66,7 +68,7 @@ const generate = async (auth: MiddlewareAuth, context: GenerationContext): Promi
     const carousel = await makeCarousel(auth, context);
     return { ...carousel, caption: await writeCaption(auth, context) };
   }
-  const image = await makeImage(auth, context);
+  const image = (await siblingImage(content)) ?? (await makeImage(auth, context));
   if (content.media_type === 'story') {
     // Instagram hanya menerima JPEG, dan memotong Story yang rasionya bukan 9:16
     const buffer = await fitToCanvas(image.media.buffer, canvasOf(context.format));

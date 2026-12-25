@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { col, fn, Op } from 'sequelize';
 import { chatCompletion } from '../../clients/middleware-ai';
 import { AppError } from '../../utils/app-error';
 import { briefSummary, evaluationNote, requestSummary, type GenerationContext, type MiddlewareAuth } from './context';
@@ -17,7 +17,9 @@ export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationConte
   const recent = await MarketingContent.findAll({
     where: { brief_id: brief.id, id: { [Op.ne]: content.id }, prompt: { [Op.ne]: '' } },
     attributes: ['prompt'],
-    order: [['created_at', 'DESC']],
+    // satu ide dipakai beberapa konten (platform lain dan Story-nya), jadi dihitung sekali
+    group: ['prompt'],
+    order: [[fn('max', col('created_at')), 'DESC']],
     limit: RECENT_IDEAS,
   });
   const moments = upcomingMoments(content.scheduled_at ?? new Date());

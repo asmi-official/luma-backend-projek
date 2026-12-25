@@ -2,9 +2,10 @@ import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
 // logo & foto_produk dikirim ke pembuat gambar sebagai bahan yang tampil apa adanya (botol/label/logo tidak
-// digambar ulang). Foto lain untuk referensi gaya disimpan di Pustaka Aset, bukan di brief
-export type BriefAssetKind = 'logo' | 'foto_produk';
-export const BRIEF_ASSET_KINDS: BriefAssetKind[] = ['logo', 'foto_produk'];
+// digambar ulang). contoh_gaya: poster brand sendiri yang ditiru gayanya di semua konten brief ini.
+// Referensi gaya dari luar disimpan di Pustaka Aset, bukan di brief
+export type BriefAssetKind = 'logo' | 'foto_produk' | 'contoh_gaya';
+export const BRIEF_ASSET_KINDS: BriefAssetKind[] = ['logo', 'foto_produk', 'contoh_gaya'];
 
 // ref_type file aset di tabel files (service documents)
 export const BRIEF_ASSET_FILE_REF_TYPE = 'FILE_MARKETING_BRIEF_ASSET';

@@ -11,6 +11,7 @@ export interface MarketingScheduleAttributes {
   name: string;
   brief_id: string;
   category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), mengarahkan caption
+  category_ids: string[]; // kategori yang bergantian tiap hari tayang (yang pertama = category_id); kosong = selalu category_id
   theme: string | null; // arahan isi konten; kosong = AI menentukan ide sendiri setiap tayang
   media_type: ContentMediaType; // gambar, slide, Story, atau video untuk setiap konten jadwal ini
   slide_count: number | null; // slide: jumlah gambarnya
@@ -18,6 +19,9 @@ export interface MarketingScheduleAttributes {
   story_template: StoryTemplate | null; // video: drama_dialog atau product_showcase
   with_text_overlay: boolean; // video: teks layar tiap adegan ditempel ke video akhir
   with_music: boolean; // video: backsound instrumental di bawah seluruh video
+  prepare_weekly: boolean; // konten Senin sampai Minggu dibuat hari Sabtu sebelumnya, bukan menjelang tayang
+  with_story: boolean; // setiap postingan disusul Story bertopik sama di Instagram & Facebook
+  facebook_single_image: boolean; // jadwal slide: Facebook memakai satu gambar saja
   repeat_type: ScheduleRepeatType;
   days_of_week: number[]; // 0 = Minggu ... 6 = Sabtu (hanya weekly)
   publish_times: string[]; // "HH:MM" WIB, urut
@@ -39,7 +43,7 @@ export interface MarketingScheduleAttributes {
 export interface MarketingScheduleCreationAttributes
   extends Optional<
     MarketingScheduleAttributes,
-    'id' | 'theme' | 'media_type' | 'slide_count' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
+    'id' | 'theme' | 'media_type' | 'slide_count' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'category_ids' | 'prepare_weekly' | 'with_story' | 'facebook_single_image' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
   > {}
 
 class MarketingSchedule
@@ -50,6 +54,7 @@ class MarketingSchedule
   declare name: string;
   declare brief_id: string;
   declare category_id: string;
+  declare category_ids: string[];
   declare theme: string | null;
   declare media_type: ContentMediaType;
   declare slide_count: number | null;
@@ -57,6 +62,9 @@ class MarketingSchedule
   declare story_template: StoryTemplate | null;
   declare with_text_overlay: boolean;
   declare with_music: boolean;
+  declare prepare_weekly: boolean;
+  declare with_story: boolean;
+  declare facebook_single_image: boolean;
   declare repeat_type: ScheduleRepeatType;
   declare days_of_week: number[];
   declare publish_times: string[];
@@ -116,6 +124,11 @@ MarketingSchedule.init(
       type: DataTypes.UUID,
       allowNull: false,
     },
+    category_ids: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [],
+    },
     theme: {
       type: DataTypes.TEXT,
       allowNull: true,
@@ -150,6 +163,21 @@ MarketingSchedule.init(
       type: DataTypes.BOOLEAN,
       allowNull: false,
       defaultValue: true,
+    },
+    prepare_weekly: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    with_story: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    facebook_single_image: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
     repeat_type: {
       type: DataTypes.STRING(10),
