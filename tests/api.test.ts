@@ -9,6 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { Sequelize } from 'sequelize';
+import sharp from 'sharp';
 import { assertTestDatabase } from './test-database';
 import { decrypt } from '../src/utils/encryption';
 import { wibDate } from '../src/utils/time';
@@ -32,6 +33,19 @@ const aiAccounts: any[] = [];
 const aiAccountCalls: any[] = [];
 const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
+// Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan satu rancangan bisa dibuat gagal sekali
+const imageRequests: any[] = [];
+let failImagePrompt: string | null = null;
+const marketingAnswer = (chat: any): string | null => {
+  const system = String(chat.messages[0].content);
+  if (/^You are an art director/.test(system)) {
+    const count = Number(/CAROUSEL of exactly (\d+)/.exec(system)?.[1] ?? 0);
+    return JSON.stringify({ image_prompt: 'Satu gambar', image_prompts: Array.from({ length: count }, (_, index) => `Rancangan ${index + 1}`) });
+  }
+  return /^You check an AI-generated/.test(system) ? '{"problems": []}' : null;
+};
+const paint = (width: number, height: number, background = '#4e5bd6') =>
+  sharp({ create: { width, height, channels: 3, background } }).png().toBuffer();
 const fakeMiddleware = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -60,11 +74,20 @@ const fakeMiddleware = http.createServer(async (req, res) => {
     if (req.method === 'POST') aiAccounts.push({ id: 'akun-1', provider_id: body.provider_id, name: body.name, status: 'ok' });
     return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: aiAccounts[0] }));
   }
+  if (req.url?.startsWith('/v1/images/')) {
+    imageRequests.push({ url: req.url, ...body });
+    if (failImagePrompt && String(body.prompt).startsWith(failImagePrompt)) {
+      failImagePrompt = null;
+      return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
+    }
+    const image = await paint(1024, 1280);
+    return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: image.toString('base64') }] }));
+  }
   const data: Record<string, unknown> = {
     '/api/ai/accounts': { data: aiAccounts },
     '/api/auth/register': { data: { access_token: 'token' } },
     '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
-    '/v1/chat/completions': { choices: [{ message: { content: isChat && isSummary(body) ? 'RINGKASAN' : aiAnswer } }] },
+    '/v1/chat/completions': { choices: [{ message: { content: isChat && isSummary(body) ? 'RINGKASAN' : ((isChat && marketingAnswer(body)) ?? aiAnswer) } }] },
   };
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
 });
@@ -2035,6 +2058,91 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await staf.call('POST', '/marketing-schedules', jadwal(P.brief.id, P.akun.id, P.kategori.id))).status, 404);
     assert.equal((await staf.call('DELETE', `/marketing-content-categories/${P.kategori.id}`)).status, 404);
     assert.equal((await created('/marketing-briefs', { brand_name: 'Staf' }, staf.call)).company_id, b);
+  });
+
+  it('gambar sendiri diunggah sebagai slide atau Story, tanpa brief dan tanpa AI', async () => {
+    const { owner, pusat, token } = await setup('Unggah');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Unggah');
+    await createMaster('CONTENT_FORMATS', '1080x1920');
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const publish_at = new Date(Date.now() + 864e5).toISOString();
+    const upload = async (images: Buffer[], fields: Record<string, string>) => {
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ 'account_ids[]': akun.id, publish_at, ...fields })) form.append(key, value);
+      images.forEach((image, index) => form.append('images', new Blob([new Uint8Array(image)], { type: 'image/png' }), `${index}.png`));
+      const res = await fetch(`${URL}/api/marketing-contents/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const sizeOf = async (url: string) => {
+      const { format, width, height } = await sharp(Buffer.from(await (await fetch(URL + new globalThis.URL(url).pathname)).arrayBuffer())).metadata();
+      return [format, width, height];
+    };
+
+    // semua slide memakai rasio slide pertama, karena Instagram memotong sisanya
+    const slide = await upload([await paint(1080, 1350), await paint(900, 600)], { placement: 'feed', caption: ' Halo ' });
+    assert.equal(slide.status, 201, JSON.stringify(slide.body));
+    assert.equal(slide.body.data.length, 1);
+    const konten = slide.body.data[0];
+    assert.deepEqual(
+      [konten.media_type, konten.slide_count, konten.status, konten.caption, konten.company_id, konten.brief_id],
+      ['carousel', 2, 'approved', 'Halo', pusat, null]
+    );
+    for (const { url } of konten.slides) assert.deepEqual(await sizeOf(url), ['jpeg', 1080, 1350]);
+    assert.equal(konten.publications.length, 1);
+
+    // satu gambar = postingan biasa; Story = satu konten per gambar, urut, tanpa caption
+    assert.equal((await upload([await paint(800, 800)], { placement: 'feed' })).body.data[0].media_type, 'image');
+    const story = (await upload([await paint(1080, 1920), await paint(800, 800)], { placement: 'story', caption: 'Halo' })).body.data;
+    assert.deepEqual(story.map((row: any) => [row.media_type, row.caption]), [['story', null], ['story', null]]);
+    assert.ok(story[0].publications[0].scheduled_at < story[1].publications[0].scheduled_at);
+    assert.deepEqual(await sizeOf(story[1].result_url), ['jpeg', 1080, 1920]);
+
+    assert.equal((await upload([], { placement: 'feed' })).status, 400);
+    assert.equal((await upload([await paint(9, 9)], { placement: 'reels' })).status, 400);
+    assert.equal((await upload([Buffer.from('bukan gambar')], { placement: 'feed' })).body.errors[0].message, 'Gambar ke-1 tidak bisa dibaca, pilih file lain');
+    const kecil = await paint(9, 9);
+    assert.equal((await upload(Array(11).fill(kecil), { placement: 'feed' })).body.errors[0].message, 'Maksimal 10 gambar sekali unggah');
+
+    // tidak ada yang bisa dibuat ulang AI, dan menghapusnya ikut menghapus file slide
+    assert.equal((await owner('POST', `/marketing-contents/${konten.id}/regenerate`)).status, 400);
+    assert.equal((await owner('DELETE', `/marketing-contents/${konten.id}`)).status, 200);
+    assert.equal((await fetch(URL + new globalThis.URL(konten.slides[1].url).pathname)).status, 404);
+  });
+
+  it('slide buatan AI yang berhenti di tengah dilanjutkan tanpa mengulang slide yang sudah jadi', async () => {
+    const { owner } = await setup('SlideAI');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Slide');
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'] })).body.data;
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const input = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips', prompt: 'Tips kasir', media_type: 'carousel' };
+    assert.equal((await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 9 })).status, 400);
+
+    failImagePrompt = 'Rancangan 2';
+    const dibuat = await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 3 });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const { id } = dibuat.body.data[0];
+    const finished = async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const row = (await owner('GET', `/marketing-contents/${id}`)).body.data;
+        if (!['queued', 'generating'].includes(row.status)) return row;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      throw new Error('konten tidak selesai dibuat');
+    };
+    const gagal = await finished();
+    assert.equal(gagal.status, 'failed');
+    assert.match(gagal.error, /^Slide 2 gagal dibuat: .*klik Lanjutkan/);
+    assert.deepEqual(gagal.slides.map((row: any) => Boolean(row.url)), [true, false, false]);
+
+    assert.equal((await owner('POST', `/marketing-contents/${id}/resume`)).status, 200);
+    const jadi = await finished();
+    assert.equal(jadi.status, 'draft', jadi.error);
+    assert.equal(jadi.slides[0].url, gagal.slides[0].url);
+    assert.ok(jadi.slides.every((row: any) => row.url) && jadi.result_url && jadi.caption);
+    // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
+    // konten dari tes lain bisa ikut dibuat di antrean yang sama
+    const slideRequests = imageRequests.filter(({ prompt }) => String(prompt).startsWith('Rancangan '));
+    assert.deepEqual(slideRequests.map(({ url }) => url), ['/v1/images/generations', ...Array(3).fill('/v1/images/edits')]);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

@@ -10,7 +10,6 @@ import {
 import { findAssetsByIds } from '../marketing-assets/repository';
 import { findCredentialWithKey } from '../ai-connector/repository';
 import { resolvePostingAccounts, skipPendingPublicationsOfContent } from '../marketing-publications/service';
-import MarketingPublication from '../marketing-publications/model';
 import { createContentReferences } from '../marketing-content-references/repository';
 import { resolveUsableBrief } from '../marketing-briefs/service';
 import { resolveContentCategory } from '../marketing-content-categories/service';
@@ -18,19 +17,18 @@ import { formatIdFor, parseMediaChoice } from './formats';
 import { deleteScenesByContent, findSceneById, findScenesByContent, updateScene } from '../marketing-content-scenes/repository';
 import { SCENE_MUSIC_LEVELS, type MarketingContentSceneCreationAttributes, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { resumePublicationsAwaitingApproval } from '../marketing-publications/repository';
-import { deleteDocumentService } from '../documents/service';
+import { deleteDocumentService, deleteDocumentsService } from '../documents/service';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
-import { MARKETING_CONTENT_STATUSES, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
+import { MARKETING_CONTENT_STATUSES, MAX_CAPTION_LENGTH, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
 import type MarketingContent from './model';
+import { assertAccountsAccept, createContentPublications, groupByPlatform, parsePublishAt } from './targets';
 import type { ContentListQuery, GenerateContentInput, RegenerateContentInput, Requester, UpdateContentInput, UpdateSceneInput } from './types';
 
 // gambar referensi dikirim ke AI sebagai base64, jadi jumlahnya dibatasi
 export const MAX_REFERENCES = 3;
 const MAX_PROMPT_LENGTH = 2000;
-const MAX_PUBLISH_AHEAD_DAYS = 60; // Buat Konten boleh dijadwalkan sejauh ini
-const MAX_CAPTION_LENGTH = 2200; // batas caption Instagram & TikTok
 
 const parsePrompt = (value: unknown): string => {
   if (typeof value !== 'string' || !value.trim()) throw invalid('prompt', 'Perintah untuk AI wajib diisi');
@@ -99,25 +97,13 @@ export const generateContentService = async (input: GenerateContentInput, reques
   const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, company_id, t);
   const media = parseMediaChoice(input);
 
-  let publishAt: Date | null = null;
-  if (input.publish_at) {
-    publishAt = new Date(input.publish_at);
-    if (Number.isNaN(publishAt.getTime())) throw invalid('publish_at', 'Waktu tayang tidak valid');
-    if (publishAt.getTime() < Date.now() - 60 * 1000) throw invalid('publish_at', 'Waktu tayang sudah lewat, pilih waktu yang akan datang');
-    if (publishAt.getTime() > Date.now() + MAX_PUBLISH_AHEAD_DAYS * 24 * 60 * 60 * 1000) {
-      throw invalid('publish_at', `Waktu tayang maksimal ${MAX_PUBLISH_AHEAD_DAYS} hari ke depan`);
-    }
-  }
+  assertAccountsAccept(accounts, media.media_type);
+  const publishAt = parsePublishAt(input.publish_at);
 
   await assertAIReady(owner_id, requester);
 
-  // satu konten per platform: format & gaya caption mengikuti platformnya
-  const byPlatform = new Map<string, typeof accounts>();
-  for (const account of accounts) byPlatform.set(account.platform_id, [...(byPlatform.get(account.platform_id) ?? []), account]);
-
   const contentIds: string[] = [];
-  for (const [platform_id, platformAccounts] of byPlatform) {
-    const platformName = (platformAccounts[0]?.get('platform') as { value_param: string } | null)?.value_param ?? '';
+  for (const { platform_id, platformName, accounts: platformAccounts } of groupByPlatform(accounts)) {
     const content = await createContent(
       {
         brief_id: brief.id,
@@ -143,19 +129,7 @@ export const generateContentService = async (input: GenerateContentInput, reques
       t
     );
     // tayang "segera": jam tayangnya sekarang, penerbit menunggu sampai konten selesai dibuat
-    await MarketingPublication.bulkCreate(
-      platformAccounts.map((account) => ({
-        content_id: content.id,
-        social_account_id: account.id,
-        scheduled_at: publishAt ?? new Date(),
-        user_id: requester.user_id,
-        owner_id,
-        company_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-      })),
-      { transaction: t }
-    );
+    await createContentPublications(content, platformAccounts, publishAt ?? new Date(), requester, t);
     contentIds.push(content.id);
   }
 
@@ -234,7 +208,15 @@ const removeScenes = async (content_id: string, deleted_by: string, t: Transacti
   await deleteScenesByContent(content_id, t);
 };
 
-// konten masuk antrean lagi tanpa membuang adegan yang sudah jadi (lanjutkan / sambung ulang)
+const removeSlides = (content: MarketingContent, deleted_by: string, t: Transaction) =>
+  deleteDocumentsService(content.slides.flatMap((slide) => slide.file_id ?? []), deleted_by, t);
+
+// gambar yang diunggah sendiri tidak punya brief dan perintah, jadi tidak ada yang bisa dikerjakan AI
+const assertMadeByAI = (content: MarketingContent) => {
+  if (!content.brief_id) throw invalid('status', 'Konten ini diunggah sendiri. Untuk mengganti gambarnya, hapus lalu unggah lagi.');
+};
+
+// konten masuk antrean lagi tanpa membuang adegan atau slide yang sudah jadi (lanjutkan / sambung ulang)
 const requeueContent = (id: string, updated_by: string, t: Transaction) =>
   updateContent(
     id,
@@ -251,11 +233,14 @@ const getOwnedVideoScene = async (id: string, sceneId: string, requester: Reques
   return { content, scene, owner_id: content.owner_id };
 };
 
-/** Lanjutkan video: hanya adegan yang gagal / belum jadi yang dibuat, lalu klipnya disambung ulang */
+/** Lanjutkan video atau slide: hanya adegan / slide yang belum jadi yang dibuat */
 export const resumeContentService = async (id: string, requester: Requester, t: Transaction) => {
   const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
-  if (content.media_type !== 'video') throw invalid('media_type', 'Hanya konten video yang bisa dilanjutkan');
+  if (content.media_type !== 'video' && content.media_type !== 'carousel') {
+    throw invalid('media_type', 'Hanya konten video dan slide yang bisa dilanjutkan');
+  }
+  assertMadeByAI(content);
   await assertAIReady(content.owner_id, requester);
   await requeueContent(id, requester.email, t);
   return findContentById(id, t);
@@ -311,6 +296,7 @@ export const regenerateSceneService = async (id: string, sceneId: string, reques
 export const regenerateContentService = async (id: string, input: RegenerateContentInput, requester: Requester, t: Transaction) => {
   const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
+  assertMadeByAI(content);
   await assertAIReady(content.owner_id, requester);
 
   // video dibuat ulang dari awal: storyboard, adegan, backsound, dan caption baru
@@ -319,9 +305,12 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
     if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
   }
 
+  await removeSlides(content, requester.email, t);
+
   await updateContent(
     id,
     {
+      slides: [],
       ...(input.prompt !== undefined && { prompt: parsePrompt(input.prompt) }),
       ...(content.media_type === 'video' && { consistency_guide: null, caption: null, music_prompt: null, music_file_id: null, music_url: null }),
       status: 'queued',
@@ -344,6 +333,7 @@ export const deleteContentService = async (id: string, requester: Requester, t: 
   if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, requester.email, t);
   if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
   await removeScenes(id, requester.email, t);
+  await removeSlides(content, requester.email, t);
   // tayang yang menunggu konten ini tidak bisa diposting lagi
   await skipPendingPublicationsOfContent(id, 'Konten dihapus sebelum jam tayang', requester.email, t);
   await deleteContent(id, requester.email, t);

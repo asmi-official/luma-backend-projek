@@ -15,6 +15,7 @@ import { resolveUsableBrief } from '../marketing-briefs/service';
 import { resolveContentCategory } from '../marketing-content-categories/service';
 import { resolveReferenceAssetIds } from '../marketing-contents/service';
 import { parseMediaChoice } from '../marketing-contents/formats';
+import { assertAccountsAccept } from '../marketing-contents/targets';
 import { findContentById, deleteContent } from '../marketing-contents/repository';
 import { removeUpcomingPublications, countActivePublicationsForContent } from '../marketing-publications/repository';
 import { resolvePostingAccounts } from '../marketing-publications/service';
@@ -96,7 +97,9 @@ const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Tran
     throw invalid('start_date', 'Semua jam tayang jadwal ini sudah lewat, pilih tanggal atau jam yang akan datang');
   }
 
-  const accountIds = (await resolvePostingAccounts(input.account_ids, company_id, t)).map((account) => account.id);
+  const accounts = await resolvePostingAccounts(input.account_ids, company_id, t);
+  assertAccountsAccept(accounts, fields.media_type);
+  const accountIds = accounts.map((account) => account.id);
   const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, company_id, t);
   return { owner_id, company_id, fields, accountIds, referenceIds };
 };

@@ -59,6 +59,24 @@ export const mediaUpload = multer({
   },
 });
 
+// Unggah Konten pemasaran: gambar jadi untuk postingan, slide, atau Story
+export const CONTENT_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const CONTENT_IMAGE_MAX_SIZE = 10 * 1024 * 1024;
+
+export const contentImageUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (_req, file, cb) => {
+    if (CONTENT_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Tipe file tidak didukung: ${file.mimetype}. Gunakan JPG, PNG, atau WEBP`));
+    }
+  },
+  limits: {
+    fileSize: CONTENT_IMAGE_MAX_SIZE,
+  },
+});
+
 // Lampiran laporan Bantuan & Masukan: tangkapan layar atau PDF, maksimal 5MB
 export const FEEDBACK_ATTACHMENT_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 export const FEEDBACK_ATTACHMENT_MAX_SIZE = 5 * 1024 * 1024;

@@ -24,7 +24,7 @@ const includeDetail = [
   {
     model: MarketingContent,
     as: 'content',
-    attributes: ['id', 'status', 'prompt', 'media_type', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id'],
+    attributes: ['id', 'brief_id', 'status', 'prompt', 'media_type', 'slides', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id'],
     required: false,
     paranoid: false,
   },

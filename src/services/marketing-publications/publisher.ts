@@ -1,12 +1,16 @@
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import {
+  publishFacebookCarousel,
   publishFacebookPhoto,
+  publishFacebookStory,
   publishFacebookVideo,
+  publishInstagramCarousel,
   publishInstagramImage,
   publishInstagramReel,
+  publishInstagramStory,
   type PublishedPost,
-} from '../../clients/meta';
+} from '../../clients/meta-publish';
 import { publishTikTokVideo } from '../../clients/tiktok';
 import { imageToVideo } from './video';
 import { NOT_APPROVED_REASON, postsAutomatically } from './channels';
@@ -23,6 +27,7 @@ import type MarketingContent from '../marketing-contents/model';
  * Memposting satu tayang yang jatuh tempo (dipanggil worker marketing-publisher). Akun otomatis langsung
  * diposting begitu kontennya jadi (tanpa persetujuan). Akun manual (atau platform yang belum didukung API)
  * menunggu kontennya disetujui, lalu ditandai "manual": pemilik mengunggah sendiri dari menu Jadwal Tayang.
+ * Slide dan Story diposting ke Facebook dan Instagram saja (lihat assertAccountsAccept).
  * Konten gambar: Facebook foto, Instagram foto, TikTok video pendek dari gambarnya. Konten video: Facebook video
  * Halaman, Instagram Reels, TikTok video apa adanya.
  */
@@ -64,23 +69,39 @@ const publicFileUrl = (fileUrl: string): string => {
   return new URL(new URL(fileUrl).pathname, `${base}/`).toString();
 };
 
+const slideFiles = (content: MarketingContent): Buffer[] =>
+  content.slides.map((slide, index) => {
+    const file = slide.url ? readDocumentFile(slide.url) : null;
+    if (!file) throw new AppError(`File slide ${index + 1} tidak ditemukan di server`, 400);
+    return file;
+  });
+
 // posting per platform (value_param SOCIAL_PLATFORMS, huruf kecil). Platform lain = unggah manual
 const PUBLISHERS: Record<string, (input: PublishInput) => Promise<PublishedPost>> = {
-  facebook: ({ externalId, accessToken, content, media, mimeType }) =>
-    content.media_type === 'video'
-      ? publishFacebookVideo({ pageId: externalId, accessToken, video: media, description: content.caption ?? '' })
-      : publishFacebookPhoto({ pageId: externalId, accessToken, image: media, mimeType, caption: content.caption ?? '' }),
-  instagram: ({ externalId, accessToken, content, mimeType }) => {
-    if (content.media_type === 'video') {
-      return publishInstagramReel({ igUserId: externalId, accessToken, videoUrl: publicFileUrl(content.result_url ?? ''), caption: content.caption ?? '' });
+  facebook: ({ externalId: pageId, accessToken, content, media, mimeType }) => {
+    const caption = content.caption ?? '';
+    switch (content.media_type) {
+      case 'video':
+        return publishFacebookVideo({ pageId, accessToken, video: media, description: caption });
+      case 'carousel':
+        return publishFacebookCarousel({ pageId, accessToken, images: slideFiles(content), caption });
+      case 'story':
+        return publishFacebookStory({ pageId, accessToken, image: media });
+      default:
+        return publishFacebookPhoto({ pageId, accessToken, image: media, mimeType, caption });
+    }
+  },
+  instagram: ({ externalId: igUserId, accessToken, content, mimeType }) => {
+    const caption = content.caption ?? '';
+    const url = publicFileUrl(content.result_url ?? '');
+    if (content.media_type === 'video') return publishInstagramReel({ igUserId, accessToken, videoUrl: url, caption });
+    if (content.media_type === 'carousel') {
+      const imageUrls = content.slides.map((slide) => publicFileUrl(slide.url ?? ''));
+      return publishInstagramCarousel({ igUserId, accessToken, imageUrls, caption });
     }
     if (mimeType !== 'image/jpeg') throw new AppError('Instagram hanya menerima gambar JPEG; buat ulang kontennya', 400);
-    return publishInstagramImage({
-      igUserId: externalId,
-      accessToken,
-      imageUrl: publicFileUrl(content.result_url ?? ''),
-      caption: content.caption ?? '',
-    });
+    if (content.media_type === 'story') return publishInstagramStory({ igUserId, accessToken, imageUrl: url });
+    return publishInstagramImage({ igUserId, accessToken, imageUrl: url, caption });
   },
   tiktok: async ({ accessToken, content, media }) =>
     publishTikTokVideo({

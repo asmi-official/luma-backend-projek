@@ -16,6 +16,8 @@ import {
   type GenerationContext,
   type MiddlewareAuth,
 } from './context';
+import { canvasOf, fitToCanvas } from './canvas';
+import { makeCarousel } from './carousel';
 import { makeImage } from './image';
 import { MARKETING_CONTENT_FILE_REF_TYPE } from './model';
 import { findContentById, updateContent } from './repository';
@@ -36,6 +38,7 @@ import { makeVideo } from './video';
  *      Video: AI menyusun storyboard sekali (panduan konsistensi tokoh & gaya + adegan sesuai template cerita &
  *      durasi), tiap adegan dibuat Veo lewat /v1/videos/generations (foto produk hanya di adegan produk) dan disimpan
  *      per adegan, lalu klipnya dipotong, disambung, & diberi teks layar menjadi satu video vertikal + pratinjau
+ *      Slide: semua slide dirancang sekaligus, lalu gambarnya dibuat & disimpan satu per satu (carousel.ts)
  *   3. caption ditulis terpisah dari brief + kategori (kategori tidak ikut ke gambar)
  *   4. semua tujuan tayangnya akun otomatis: hasilnya langsung "approved" (diposting saat jam tayang);
  *      ada akun manual: "draft", menunggu disetujui pemilik
@@ -56,7 +59,16 @@ const generate = async (auth: MiddlewareAuth, context: GenerationContext): Promi
     // menyambung ulang setelah adegan diubah tidak menulis ulang caption yang sudah ada
     return { ...video, caption: content.caption ?? (await writeCaption(auth, context)) };
   }
+  if (content.media_type === 'carousel') {
+    const carousel = await makeCarousel(auth, context);
+    return { ...carousel, caption: await writeCaption(auth, context) };
+  }
   const image = await makeImage(auth, context);
+  if (content.media_type === 'story') {
+    // Instagram hanya menerima JPEG, dan memotong Story yang rasionya bukan 9:16
+    const buffer = await fitToCanvas(image.media.buffer, canvasOf(context.format));
+    return { ...image, media: { ...image.media, buffer, mimeType: 'image/jpeg', extension: '.jpg' }, caption: null };
+  }
   return { ...image, caption: await writeCaption(auth, context) };
 };
 
@@ -107,7 +119,7 @@ export const processContent = async (id: string): Promise<void> => {
   if (!content) return;
 
   try {
-    const brief = await findBriefById(content.brief_id);
+    const brief = content.brief_id ? await findBriefById(content.brief_id) : null;
     if (!brief) throw new AppError('Brief konten ini sudah dihapus', 400);
     const context = await loadContext(content, brief);
 

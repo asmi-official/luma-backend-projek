@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Op } from 'sequelize';
+import sharp from 'sharp';
 import { decrypt, encrypt, safeDecrypt } from '../src/utils/encryption';
 import { BadRequestError } from '../src/utils/app-error';
 import { wibDate, wibTime } from '../src/utils/time';
@@ -11,6 +14,8 @@ import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
 import { parsePeriod } from '../src/services/dashboard/period';
 import { MAX_BRANCHES, pickBranches, pickEmployees, pickProducts, type ProductCandidate } from '../src/services/sandbox/selection';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
+import { publishFacebookCarousel, publishFacebookStory, publishInstagramCarousel, publishInstagramStory } from '../src/clients/meta-publish';
+import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing-contents/canvas';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -274,5 +279,85 @@ describe('trackProgress', () => {
     assert.deepEqual(saved, [25]);
     trackProgress(1, (percent) => saved.push(percent))(1);
     assert.deepEqual(saved, [25, 99]);
+  });
+});
+
+describe('gambar untuk Instagram dan Facebook', () => {
+  const paint = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#4e5bd6' } });
+
+  it('kanvas feed mengikuti gambar pertama, dibatasi 4:5 sampai 1.91:1', async () => {
+    const canvas = async (width: number, height: number) => Object.values(await feedCanvas(await paint(width, height).png().toBuffer()));
+    assert.deepEqual(await canvas(1080, 1920), [1080, 1350]);
+    assert.deepEqual(await canvas(500, 500), [1080, 1080]);
+    assert.deepEqual(await canvas(3000, 1000), [1080, 566]);
+  });
+
+  it('foto HP yang diputar lewat EXIF tetap tegak', async () => {
+    const rotated = await paint(1500, 1000).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    assert.deepEqual(Object.values(await feedCanvas(rotated)), [1080, 1350]);
+    const { format, width, height } = await sharp(await fitToCanvas(rotated, STORY_CANVAS)).metadata();
+    assert.deepEqual([format, width, height], ['jpeg', 1080, 1920]);
+  });
+});
+
+describe('posting slide dan Story lewat Graph API', () => {
+  // pengganti Graph API: mencatat setiap permintaan, dan membalas id berurutan
+  const calls: { path: string; params: URLSearchParams; body: string }[] = [];
+  let failWith: object | null = null;
+  const graph = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const { pathname, searchParams } = new URL(req.url ?? '', 'http://graph');
+    const send = (status: number, data: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (req.method === 'GET') return void send(200, { status_code: 'FINISHED', permalink: 'https://instagram.test/p/1' });
+    calls.push({ path: pathname, params: searchParams, body: Buffer.concat(chunks).toString('latin1') });
+    if (failWith) return void send(400, { error: failWith });
+    send(200, { id: `id${calls.length}`, success: true, post_id: 'story1' });
+  });
+
+  beforeEach(async () => {
+    calls.length = 0;
+    failWith = null;
+    await new Promise<void>((resolve) => graph.listen(0, '127.0.0.1', resolve));
+    const address = `http://127.0.0.1:${(graph.address() as AddressInfo).port}`;
+    Object.assign(process.env, { META_GRAPH_URL: address, INSTAGRAM_GRAPH_URL: address, META_GRAPH_VERSION: 'v1' });
+  });
+  afterEach(() => new Promise((resolve) => graph.close(resolve)));
+
+  const instagram = { igUserId: 'ig', accessToken: 'IGtoken' };
+  const facebook = { pageId: 'page', accessToken: 'token' };
+
+  it('slide Instagram: satu container per gambar, urut, caption hanya di induknya', async () => {
+    const post = await publishInstagramCarousel({ ...instagram, imageUrls: ['https://a/1.jpg', 'https://a/2.jpg'], caption: 'Halo' });
+    assert.deepEqual(calls.map(({ path }) => path), ['/v1/ig/media', '/v1/ig/media', '/v1/ig/media', '/v1/ig/media_publish']);
+    assert.deepEqual(calls.slice(0, 2).map(({ params }) => [params.get('image_url'), params.get('is_carousel_item'), params.get('caption')]), [
+      ['https://a/1.jpg', 'true', null],
+      ['https://a/2.jpg', 'true', null],
+    ]);
+    const [parent, publish] = [calls[2]!.params, calls[3]!.params];
+    assert.deepEqual([parent.get('media_type'), parent.get('children'), parent.get('caption')], ['CAROUSEL', 'id1,id2', 'Halo']);
+    assert.equal(publish.get('creation_id'), 'id3');
+    assert.deepEqual(post, { id: 'id4', permalink: 'https://instagram.test/p/1' });
+  });
+
+  it('Story Instagram memakai media_type STORIES tanpa caption', async () => {
+    await publishInstagramStory({ ...instagram, imageUrl: 'https://a/1.jpg' });
+    assert.deepEqual([calls[0]!.params.get('media_type'), calls[0]!.params.get('caption')], ['STORIES', null]);
+  });
+
+  it('slide Facebook: foto diunggah tanpa diterbitkan, lalu dilampirkan ke satu postingan', async () => {
+    await publishFacebookCarousel({ ...facebook, images: [Buffer.from('a'), Buffer.from('b')], caption: 'Halo' });
+    assert.deepEqual(calls.map(({ path }) => path), ['/v1/page/photos', '/v1/page/photos', '/v1/page/feed']);
+    for (const { body } of calls.slice(0, 2)) assert.match(body, /name="published"\r\n\r\nfalse/);
+    const feed = new URLSearchParams(calls[2]!.body);
+    assert.deepEqual([feed.get('message'), feed.get('attached_media[0]'), feed.get('attached_media[1]')], ['Halo', '{"media_fbid":"id1"}', '{"media_fbid":"id2"}']);
+  });
+
+  it('Story Facebook memakai foto yang belum diterbitkan, dan izin yang kurang dijelaskan', async () => {
+    assert.deepEqual(await publishFacebookStory({ ...facebook, image: Buffer.from('a') }), { id: 'story1', permalink: null });
+    assert.equal(calls[1]!.path, '/v1/page/photo_stories');
+    assert.equal(new URLSearchParams(calls[1]!.body).get('photo_id'), 'id1');
+    failWith = { code: 200, message: 'Permissions error' };
+    await assert.rejects(publishFacebookStory({ ...facebook, image: Buffer.from('a') }), /pages_manage_posts/);
   });
 });

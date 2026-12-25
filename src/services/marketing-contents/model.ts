@@ -16,9 +16,22 @@ export const MARKETING_CONTENT_FILE_REF_TYPE = 'FILE_MARKETING_CONTENT';
 // flex_params yang dirujuk konten
 export const CONTENT_FORMAT_TYPE = 'CONTENT_FORMATS';
 
-// image → satu gambar; video → klip AI ±8 detik (Veo) yang disambung sampai durasi yang dipilih
-export type ContentMediaType = 'image' | 'video';
-export const CONTENT_MEDIA_TYPES: ContentMediaType[] = ['image', 'video'];
+// image → satu gambar; carousel → beberapa gambar yang digeser (slide); story → satu gambar vertikal yang hilang setelah
+// 24 jam; video → klip AI ±8 detik (Veo) yang disambung sampai durasi yang dipilih
+export type ContentMediaType = 'image' | 'carousel' | 'story' | 'video';
+export const CONTENT_MEDIA_TYPES: ContentMediaType[] = ['image', 'carousel', 'story', 'video'];
+
+// Instagram menerima 2 sampai 10 gambar per postingan slide; buatan AI lebih sedikit supaya kuota gambar tidak cepat habis
+export const MAX_SLIDES = 10;
+export const AI_SLIDE_COUNTS = [3, 4, 5];
+export const MAX_CAPTION_LENGTH = 2200; // batas caption Instagram & TikTok
+
+/** Satu gambar slide. url kosong = belum dibuat AI; prompt kosong = diunggah sendiri */
+export interface ContentSlide {
+  prompt: string | null;
+  file_id: string | null;
+  url: string | null;
+}
 // klip Veo dari aplikasi Gemini berdurasi ±10 detik: adegan direncanakan per 10 detik supaya klip hampir tidak dipotong
 export const VIDEO_CLIP_SEC = 10;
 // semua video 30-60 detik supaya formatnya sama (alur cerita lengkap); adegan terakhir sisanya:
@@ -40,15 +53,17 @@ export const CONTENT_CATEGORY_TYPE = 'CONTENT_CATEGORIES';
 
 export interface MarketingContentAttributes {
   id: string;
-  brief_id: string;
-  brief_version: number; // versi brief saat konten dibuat
+  brief_id: string | null; // kosong = gambar diunggah sendiri, tanpa AI
+  brief_version: number | null; // versi brief saat konten dibuat
   platform_id: string; // FK ke flex_params (type_param = SOCIAL_PLATFORMS)
   format_id: string; // FK ke flex_params (type_param = CONTENT_FORMATS)
-  category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), hanya untuk caption
+  category_id: string | null; // FK ke flex_params (type_param = CONTENT_CATEGORIES), hanya untuk caption
   prompt: string; // kosong pada konten jadwal tanpa tema: diisi ide dari AI saat dibuat
   brand_colors: string[]; // salinan warna brand saat dibuat: gambar memakai warna ini, bukan warna referensi
   status: MarketingContentStatus;
   media_type: ContentMediaType;
+  slide_count: number | null; // hanya slide
+  slides: ContentSlide[]; // hanya slide, urut; result_url berisi salinan slide pertama sebagai sampul
   duration_sec: number | null; // hanya video
   story_template: StoryTemplate | null; // hanya video
   consistency_guide: ConsistencyGuide | null; // hanya video, dibuat AI bersama rencana adegan
@@ -90,6 +105,8 @@ export interface MarketingContentCreationAttributes
     | 'brand_colors'
     | 'status'
     | 'media_type'
+    | 'slide_count'
+    | 'slides'
     | 'duration_sec'
     | 'story_template'
     | 'consistency_guide'
@@ -122,15 +139,17 @@ class MarketingContent
   implements MarketingContentAttributes
 {
   declare id: string;
-  declare brief_id: string;
-  declare brief_version: number;
+  declare brief_id: string | null;
+  declare brief_version: number | null;
   declare platform_id: string;
   declare format_id: string;
-  declare category_id: string;
+  declare category_id: string | null;
   declare prompt: string;
   declare brand_colors: string[];
   declare status: MarketingContentStatus;
   declare media_type: ContentMediaType;
+  declare slide_count: number | null;
+  declare slides: ContentSlide[];
   declare duration_sec: number | null;
   declare story_template: StoryTemplate | null;
   declare consistency_guide: ConsistencyGuide | null;
@@ -196,14 +215,11 @@ MarketingContent.init(
     },
     brief_id: {
       type: DataTypes.UUID,
-      allowNull: false,
-      validate: {
-        notNull: { msg: 'Brief wajib dipilih' },
-      },
+      allowNull: true,
     },
     brief_version: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
     },
     platform_id: {
       type: DataTypes.UUID,
@@ -221,10 +237,7 @@ MarketingContent.init(
     },
     category_id: {
       type: DataTypes.UUID,
-      allowNull: false,
-      validate: {
-        notNull: { msg: 'Kategori wajib dipilih' },
-      },
+      allowNull: true,
     },
     prompt: {
       type: DataTypes.TEXT,
@@ -253,6 +266,16 @@ MarketingContent.init(
       validate: {
         isIn: { args: [CONTENT_MEDIA_TYPES], msg: `Jenis konten harus salah satu dari: ${CONTENT_MEDIA_TYPES.join(', ')}` },
       },
+    },
+    slide_count: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    slides: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [],
     },
     duration_sec: {
       type: DataTypes.INTEGER,

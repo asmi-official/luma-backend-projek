@@ -119,7 +119,7 @@ export interface GeneratedContent {
   prompt: string;
   media: { buffer: Buffer; mimeType: string; model: string | null; extension: string };
   thumbnail: Buffer | null;
-  caption: string;
+  caption: string | null; // Story tidak punya caption
 }
 
 // permintaan bisnis dalam satu kalimat: teks user di chat & keterangan gambar di Galeri middleware
