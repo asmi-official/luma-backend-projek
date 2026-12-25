@@ -13,6 +13,7 @@ import {
   type ProductAssets,
 } from './context';
 import { imageProblems } from './image-review';
+import { ratioProblem } from '../../utils/image-size';
 import { parseJsonObject } from '../../utils/parse-json';
 import logger from '../../config/logger';
 
@@ -155,45 +156,60 @@ const authenticityRules = (product: ProductAssets): string | null => {
 
 type ImageMedia = Awaited<ReturnType<typeof generateImage>>;
 
+/** Slide carousel: rancangannya menjadi patokan pemeriksaan; setSample = slide pertama sebagai contoh gaya */
+export interface SlideOptions {
+  plan: string;
+  setSample: { image: InputImage; note: string } | null;
+}
+
 /** Gambar dibuat lalu diperiksa; yang bermasalah dibuat ulang dengan catatan perbaikan, dan yang paling sedikit masalahnya dipakai */
 export const createReviewedImage = async (
   auth: MiddlewareAuth,
   context: GenerationContext,
   prompt: string,
-  extraInputs: InputImage[] = []
+  slide?: SlideOptions
 ): Promise<ImageMedia> => {
-  const inputs = [...productInputs(context.product), ...extraInputs];
+  const materials = productInputs(context.product);
+  const sample = slide?.setSample ?? null;
   // dengan gambar bahan, middleware memakai size sebagai rasio persis; tanpa bahan, hanya ukuran GPT Image yang diterima
-  const size = inputs.length > 0 ? context.format : imageSizeFor(context.format);
-  const create = (text: string): Promise<ImageMedia> => {
+  const create = (text: string, withSample: boolean): Promise<ImageMedia> => {
+    const inputs = withSample && sample ? [...materials, sample.image] : materials;
     // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
     const request = {
-      prompt: text,
-      size,
+      prompt: withSample && sample ? `${text}\n\n${sample.note}` : text,
+      size: inputs.length > 0 ? context.format : imageSizeFor(context.format),
       alt: requestSummary(context),
       model: process.env.AI_IMAGE_MODEL?.trim() || undefined,
     };
     return inputs.length > 0 ? editImage(auth, { ...request, images: inputs }) : generateImage(auth, request);
   };
 
-  let best = await create(prompt);
-  let problems = await imageProblems(auth, context, best);
-  for (let attempt = 2; attempt <= MAX_IMAGE_ATTEMPTS && problems.length > 0; attempt += 1) {
-    logger.info(`[content-generation] gambar konten ${context.content.id} dibuat ulang: ${problems.join('; ')}`);
+  const review = async (image: ImageMedia) => {
+    const problems = await imageProblems(auth, context, image, slide?.plan);
+    return { image, problems, wrongRatio: ratioProblem(image.buffer, context.format) !== null };
+  };
+
+  let best = await review(await create(prompt, true));
+  for (let attempt = 2; attempt <= MAX_IMAGE_ATTEMPTS && best.problems.length > 0; attempt += 1) {
+    logger.info(`[content-generation] gambar konten ${context.content.id} dibuat ulang: ${best.problems.join('; ')}`);
     try {
-      const image = await create(`${prompt}\n\nA previous version had these problems, make sure they do not happen again: ${problems.join('; ')}.`);
-      const remaining = await imageProblems(auth, context, image);
-      if (remaining.length < problems.length) {
-        best = image;
-        problems = remaining;
-      }
+      // sebagian model meniru rasio bawaannya bila diberi gambar contoh; tanpa contoh, ukuran yang diminta diikuti
+      const next = await review(
+        await create(
+          `${prompt}\n\nA previous version had these problems, make sure they do not happen again: ${best.problems.join('; ')}.`,
+          !best.wrongRatio
+        )
+      );
+      // rasio salah menyisakan bidang kosong di kanvas, jadi lebih berat daripada masalah lain
+      const better = next.wrongRatio === best.wrongRatio ? next.problems.length < best.problems.length : best.wrongRatio;
+      if (better) best = next;
     } catch (err) {
       // gambar pertama tetap bisa ditinjau pemilik
       logger.warn(`[content-generation] gambar konten ${context.content.id} gagal dibuat ulang: ${errorMessage(err)}`);
       break;
     }
   }
-  return best;
+  return best.image;
 };
 
 /** Gambar konten: rancangan dari model chat, lalu dibuat dari teks atau dari foto produk & logo asli */
