@@ -2007,6 +2007,72 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('PUT', `/purchases/${beli.id}`, { note: 'x' })).status, 400);
   });
 
+  it('jadwal mingguan menyiapkan stok sampai Minggu depan: kategori bergantian, Story, dan satu gambar di Facebook', async () => {
+    const { owner } = await setup('Mingguan');
+    const created = async (route: string, body: object) => {
+      const res = await owner('POST', route, body);
+      assert.equal(res.status, 201, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    for (const format of ['1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+    const brief = await created('/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'] });
+    const akun = async (platform: string) =>
+      (await created('/marketing-social-accounts', { platform_id: await createMaster('SOCIAL_PLATFORMS', platform), publish_mode: 'manual', account_name: platform })).id;
+    const isi = {
+      name: 'Mingguan', brief_id: brief.id, categories: [{ category_name: 'Promo M' }, { category_name: 'Edukasi M' }],
+      account_ids: [await akun('Instagram'), await akun('Facebook')], media_type: 'carousel', slide_count: 3,
+      prepare_weekly: true, with_story: true, facebook_single_image: true,
+      repeat_type: 'daily', publish_times: ['19:00'], start_date: new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10),
+    };
+    const bentrok = await owner('POST', '/marketing-schedules', { ...isi, publish_times: ['19:00', '19:30'] });
+    assert.equal(bentrok.status, 400);
+    const jadwal = await created('/marketing-schedules', isi);
+    assert.deepEqual(jadwal.categories.map((row: any) => row.value_param), ['Promo M', 'Edukasi M']);
+
+    const plan = "await require('./dist/services/marketing-schedules/planner').planSchedules();";
+    const konten = () =>
+      query(
+        `SELECT c.id, c.scheduled_at, c.media_type, c.slide_count, c.category_id, k.value_param AS platform
+           FROM marketing_contents c JOIN flex_params k ON k.id = c.platform_id
+          WHERE c.schedule_id = :id AND c.deleted_at IS NULL ORDER BY c.scheduled_at, platform`,
+        { id: jadwal.id }
+      ).then(([rows]) => rows as any[]);
+    await runServices(plan);
+    const stok = await konten();
+    // paling sedikit Sabtu-Minggu, dan tidak menjadi dobel saat perencana berjalan lagi
+    assert.ok(stok.length >= 4, String(stok.length));
+    await runServices(plan);
+    assert.equal((await konten()).length, stok.length);
+
+    const jenis = (rows: any[], platform: string) => [...new Set(rows.filter((row) => row.platform === platform).map((row) => row.media_type))].sort();
+    assert.deepEqual(jenis(stok, 'Instagram'), ['carousel', 'story']);
+    assert.deepEqual(jenis(stok, 'Facebook'), ['image', 'story']);
+    // semua konten di hari yang sama sekategori, dan hari berikutnya berganti
+    const perHari = new Map<string, Set<string>>();
+    for (const row of stok) {
+      const hari = new Date(row.scheduled_at).toISOString().slice(0, 10);
+      perHari.set(hari, (perHari.get(hari) ?? new Set()).add(row.category_id));
+    }
+    const urutan = [...perHari.values()].map((ids) => [...ids]);
+    assert.ok(urutan.every((ids) => ids.length === 1));
+    assert.ok(urutan.every((ids, i) => i === 0 || ids[0] !== urutan[i - 1]![0]));
+
+    // stok yang sudah jadi diganti bila jenisnya diubah; yang gagal dicoba lagi setelah sejam
+    await query("UPDATE marketing_contents SET status = 'draft' WHERE schedule_id = :id", { id: jadwal.id });
+    assert.equal((await owner('PUT', `/marketing-schedules/${jadwal.id}`, { ...isi, media_type: 'image', with_story: false })).status, 200);
+    await runServices(plan);
+    const dipakai = (await query(
+      `SELECT DISTINCT c.media_type FROM marketing_publications p JOIN marketing_contents c ON c.id = p.content_id
+        WHERE p.schedule_id = :id AND p.deleted_at IS NULL AND c.deleted_at IS NULL`,
+      { id: jadwal.id }
+    ))[0] as any[];
+    assert.deepEqual(dipakai.map((row) => row.media_type), ['image']);
+    await query("UPDATE marketing_contents SET status = 'failed', finished_at = now() - interval '2 hours' WHERE schedule_id = :id", { id: jadwal.id });
+    await runServices(
+      "const n = await require('./dist/services/marketing-contents/repository').requeueFailedScheduleContents(new Date(Date.now() - 36e5), new Date(Date.now() - 864e5)); if (!(n > 0)) throw new Error('tidak ada yang dicoba lagi: ' + n);"
+    );
+  });
+
   it('data Pemasaran milik satu cabang', async () => {
     const { owner, pusat, cabang, role, karyawan } = await setup('Pemasaran');
     const b = await cabang('B');

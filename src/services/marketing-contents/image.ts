@@ -14,6 +14,7 @@ import {
   type ProductAssets,
 } from './context';
 import { imageProblems } from './image-review';
+import { STYLE_SAMPLE_INSTRUCTIONS, styleSampleNote } from './style-samples';
 import { ratioProblem } from '../../utils/image-size';
 import { parseJsonObject } from '../../utils/parse-json';
 import logger from '../../config/logger';
@@ -52,6 +53,9 @@ const NO_INVENTED_MARKS =
 // gambar yang masih bermasalah dibuat ulang satu kali; lebih dari itu hanya menghabiskan kuota gambar
 const MAX_IMAGE_ATTEMPTS = 2;
 
+// batas lampiran /v1/images/edits di middleware; yang dikurangi contoh gaya, bukan foto produk atau logo
+const MAX_INPUT_IMAGES = 6;
+
 interface ImagePlan {
   style_notes: string | null;
   image_prompt: string;
@@ -61,14 +65,17 @@ const singleImageTask =
   'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (colors named in words such as deep red, never as hex codes, which the generator would print), the product, and the requested message>"}';
 
 const imageInstructions = (context: GenerationContext, task: string): string => {
-  const { content, brief, format, platform, references, product } = context;
+  const { content, brief, format, platform, references, product, styleSamples } = context;
   const palette = content.brand_colors.join(', ');
   const hasProduct = product.photos.length > 0;
   return [
     'You are an art director preparing a prompt for an AI image generator (GPT Image) that creates social media promo images.',
     references.length > 0
       ? 'The attached images are STYLE REFERENCES. Study only their editing style: layout and composition, typography style (weight, size hierarchy, placement, casing), graphic effects (shadows, gradients, blur, glow, grain, borders, masks), decorative elements (shapes, lines, stickers, icons, frames) and photo treatment. Do NOT describe or reuse their colors, brand names, logos, products or wording.'
-      : 'There are no style references: choose a clean, modern promotional layout that suits the brand.',
+      : styleSamples.length === 0
+        ? 'There are no style references: choose a clean, modern promotional layout that suits the brand.'
+        : null,
+    styleSamples.length > 0 ? STYLE_SAMPLE_INSTRUCTIONS : null,
     `COLORS: the background, typography and decorations must use ONLY this brand palette: ${palette}. Never use the colors of the reference images. Neutral white/black/grey may support the palette. The palette is an instruction only: never draw color swatches, palette circles or hex codes in the image.`,
     `Canvas: ${aspectLabel(format)} for ${platform}. Any text in the image must be short, in Indonesian, and spelled exactly.`,
     COPY_RULES,
@@ -95,10 +102,11 @@ const imageInstructions = (context: GenerationContext, task: string): string => 
 
 /** Rancangan dari model chat; task menentukan bentuk jawabannya (satu gambar atau beberapa slide) */
 export const askArtDirector = async (auth: MiddlewareAuth, context: GenerationContext, task: string) => {
-  const { content, references, product } = context;
+  const { content, references, product, styleSamples } = context;
   // gambar diberi label supaya model tahu mana referensi gaya dan mana produk asli
   const parts: ChatContentPart[] = [{ type: 'text', text: `Rancang gambar ${requestSummary(context)}` }];
   if (references.length > 0) parts.push({ type: 'text', text: 'Referensi gaya editing:' }, ...references.map(toImagePart));
+  if (styleSamples.length > 0) parts.push({ type: 'text', text: 'Contoh gaya brand:' }, ...styleSamples.map(toImagePart));
   if (product.photos.length > 0) parts.push({ type: 'text', text: 'Foto produk asli:' }, ...product.photos.map(toImagePart));
   if (product.logo) parts.push({ type: 'text', text: 'Logo asli:' }, toImagePart(product.logo));
 
@@ -175,11 +183,13 @@ export const createReviewedImage = async (
   const materials = productInputs(context.product);
   const sample = slide?.setSample ?? null;
   // dengan gambar bahan, middleware memakai size sebagai rasio persis; tanpa bahan, hanya ukuran GPT Image yang diterima
-  const create = (text: string, withSample: boolean): Promise<ImageMedia> => {
-    const inputs = withSample && sample ? [...materials, sample.image] : materials;
+  const create = (text: string, withSamples: boolean): Promise<ImageMedia> => {
+    const setSample = withSamples ? sample : null;
+    const styles = withSamples ? context.styleSamples.slice(0, MAX_INPUT_IMAGES - materials.length - (setSample ? 1 : 0)) : [];
+    const inputs = [...materials, ...styles, ...(setSample ? [setSample.image] : [])];
     // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
     const request = {
-      prompt: withSample && sample ? `${text}\n\n${sample.note}` : text,
+      prompt: [text, styleSampleNote(styles, materials.length), setSample?.note].filter(Boolean).join('\n\n'),
       size: inputs.length > 0 ? context.format : imageSizeFor(context.format),
       alt: requestSummary(context),
       model: process.env.AI_IMAGE_MODEL?.trim() || undefined,

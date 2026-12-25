@@ -764,6 +764,7 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 |---|---|---|
 | POST | `/api/marketing-contents/upload` | Multipart: `images` (1 sampai 10, JPG/PNG/WEBP, maks. 10 MB per gambar), `placement` (`feed` / `story`), `account_ids[]`, `caption?`, `publish_at?`, `company_id?`. Tanpa AI dan tanpa brief, langsung disetujui |
 | POST | `/api/marketing-contents/generate` | Dibuat AI: `media_type: "carousel"` + `slide_count` (3, 4, 5), atau `media_type: "story"`. Jadwal tayang menerima field yang sama |
+| POST, PUT | `/api/marketing-schedules` | Konten rutin dibuat AI. `categories: [{category_id} atau {category_name}]` bergantian tiap hari tayang, `prepare_weekly` membuat konten Senin sampai Minggu sejak Sabtu sebelumnya, `with_story` menambah Story bertopik sama 30 menit setelah postingan (Instagram dan Facebook), `facebook_single_image` membuat jadwal slide memakai satu gambar di Facebook |
 | POST | `/api/marketing-contents/:id/resume` | Lanjutkan video atau slide yang berhenti di tengah; yang sudah jadi tidak dibuat ulang |
 
 - Unggahan `feed` dengan beberapa gambar menjadi satu postingan slide; `story` menjadi satu konten per gambar, tayang berurutan.
@@ -791,7 +792,7 @@ Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. W
 Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.
 
 - **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per cabang), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
-- **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `foto_lainnya`), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
+- **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `contoh_gaya` = poster brand sendiri yang gayanya ditiru di semua gambar brief ini, maks. 3 terpakai), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
 
 | Method | Endpoint | Keterangan |
 |---|---|---|

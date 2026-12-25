@@ -12,12 +12,12 @@ import { SCHEDULE_REPEAT_TYPES, type MarketingScheduleCreationAttributes, type S
 import type MarketingSchedule from './model';
 import { nextOccurrence } from './occurrences';
 import { resolveUsableBrief } from '../marketing-briefs/service';
-import { resolveContentCategory } from '../marketing-content-categories/service';
+import { attachCategories, parseWeeklyOptions, resolveCategories } from './options';
 import { resolveReferenceAssetIds } from '../marketing-contents/service';
 import { parseMediaChoice } from '../marketing-contents/formats';
 import { assertAccountsAccept } from '../marketing-contents/targets';
-import { findContentById, deleteContent } from '../marketing-contents/repository';
-import { removeUpcomingPublications, countActivePublicationsForContent } from '../marketing-publications/repository';
+import { deleteUnusedQueuedContents } from '../marketing-contents/repository';
+import { removeUpcomingPublications } from '../marketing-publications/repository';
 import { resolvePostingAccounts } from '../marketing-publications/service';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { NotFoundError, invalid } from '../../utils/app-error';
@@ -65,7 +65,7 @@ const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Tran
   const { owner_id, company_id } = brief;
   if (current && current.company_id !== company_id) throw invalid('brief_id', 'Brief ini milik cabang lain');
 
-  const category = await resolveContentCategory(input, { owner_id, company_id }, requester, t);
+  const categories = await resolveCategories(input, { owner_id, company_id }, requester, t);
 
   const theme = typeof input.theme === 'string' ? input.theme.trim() : '';
   if (theme.length > MAX_THEME_LENGTH) throw invalid('theme', `Maksimal ${MAX_THEME_LENGTH} karakter`);
@@ -78,15 +78,19 @@ const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Tran
   const end_date = repeat_type !== 'once' && input.end_date ? parseDate(input.end_date, 'end_date', 'Tanggal selesai') : null;
   if (end_date && end_date < start_date) throw invalid('end_date', 'Tanggal selesai tidak boleh sebelum tanggal mulai');
 
+  const media = parseMediaChoice(input);
+  const publish_times = parseTimes(input.publish_times);
+
   const fields = {
     name,
     brief_id: brief.id,
-    category_id: category.id,
+    ...categories,
     theme: theme || null,
-    ...parseMediaChoice(input),
+    ...media,
+    ...parseWeeklyOptions(input, { repeat_type, media_type: media.media_type, publish_times }),
     repeat_type,
     days_of_week: repeat_type === 'weekly' ? parseDays(input.days_of_week) : [],
-    publish_times: parseTimes(input.publish_times),
+    publish_times,
     start_date,
     end_date,
     // persetujuan ditentukan cara tayang akun (manual = disetujui dulu), bukan per jadwal: kolom ini tidak dipakai lagi
@@ -112,11 +116,15 @@ const getOwnedSchedule = async (id: string, requester: { user_id: string; role: 
   return schedule;
 };
 
-// response jadwal + waktu tayang berikutnya (null = selesai / nonaktif)
-const withNextPublish = (schedule: MarketingSchedule) => ({
-  ...schedule.toJSON(),
-  next_publish_at: schedule.is_active ? nextOccurrence(schedule) : null,
-});
+// response jadwal + semua kategorinya + waktu tayang berikutnya (null = selesai / nonaktif)
+const toResponse = async (schedules: MarketingSchedule[], t: Transaction) =>
+  (await attachCategories(schedules, t)).map(({ schedule, categories }) => ({
+    ...schedule.toJSON(),
+    categories,
+    next_publish_at: schedule.is_active ? nextOccurrence(schedule) : null,
+  }));
+
+const findResponse = async (id: string, t: Transaction) => (await toResponse([(await findScheduleById(id, t))!], t))[0]!;
 
 /**
  * Tayang yang belum terjadi dibuang saat jadwal diubah, dinonaktifkan, atau dihapus; worker perencana
@@ -124,13 +132,7 @@ const withNextPublish = (schedule: MarketingSchedule) => ({
  * yang belum mulai dibuat AI dan tidak dipakai tayang lain dihapus supaya tidak membuang kuota AI.
  */
 const cancelUpcoming = async (schedule_id: string, updated_by: string, t: Transaction) => {
-  const contentIds = await removeUpcomingPublications(schedule_id, updated_by, t);
-  for (const content_id of contentIds) {
-    const content = await findContentById(content_id, t);
-    if (content?.status === 'queued' && (await countActivePublicationsForContent(content_id, t)) === 0) {
-      await deleteContent(content_id, updated_by, t);
-    }
-  }
+  await deleteUnusedQueuedContents(await removeUpcomingPublications(schedule_id, updated_by, t), updated_by, t);
 };
 
 export const createScheduleService = async (input: ScheduleInput, requester: Requester, t: Transaction) => {
@@ -143,7 +145,7 @@ export const createScheduleService = async (input: ScheduleInput, requester: Req
   await replaceScheduleAccounts(schedule.id, accountIds, requester.email, t);
   await replaceScheduleReferences(schedule.id, referenceIds, requester.email, t);
 
-  return withNextPublish((await findScheduleById(schedule.id, t))!);
+  return findResponse(schedule.id, t);
 };
 
 export const getAllSchedulesService = async (
@@ -165,11 +167,11 @@ export const getAllSchedulesService = async (
     limit,
     t
   );
-  return { rows: rows.map(withNextPublish), count };
+  return { rows: await toResponse(rows, t), count };
 };
 
 export const getScheduleByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  return withNextPublish(await getOwnedSchedule(id, requester, t));
+  return (await toResponse([await getOwnedSchedule(id, requester, t)], t))[0]!;
 };
 
 export const updateScheduleService = async (id: string, input: ScheduleInput, requester: Requester, t: Transaction) => {
@@ -181,7 +183,7 @@ export const updateScheduleService = async (id: string, input: ScheduleInput, re
   await replaceScheduleReferences(id, referenceIds, requester.email, t);
   await cancelUpcoming(id, requester.email, t);
 
-  return withNextPublish((await findScheduleById(id, t))!);
+  return findResponse(id, t);
 };
 
 // hentikan / jalankan lagi tanpa mengirim ulang seluruh isi jadwal
@@ -192,7 +194,7 @@ export const setScheduleActiveService = async (id: string, is_active: boolean, r
   }
   await updateSchedule(id, { is_active, updated_by: requester.email }, t);
   if (!is_active) await cancelUpcoming(id, requester.email, t);
-  return withNextPublish((await findScheduleById(id, t))!);
+  return findResponse(id, t);
 };
 
 export const deleteScheduleService = async (id: string, requester: Requester, t: Transaction) => {

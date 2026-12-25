@@ -19,6 +19,7 @@ import { readFacebookAudience, readFacebookPost, readInstagramAudience, readInst
 import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing-contents/canvas';
 import { comparePosts } from '../src/services/marketing-contents/evaluation';
 import { upcomingMoments } from '../src/services/marketing-contents/moments';
+import { categoryOn, mediaTypeFor, slotsBetween, weeklyHorizon, type SlotSchedule } from '../src/services/marketing-schedules/slots';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -469,5 +470,47 @@ describe('ide dan evaluasi konten', () => {
     assert.equal(comparePosts([post(1, 'a'), post(2, 'b'), post(3, 'c'), post(4, 'd')]), null);
     const text = comparePosts([1, 9, 5, 7, 3].map((value) => post(value, `topik ${value}`)))!;
     assert.match(text, /^Paling berhasil:\n- Edukasi, slide, Senin.*interaksi 9. Isi: topik 9\n.*topik 7\n\nPaling sepi:\n.*topik 3\n.*topik 1$/);
+  });
+});
+
+describe('jadwal konten mingguan', () => {
+  const wib = (value: string) => new Date(`${value}:00+07:00`);
+  // Senin sampai Jumat, mulai Rabu 6 Januari 2027
+  const schedule: SlotSchedule = {
+    repeat_type: 'weekly', days_of_week: [1, 2, 3, 4, 5], publish_times: ['19:00'], start_date: '2027-01-06', end_date: null,
+    category_id: 'promo', category_ids: ['promo', 'edukasi'], media_type: 'carousel', with_story: true,
+  };
+
+  it('Sabtu menyiapkan sampai Minggu pekan berikutnya, dan tetap di pekan itu sampai Jumat', () => {
+    assert.equal(weeklyHorizon(wib('2027-01-09T00:00')).toISOString(), wib('2027-01-17T23:59').toISOString());
+    assert.equal(weeklyHorizon(wib('2027-01-15T23:00')).toISOString(), wib('2027-01-17T23:59').toISOString());
+    assert.equal(weeklyHorizon(wib('2027-01-16T00:00')).toISOString(), wib('2027-01-24T23:59').toISOString());
+  });
+
+  it('kategori berganti tiap hari tayang, akhir pekan tidak dihitung', () => {
+    const days = ['2027-01-06', '2027-01-07', '2027-01-08', '2027-01-11', '2027-01-12', '2027-01-20'];
+    assert.deepEqual(days.map((day) => categoryOn(schedule, day)), ['promo', 'edukasi', 'promo', 'edukasi', 'promo', 'promo']);
+    assert.equal(categoryOn({ ...schedule, category_ids: [] }, '2027-01-07'), 'promo');
+    assert.equal(categoryOn({ ...schedule, repeat_type: 'daily', days_of_week: [] }, '2027-01-09'), 'edukasi');
+  });
+
+  it('Story menyusul 30 menit setelah postingan dengan kategori yang sama', () => {
+    const slots = slotsBetween(schedule, wib('2027-01-09T09:00'), weeklyHorizon(wib('2027-01-09T09:00')));
+    assert.equal(slots.length, 10);
+    assert.deepEqual(slots.slice(0, 2), [
+      { scheduledAt: wib('2027-01-11T19:00'), media_type: 'carousel', category_id: 'edukasi' },
+      { scheduledAt: wib('2027-01-11T19:30'), media_type: 'story', category_id: 'edukasi' },
+    ]);
+    // postingannya sudah tayang, Story-nya belum
+    const between = slotsBetween(schedule, wib('2027-01-11T19:10'), wib('2027-01-11T21:00'));
+    assert.deepEqual(between.map((slot) => slot.media_type), ['story']);
+  });
+
+  it('Facebook cukup satu gambar, dan Story hanya untuk Instagram dan Facebook', () => {
+    const options = { facebook_single_image: true, with_story: true };
+    assert.equal(mediaTypeFor(options, { media_type: 'carousel' }, 'Facebook'), 'image');
+    assert.equal(mediaTypeFor(options, { media_type: 'carousel' }, 'Instagram'), 'carousel');
+    assert.equal(mediaTypeFor(options, { media_type: 'story' }, 'TikTok'), null);
+    assert.equal(mediaTypeFor({ ...options, facebook_single_image: false }, { media_type: 'carousel' }, 'Facebook'), 'carousel');
   });
 });
