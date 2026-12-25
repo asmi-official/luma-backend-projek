@@ -42,6 +42,7 @@ const marketingAnswer = (chat: any): string | null => {
     const count = Number(/CAROUSEL of exactly (\d+)/.exec(system)?.[1] ?? 0);
     return JSON.stringify({ image_prompt: 'Satu gambar', image_prompts: Array.from({ length: count }, (_, index) => `Rancangan ${index + 1}`) });
   }
+  if (/^Kamu analis media sosial/.test(system)) return '- Edukasi paling ramai, interaksi 9';
   return /^You check an AI-generated/.test(system) ? '{"problems": []}' : null;
 };
 const paint = (width: number, height: number, background = '#4e5bd6') =>
@@ -2131,6 +2132,42 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('POST', `/marketing-contents/${konten.id}/regenerate`)).status, 400);
     assert.equal((await owner('DELETE', `/marketing-contents/${konten.id}`)).status, 200);
     assert.equal((await fetch(URL + new globalThis.URL(konten.slides[1].url).pathname)).status, 404);
+  });
+
+  it('konten AI memakai pelajaran dari hasil postingan sebelumnya di platform yang sama', async () => {
+    const { owner } = await setup('Evaluasi');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Evaluasi');
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma Evaluasi', brand_colors: ['#4e5bd6'] })).body.data;
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const buat = async () => {
+      const dibuat = await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips' });
+      assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const row = (await owner('GET', `/marketing-contents/${dibuat.body.data[0].id}`)).body.data;
+        if (!['queued', 'generating'].includes(row.status)) return row;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      throw new Error('konten tidak selesai dibuat');
+    };
+    const pertama = await buat();
+    assert.equal(pertama.evaluation, null, 'belum ada hasil postingan');
+
+    const db = openDatabase();
+    await db.query(
+      `INSERT INTO marketing_publications (id, social_account_id, content_id, status, scheduled_at, published_at, insights, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+       SELECT gen_random_uuid(), :akun, id, 'published', now(), now() - interval '2 days', jsonb_build_object('reach', 10 * n, 'interactions', n), user_id, owner_id, company_id, 'tes', 'tes', now(), now()
+         FROM marketing_contents, generate_series(1, 6) n WHERE id = :id`,
+      { replacements: { akun: akun.id, id: pertama.id } }
+    );
+    await db.close();
+    const kedua = await buat();
+    assert.equal(kedua.status, 'draft', kedua.error);
+    assert.equal(kedua.evaluation, '- Edukasi paling ramai, interaksi 9');
+    const milikKedua = chats.map((chat) => String(chat.messages[0].content)).filter((text) => text.includes(kedua.evaluation));
+    assert.deepEqual(
+      ['Kamu perencana', 'You are an art director', 'Kamu copywriter'].map((awal) => milikKedua.some((text) => text.startsWith(awal))),
+      [true, true, true]
+    );
   });
 
   it('slide buatan AI yang berhenti di tengah dilanjutkan tanpa mengulang slide yang sudah jadi', async () => {

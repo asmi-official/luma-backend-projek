@@ -311,6 +311,7 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
     id,
     {
       slides: [],
+      evaluation: null,
       ...(input.prompt !== undefined && { prompt: parsePrompt(input.prompt) }),
       ...(content.media_type === 'video' && { consistency_guide: null, caption: null, music_prompt: null, music_file_id: null, music_url: null }),
       status: 'queued',

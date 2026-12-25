@@ -72,6 +72,7 @@ export interface MarketingContentAttributes {
   music_prompt: string | null; // video: suasana backsound dari storyboard (bahasa Inggris, untuk AI musik)
   music_file_id: string | null; // video: file backsound, disimpan supaya menyambung ulang tidak membuat musik lagi
   music_url: string | null;
+  evaluation: string | null; // pelajaran dari hasil postingan sebelumnya, dipakai AI untuk konten ini
   style_notes: string | null; // gaya editing yang dibaca AI dari referensi (tanpa warna)
   image_prompt: string | null;
   image_model: string | null;
@@ -117,6 +118,7 @@ export interface MarketingContentCreationAttributes
     | 'music_url'
     | 'thumbnail_file_id'
     | 'thumbnail_url'
+    | 'evaluation'
     | 'style_notes'
     | 'image_prompt'
     | 'image_model'
@@ -160,6 +162,7 @@ class MarketingContent
   declare music_url: string | null;
   declare thumbnail_file_id: string | null;
   declare thumbnail_url: string | null;
+  declare evaluation: string | null;
   declare style_notes: string | null;
   declare image_prompt: string | null;
   declare image_model: string | null;
@@ -326,6 +329,10 @@ MarketingContent.init(
       type: DataTypes.TEXT,
       allowNull: true,
       defaultValue: null,
+    },
+    evaluation: {
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     style_notes: {
       type: DataTypes.TEXT,

@@ -17,6 +17,8 @@ import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-make
 import { publishFacebookCarousel, publishFacebookStory, publishInstagramCarousel, publishInstagramStory } from '../src/clients/meta-publish';
 import { readFacebookAudience, readFacebookPost, readInstagramAudience, readInstagramPost } from '../src/clients/meta-insights';
 import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing-contents/canvas';
+import { comparePosts } from '../src/services/marketing-contents/evaluation';
+import { upcomingMoments } from '../src/services/marketing-contents/moments';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -447,5 +449,25 @@ describe('audiens dari Graph API', () => {
     // komentar butuh izin tersendiri; penolakannya tidak menghilangkan suka
     deniedField = 'comments';
     assert.deepEqual(await readFacebookPost(target), { likes: 4, shares: 0, interactions: 4 });
+  });
+});
+
+describe('ide dan evaluasi konten', () => {
+  it('momen mengikuti tanggal tayang, termasuk Ramadhan dan Lebaran', () => {
+    const at = (date: string) => upcomingMoments(new Date(`${date}T19:00:00+07:00`));
+    assert.deepEqual(at('2026-12-24'), ['Natal (1 hari lagi)', 'Malam Tahun Baru (7 hari lagi)', 'Tahun Baru (8 hari lagi)']);
+    assert.ok(at('2027-02-01').some((moment) => /^Ramadhan \(\d hari lagi\)$/.test(moment)));
+    const ramadhan = at('2027-03-01');
+    assert.equal(ramadhan[0], 'Ramadhan (sedang berlangsung)');
+    assert.ok(ramadhan.some((moment) => moment.startsWith('Idul Fitri')));
+    assert.deepEqual(at('2027-07-10'), []);
+  });
+
+  it('postingan dibandingkan setelah datanya cukup, yang paling ramai lebih dulu', () => {
+    const post = (interactions: number, topic: string) =>
+      ({ published_at: new Date('2026-12-21T19:00:00+07:00'), media_type: 'carousel', category: 'Edukasi', topic, insights: { reach: 50, interactions } }) as const;
+    assert.equal(comparePosts([post(1, 'a'), post(2, 'b'), post(3, 'c'), post(4, 'd')]), null);
+    const text = comparePosts([1, 9, 5, 7, 3].map((value) => post(value, `topik ${value}`)))!;
+    assert.match(text, /^Paling berhasil:\n- Edukasi, slide, Senin.*interaksi 9. Isi: topik 9\n.*topik 7\n\nPaling sepi:\n.*topik 3\n.*topik 1$/);
   });
 });

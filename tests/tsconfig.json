@@ -1,6 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
+    "types": ["node", "multer"],
     "rootDir": "..",
     "noEmit": true
   },

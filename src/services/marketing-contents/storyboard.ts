@@ -2,7 +2,7 @@ import { chatCompletion, type ChatContentPart } from '../../clients/middleware-a
 import logger from '../../config/logger';
 import { AppError } from '../../utils/app-error';
 import { SCENE_MUSIC_LEVELS, type SceneMusicLevel } from '../marketing-content-scenes/model';
-import { briefSummary, requestSummary, toImagePart, type GenerationContext, type MiddlewareAuth } from './context';
+import { briefSummary, evaluationNote, requestSummary, toImagePart, type GenerationContext, type MiddlewareAuth } from './context';
 import { VIDEO_CLIP_SEC, type ConsistencyGuide, type StoryTemplate } from './model';
 import type MarketingContent from './model';
 import { parseJsonObject } from '../../utils/parse-json';
@@ -87,7 +87,8 @@ const composeScenePrompt = (
 const isDrama = (content: MarketingContent): boolean => content.story_template === 'drama_dialog';
 const storyArc = (content: MarketingContent) => STORY_ARCS[content.story_template ?? 'product_showcase'];
 
-const storyboardInstructions = ({ content, brief, platform, references, product }: GenerationContext, durations: number[]): string => {
+const storyboardInstructions = (context: GenerationContext, durations: number[]): string => {
+  const { content, brief, platform, references, product } = context;
   const template = storyArc(content);
   return [
     `You are a creative director writing a storyboard for a ${durations.reduce((a, b) => a + b, 0)}-second vertical (9:16) ${platform} promo video. Each scene is generated separately by an AI video generator (Veo) and the clips are joined in order, so the look must stay consistent between scenes.`,
@@ -114,6 +115,7 @@ const storyboardInstructions = ({ content, brief, platform, references, product 
     brief.target_audience && `Target audience: ${brief.target_audience}`,
     brief.notes && `Brand notes for the AI (apply only what concerns the video): ${brief.notes}`,
     `Request from the business: ${content.prompt}`,
+    evaluationNote(context),
     `Respond with JSON only, no other text: {"style_notes": "<reference visual style in 1-3 sentences without colors, or null>", "characters": {"TAG": "<English description>"}, "style": "<English style>", "call_to_action": "<short Indonesian call to action>", "music": "<English backsound description>", "scenes": [{"title": "<role in the arc, Indonesian>", "visual": "<Indonesian>", "speaker": "<TAG or NARATOR or null>", "dialog": "<Indonesian line or null>", "on_screen_text": "<Indonesian or null>", "uses_product": true, "music": "full | soft | none", "prompt": "<English Veo prompt>"}]}`,
   ]
     .filter(Boolean)
