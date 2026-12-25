@@ -2167,7 +2167,7 @@ describe('Chat AI', () => {
 
     aiAnswer = '';
     const failed = await ask(token, { content: 'Lagi' }).finally(() => (aiAnswer = 'Jawaban AI'));
-    assert.deepEqual([failed.status, failed.body.message], [502, 'AI tidak mengembalikan jawaban']);
+    assert.deepEqual([failed.status, failed.body.message], [503, 'AI tidak mengembalikan jawaban']);
   });
 
   it('AI yang limit atau gangguan dijelaskan tanpa pesan teknis penyedianya', async () => {
