@@ -16,6 +16,12 @@ export interface SaveMiddlewareKeyInput {
   api_key: string;
 }
 
+// API key layanan AI (mis. ChatGPT dari platform.openai.com), untuk layanan yang tidak memakai login browser
+export interface SaveAIKeyInput {
+  provider_id?: string;
+  api_key?: string;
+}
+
 export interface UpdateAIAccountInput {
   enabled?: boolean;
 }

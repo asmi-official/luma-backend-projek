@@ -28,6 +28,8 @@ let aiAnswer = 'Jawaban AI';
 let aiFailure: { status: number; message: string } | null = null;
 /** Akun AI milik usaha di middleware, dipakai bila Luma meminta X-AI-Source */
 let hasAIAccount = false;
+const aiAccounts: any[] = [];
+const aiAccountCalls: any[] = [];
 const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 const fakeMiddleware = http.createServer(async (req, res) => {
@@ -50,7 +52,16 @@ const fakeMiddleware = http.createServer(async (req, res) => {
     const error = { message: 'belum ada akun AI yang terhubung', type: 'no_ai_account' };
     return void res.writeHead(402, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }));
   }
+  if (req.url?.startsWith('/api/ai/accounts') && req.method !== 'GET') {
+    aiAccountCalls.push({ method: req.method, url: req.url, body });
+    if (body.api_key === 'sk-salah') {
+      return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: 'API key ditolak ChatGPT' }));
+    }
+    if (req.method === 'POST') aiAccounts.push({ id: 'akun-1', provider_id: body.provider_id, name: body.name, status: 'ok' });
+    return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: aiAccounts[0] }));
+  }
   const data: Record<string, unknown> = {
+    '/api/ai/accounts': { data: aiAccounts },
     '/api/auth/register': { data: { access_token: 'token' } },
     '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
     '/v1/chat/completions': { choices: [{ message: { content: isChat && isSummary(body) ? 'RINGKASAN' : aiAnswer } }] },
@@ -2348,6 +2359,31 @@ describe('Chat AI', () => {
       assert.equal(res.status, 400);
       assert.match(res.body.errors[0].message, message);
     }
+  });
+});
+
+describe('AI Connect', () => {
+  it('menyimpan dan mengganti API key ChatGPT lewat middleware, tanpa mengirimnya balik', async () => {
+    const { token } = await register('KunciAI');
+    const save = (body: object) => api(token)('PUT', '/ai-connector/api-key', body);
+    const provider_id = 'chatgpt';
+
+    for (const [body, field] of [[{ api_key: 'sk-a' }, 'provider_id'], [{ provider_id }, 'api_key'], [{ provider_id, api_key: 'x'.repeat(1001) }, 'api_key']] as const) {
+      const res = await save(body);
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field]);
+    }
+    const rejected = await save({ provider_id, api_key: 'sk-salah' });
+    assert.deepEqual([rejected.status, rejected.body.message], [400, 'API key ditolak ChatGPT']);
+
+    aiAccountCalls.length = 0;
+    const saved = await save({ provider_id, api_key: ' sk-satu ' });
+    assert.equal(saved.status, 200);
+    assert.doesNotMatch(JSON.stringify(saved.body), /sk-satu/);
+    await save({ provider_id, api_key: 'sk-dua' });
+    assert.deepEqual(aiAccountCalls, [
+      { method: 'POST', url: '/api/ai/accounts', body: { provider_id, name: 'API key', api_key: 'sk-satu' } },
+      { method: 'PATCH', url: '/api/ai/accounts/akun-1', body: { api_key: 'sk-dua', enabled: true } },
+    ]);
   });
 });
 
