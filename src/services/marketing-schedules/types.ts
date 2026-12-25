@@ -11,7 +11,8 @@ export interface ScheduleInput {
   category_id?: string;
   category_name?: string;
   theme?: string | null;
-  media_type?: string; // image (bawaan) | video
+  media_type?: string; // image (bawaan) | carousel | story | video
+  slide_count?: number; // carousel: 3, 4, atau 5
   duration_sec?: number; // video: 30, 45, atau 60
   story_template?: string; // video: drama_dialog | product_showcase (bawaan)
   with_text_overlay?: boolean; // video: teks layar ditempel (bawaan true)

@@ -12,7 +12,8 @@ export interface MarketingScheduleAttributes {
   brief_id: string;
   category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), mengarahkan caption
   theme: string | null; // arahan isi konten; kosong = AI menentukan ide sendiri setiap tayang
-  media_type: ContentMediaType; // gambar atau video untuk setiap konten jadwal ini
+  media_type: ContentMediaType; // gambar, slide, Story, atau video untuk setiap konten jadwal ini
+  slide_count: number | null; // slide: jumlah gambarnya
   duration_sec: number | null; // video: 30, 45, atau 60 detik
   story_template: StoryTemplate | null; // video: drama_dialog atau product_showcase
   with_text_overlay: boolean; // video: teks layar tiap adegan ditempel ke video akhir
@@ -38,7 +39,7 @@ export interface MarketingScheduleAttributes {
 export interface MarketingScheduleCreationAttributes
   extends Optional<
     MarketingScheduleAttributes,
-    'id' | 'theme' | 'media_type' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
+    'id' | 'theme' | 'media_type' | 'slide_count' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
   > {}
 
 class MarketingSchedule
@@ -51,6 +52,7 @@ class MarketingSchedule
   declare category_id: string;
   declare theme: string | null;
   declare media_type: ContentMediaType;
+  declare slide_count: number | null;
   declare duration_sec: number | null;
   declare story_template: StoryTemplate | null;
   declare with_text_overlay: boolean;
@@ -123,6 +125,11 @@ MarketingSchedule.init(
       type: DataTypes.STRING(10),
       allowNull: false,
       defaultValue: 'image',
+    },
+    slide_count: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
     },
     duration_sec: {
       type: DataTypes.INTEGER,

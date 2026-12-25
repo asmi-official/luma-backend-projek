@@ -80,6 +80,7 @@ const planSlot = async (schedule: MarketingSchedule, scheduledAt: Date): Promise
             prompt: schedule.theme ?? '',
             brand_colors: brief?.brand_colors ?? [],
             media_type: schedule.media_type,
+            slide_count: schedule.slide_count,
             duration_sec: schedule.duration_sec,
             story_template: schedule.story_template,
             with_text_overlay: schedule.with_text_overlay,

@@ -756,6 +756,20 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 - Aset mengikuti cabang foldernya; konten & jadwal mengikuti cabang brief-nya, dan hanya bisa memakai akun, kategori, referensi, dan produk dari cabang itu.
 - Semua daftar menerima `?company_id=`; tanpa itu isinya semua cabang yang boleh dibuka peminta. Nama brief, nama folder, nama kategori, dan akun sosial media unik per cabang.
 
+## Slide dan Story (`/api/marketing-contents`)
+
+`media_type` konten: `image`, `carousel` (slide), `story`, atau `video`. Slide dan Story diposting otomatis ke Instagram dan Facebook; akun TikTok otomatis ditolak karena API-nya hanya menerima video dari Luma.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| POST | `/api/marketing-contents/upload` | Multipart: `images` (1 sampai 10, JPG/PNG/WEBP, maks. 10 MB per gambar), `placement` (`feed` / `story`), `account_ids[]`, `caption?`, `publish_at?`, `company_id?`. Tanpa AI dan tanpa brief, langsung disetujui |
+| POST | `/api/marketing-contents/generate` | Dibuat AI: `media_type: "carousel"` + `slide_count` (3, 4, 5), atau `media_type: "story"`. Jadwal tayang menerima field yang sama |
+| POST | `/api/marketing-contents/:id/resume` | Lanjutkan video atau slide yang berhenti di tengah; yang sudah jadi tidak dibuat ulang |
+
+- Unggahan `feed` dengan beberapa gambar menjadi satu postingan slide; `story` menjadi satu konten per gambar, tayang berurutan.
+- Gambar disimpan sebagai JPEG. Slide memakai rasio slide pertama (4:5 sampai 1.91:1), Story 9:16; gambar yang rasionya berbeda tetap utuh dengan latar blur.
+- `slides` berisi semua gambar slide; `result_url` berisi sampulnya (salinan slide pertama).
+
 ## Brief & Aset (`/api/marketing-briefs`)
 
 Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.

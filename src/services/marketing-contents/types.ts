@@ -13,11 +13,21 @@ export interface GenerateContentInput {
   prompt?: string | null;
   reference_asset_ids?: unknown;
   publish_at?: string | null;
-  media_type?: string; // image (bawaan) | video
+  media_type?: string; // image (bawaan) | carousel | story | video
+  slide_count?: number; // carousel: 3, 4, atau 5
   duration_sec?: number; // video: 30, 45, atau 60
   story_template?: string; // video: drama_dialog | product_showcase (bawaan)
   with_text_overlay?: boolean; // video: teks layar ditempel (bawaan true)
   with_music?: boolean; // video: backsound dibuat AI (bawaan true)
+}
+
+/** Unggah Konten (multipart): gambar yang sudah jadi di field "images", urut; feed dengan beberapa gambar = slide */
+export interface UploadContentInput {
+  company_id?: string; // cabang pemilik, default Pusat
+  placement?: string; // feed | story
+  account_ids?: unknown;
+  caption?: string; // tidak dipakai Story
+  publish_at?: string | null; // kosong = segera
 }
 
 export interface UpdateContentInput {

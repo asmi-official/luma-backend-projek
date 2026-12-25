@@ -1,4 +1,4 @@
-import { chatCompletion, editImage, generateImage, type ChatContentPart } from '../../clients/middleware-ai';
+import { chatCompletion, editImage, generateImage, type ChatContentPart, type InputImage } from '../../clients/middleware-ai';
 import { AppError } from '../../utils/app-error';
 import {
   aspectLabel,
@@ -40,6 +40,9 @@ const SCENE_RULES =
 const TIKTOK_SAFE_AREA =
   'TikTok covers part of the canvas with its own buttons and caption: keep all text and the product out of the top 10%, the bottom 20% and the right 12%; only background may continue there.';
 
+const STORY_SAFE_AREA =
+  'This is an Instagram/Facebook Story: the app covers the top and bottom with its own interface. Keep all text and the product out of the top 14% and the bottom 20%; only background may continue there.';
+
 // logo dan segel resmi yang dikarang AI bisa menyesatkan pembeli
 const NO_INVENTED_MARKS =
   'Do not invent a logo, emblem or brand icon. Do not draw official certification marks or seals (halal certification logo, BPOM, SNI, award badges): a claim such as "Halal" is an ordinary word in the same font as the supporting text, with no icon, badge or Arabic script beside it.';
@@ -52,7 +55,10 @@ interface ImagePlan {
   image_prompt: string;
 }
 
-const imageInstructions = ({ content, brief, format, platform, references, product }: GenerationContext): string => {
+const singleImageTask =
+  'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (colors named in words such as deep red, never as hex codes, which the generator would print), the product, and the requested message>"}';
+
+const imageInstructions = ({ content, brief, format, platform, references, product }: GenerationContext, task: string): string => {
   const palette = content.brand_colors.join(', ');
   const hasProduct = product.photos.length > 0;
   return [
@@ -65,6 +71,7 @@ const imageInstructions = ({ content, brief, format, platform, references, produ
     COPY_RULES,
     SCENE_RULES,
     platform.trim().toLowerCase() === 'tiktok' ? TIKTOK_SAFE_AREA : null,
+    content.media_type === 'story' ? STORY_SAFE_AREA : null,
     hasProduct
       ? 'The business also attached its REAL PRODUCT PHOTOS' +
         (product.logo ? ' and its REAL LOGO' : '') +
@@ -76,14 +83,15 @@ const imageInstructions = ({ content, brief, format, platform, references, produ
     brief.notes &&
       `Brand notes for the AI. These are RULES to follow, not text to print: never copy their wording into the image. Something that must be mentioned becomes natural customer-facing copy (a note "wajib menyebut halal" becomes "Halal", never "Wajib halal"): ${brief.notes}`,
     `Request from the business: ${content.prompt}`,
-    'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (colors named in words such as deep red, never as hex codes, which the generator would print), the product, and the requested message>"}',
+    task,
   ]
     .filter(Boolean)
     .join('\n\n');
 };
 
-const planImage = async (auth: MiddlewareAuth, context: GenerationContext): Promise<ImagePlan> => {
-  const { content, format, references, product } = context;
+/** Rancangan dari model chat; task menentukan bentuk jawabannya (satu gambar atau beberapa slide) */
+export const askArtDirector = async (auth: MiddlewareAuth, context: GenerationContext, task: string) => {
+  const { content, references, product } = context;
   // gambar diberi label supaya model tahu mana referensi gaya dan mana produk asli
   const parts: ChatContentPart[] = [{ type: 'text', text: `Rancang gambar ${requestSummary(context)}` }];
   if (references.length > 0) parts.push({ type: 'text', text: 'Referensi gaya editing:' }, ...references.map(toImagePart));
@@ -93,31 +101,35 @@ const planImage = async (auth: MiddlewareAuth, context: GenerationContext): Prom
   const answer = await chatCompletion(
     auth,
     [
-      { role: 'system', content: imageInstructions(context) },
+      { role: 'system', content: imageInstructions(context, task) },
       { role: 'user', content: parts },
     ],
     // gambarnya dibuat di langkah berikut: tool generate_image middleware tidak ditawarkan di sini
     { conversationId: `marketing-content-${content.id}`, tools: false }
   );
 
-  const plan = parseJsonObject(answer);
-  const imagePrompt = typeof plan?.['image_prompt'] === 'string' ? plan['image_prompt'].trim() : '';
-  if (!imagePrompt) throw new AppError('AI tidak berhasil menyusun rancangan gambar, silakan buat ulang', 502);
-  const styleNotes = typeof plan?.['style_notes'] === 'string' ? plan['style_notes'].trim() || null : null;
+  const plan = parseJsonObject(answer) ?? {};
+  const styleNotes = typeof plan['style_notes'] === 'string' ? plan['style_notes'].trim() || null : null;
+  return { plan, style_notes: references.length > 0 ? styleNotes : null };
+};
 
-  // warna brand, keaslian produk/logo, dan rasio ditegaskan lagi di akhir prompt, supaya tidak tertimpa gaya referensi
-  return {
-    style_notes: references.length > 0 ? styleNotes : null,
-    image_prompt: [
-      imagePrompt,
-      `Color the background, typography and decorations only with these brand colors: ${content.brand_colors.join(', ')}. Do not show color swatches, palette samples or hex codes anywhere in the image.`,
-      authenticityRules(product),
-      product.logo ? NO_INVENTED_MARKS : `${NO_INVENTED_MARKS} Write the brand name as plain text.`,
-      `Image aspect ratio: ${aspectLabel(format)}. Fill the whole canvas. Do not draw app interface elements (icons, buttons, like/share symbols).`,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-  };
+/** Warna brand, keaslian produk/logo, dan rasio ditegaskan lagi di akhir prompt, supaya tidak tertimpa gaya referensi */
+export const finishImagePrompt = ({ content, format, product }: GenerationContext, imagePrompt: string): string =>
+  [
+    imagePrompt.trim(),
+    `Color the background, typography and decorations only with these brand colors: ${content.brand_colors.join(', ')}. Do not show color swatches, palette samples or hex codes anywhere in the image.`,
+    authenticityRules(product),
+    product.logo ? NO_INVENTED_MARKS : `${NO_INVENTED_MARKS} Write the brand name as plain text.`,
+    `Image aspect ratio: ${aspectLabel(format)}. Fill the whole canvas. Do not draw app interface elements (icons, buttons, like/share symbols).`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+const planImage = async (auth: MiddlewareAuth, context: GenerationContext): Promise<ImagePlan> => {
+  const { plan, style_notes } = await askArtDirector(auth, context, singleImageTask);
+  const imagePrompt = typeof plan['image_prompt'] === 'string' ? plan['image_prompt'].trim() : '';
+  if (!imagePrompt) throw new AppError('AI tidak berhasil menyusun rancangan gambar, silakan buat ulang', 502);
+  return { style_notes, image_prompt: finishImagePrompt(context, imagePrompt) };
 };
 
 // aturan keaslian untuk pembuat gambar; urutan lampiran sama dengan productInputs
@@ -126,7 +138,7 @@ const authenticityRules = (product: ProductAssets): string | null => {
   if (photoCount === 0 && !product.logo) return null;
   const order = [
     photoCount > 0 && `${photoCount === 1 ? 'the first image is' : `the first ${photoCount} images are`} the real product photo${photoCount > 1 ? 's' : ''}`,
-    product.logo && `the ${photoCount > 0 ? 'last' : 'attached'} image is the real brand logo`,
+    product.logo && `image number ${photoCount + 1} is the real brand logo`,
   ]
     .filter(Boolean)
     .join('; ');
@@ -144,8 +156,13 @@ const authenticityRules = (product: ProductAssets): string | null => {
 type ImageMedia = Awaited<ReturnType<typeof generateImage>>;
 
 /** Gambar dibuat lalu diperiksa; yang bermasalah dibuat ulang dengan catatan perbaikan, dan yang paling sedikit masalahnya dipakai */
-const createReviewedImage = async (auth: MiddlewareAuth, context: GenerationContext, prompt: string): Promise<ImageMedia> => {
-  const inputs = productInputs(context.product);
+export const createReviewedImage = async (
+  auth: MiddlewareAuth,
+  context: GenerationContext,
+  prompt: string,
+  extraInputs: InputImage[] = []
+): Promise<ImageMedia> => {
+  const inputs = [...productInputs(context.product), ...extraInputs];
   // dengan gambar bahan, middleware memakai size sebagai rasio persis; tanpa bahan, hanya ukuran GPT Image yang diterima
   const size = inputs.length > 0 ? context.format : imageSizeFor(context.format);
   const create = (text: string): Promise<ImageMedia> => {

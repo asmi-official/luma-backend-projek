@@ -12,6 +12,7 @@ import {
   regenerateSceneService,
   deleteContentService,
 } from './service';
+import { uploadContentService } from './upload';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import { parseSortQuery, buildOrderFromSort } from '../../utils/query-filter';
@@ -27,6 +28,20 @@ export const generateContent = async (req: Request, res: Response): Promise<void
 
     await t.commit();
     sendCreated(res, result, 'Konten masuk antrean AI');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+// multipart/form-data: gambar di field "images", urut sesuai slide
+export const uploadContent = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await uploadContentService(req.body ?? {}, (req.files as Express.Multer.File[] | undefined) ?? [], req.user!, t);
+
+    await t.commit();
+    sendCreated(res, result, 'Konten berhasil diunggah');
   } catch (err) {
     await t.rollback();
     handleError(err, res);
@@ -125,14 +140,14 @@ export const deleteContent = async (req: Request, res: Response): Promise<void> 
   }
 };
 
-// video: lanjutkan adegan yang gagal / belum jadi
+// video & slide: lanjutkan adegan / slide yang belum jadi
 export const resumeContent = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
     const result = await resumeContentService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
-    sendSuccess(res, result, 'Video dilanjutkan');
+    sendSuccess(res, result, 'Pembuatan konten dilanjutkan');
   } catch (err) {
     await t.rollback();
     handleError(err, res);
