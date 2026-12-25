@@ -777,7 +777,7 @@ Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. W
 | Method | Endpoint | Fungsi |
 |---|---|---|
 | GET | `/api/marketing-audience` | Semua akun (`?company_id=`): `status`, pengikut dan perubahannya, jangkauan, tayangan, interaksi 28 hari, dan `demographics` (`followers`, `engaged`) per `age`, `gender`, `city`, `country` |
-| GET | `/api/marketing-audience/posts` | Postingan yang sudah tayang beserta `insights` (`?company_id=`, `?social_account_id=`, pagination) |
+| GET | `/api/marketing-audience/posts` | Postingan yang sudah tayang beserta `insights` (`?company_id=`, `?social_account_id=`, `?search=` di caption, `?category_id=` atau `none`, `?media_type=`, pagination) |
 | POST | `/api/marketing-audience/:id/refresh` | Baca ulang satu akun sekarang, paling cepat 5 menit sekali |
 
 - Meta baru memberi demografi setelah akun punya 100 pengikut (`status: "too_small"`). Umur dan gender hanya ada untuk Instagram; Facebook hanya memberi kota dan negara. Demografi hanya ada per akun, tidak per postingan.

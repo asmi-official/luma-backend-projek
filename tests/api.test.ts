@@ -2207,6 +2207,19 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       );
     await tayang('post-baru', '1 day');
     await tayang('post-lama', '60 days');
+    // satu konten AI berkategori promo, satu unggahan sendiri tanpa kategori
+    const kategori = (await owner('POST', '/marketing-content-categories', { name: 'Promo Audiens', company_id: a })).body.data.id;
+    const konten = async (external: string, media_type: string, caption: string, category_id: string | null) => {
+      const [[row]] = (await run(
+        `INSERT INTO marketing_contents (id, platform_id, format_id, category_id, prompt, media_type, caption, status, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+         VALUES (gen_random_uuid(), :instagram, :instagram, :category_id, '', :media_type, :caption, 'approved', :owner_id, :owner_id, :a, 'tes', 'tes', now(), now())
+         RETURNING id`,
+        { instagram, category_id, media_type, caption, owner_id, a }
+      )) as any;
+      await run('UPDATE marketing_publications SET content_id = :id WHERE external_post_id = :external', { id: row.id, external });
+    };
+    await konten('post-baru', 'image', 'Diskon 20% akhir tahun', kategori);
+    await konten('post-lama', 'carousel', 'Cara menghitung untung', null);
 
     const segar = await owner('POST', `/marketing-audience/${ig}/refresh`);
     assert.equal(segar.status, 200, JSON.stringify(segar.body));
@@ -2220,6 +2233,17 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(posts.data[0].insights.reach, 30);
     assert.equal(posts.data[1].insights, null);
     assert.ok(!metaRequests.some((route) => route.includes('post-lama')), 'postingan di atas 30 hari tidak dibaca lagi');
+
+    const captions = async (query: string) =>
+      (await owner('GET', `/marketing-audience/posts?${query}`)).body.data.map((row: any) => row.content.caption);
+    assert.equal(posts.data[0].content.category.value_param, 'Promo Audiens');
+    assert.deepEqual(await captions('search=UNTUNG'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions(`search=${encodeURIComponent('20%')}`), ['Diskon 20% akhir tahun']);
+    assert.deepEqual(await captions(`category_id=${kategori}`), ['Diskon 20% akhir tahun']);
+    assert.deepEqual(await captions('category_id=none'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions('media_type=carousel'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions(`media_type=carousel&category_id=${kategori}`), []);
+    assert.equal((await owner('GET', '/marketing-audience/posts?category_id=salah')).status, 400);
 
     // dibaca lagi di hari yang sama memperbarui baris yang sama
     await run(`UPDATE marketing_audience_snapshots SET updated_at = now() - interval '1 hour' WHERE social_account_id = :ig`, { ig });

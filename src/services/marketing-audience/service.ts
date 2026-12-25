@@ -1,4 +1,4 @@
-import type { Transaction, WhereOptions } from 'sequelize';
+import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import type { Demographics } from '../../clients/meta-insights';
 import sequelize from '../../databases';
 import { AppError, NotFoundError } from '../../utils/app-error';
@@ -70,6 +70,19 @@ export const getAudienceService = async (query: AudienceQuery, requester: Reques
   return presentAccounts(await findAudienceAccounts(await branchScope(requester, owner_id, query.company_id, t), t), t);
 };
 
+const NO_CATEGORY = 'none';
+
+/** Pencarian dan filter log konten; null = tidak ada yang dipilih */
+const contentFilter = ({ search, category_id, media_type }: AudiencePostQuery): WhereOptions | null => {
+  const keyword = search?.trim().replace(/[\\%_]/g, '\\$&');
+  const where = {
+    ...(keyword && { caption: { [Op.iLike]: `%${keyword}%` } }),
+    ...(category_id && { category_id: category_id === NO_CATEGORY ? null : assertUuid(category_id, 'category_id', 'Kategori') }),
+    ...(media_type && { media_type }),
+  };
+  return Object.keys(where).length > 0 ? where : null;
+};
+
 export const getAudiencePostsService = async (
   query: AudiencePostQuery,
   { page, limit }: { page: number; limit: number },
@@ -81,7 +94,7 @@ export const getAudiencePostsService = async (
   if (query.social_account_id) {
     Object.assign(where, { social_account_id: assertUuid(query.social_account_id, 'social_account_id', 'Akun sosial media') });
   }
-  return findPublishedPosts(where, page, limit, t);
+  return findPublishedPosts(where, contentFilter(query), page, limit, t);
 };
 
 /** Tombol Perbarui. Membaca platform tanpa transaksi terbuka, karena bisa memakan beberapa detik */

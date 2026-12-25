@@ -107,7 +107,13 @@ export const findMeasurablePosts = (social_account_id: string, since: Date, stor
       .filter((row) => !row.isStory || row.published_at >= storySince)
   );
 
-export const findPublishedPosts = (where: WhereOptions, page: number, limit: number, t: Transaction) =>
+export const findPublishedPosts = (
+  where: WhereOptions,
+  contentWhere: WhereOptions | null,
+  page: number,
+  limit: number,
+  t: Transaction
+) =>
   MarketingPublication.findAndCountAll({
     where: { ...where, status: 'published' },
     attributes: ['id', 'social_account_id', 'published_at', 'permalink', 'insights', 'insights_at'],
@@ -115,9 +121,11 @@ export const findPublishedPosts = (where: WhereOptions, page: number, limit: num
       {
         model: MarketingContent,
         as: 'content',
-        attributes: ['id', 'media_type', 'caption', 'result_url', 'thumbnail_url'],
-        required: false,
+        attributes: ['id', 'media_type', 'caption', 'result_url', 'thumbnail_url', 'category_id'],
+        // tanpa filter, postingan yang kontennya sudah hilang tetap terdaftar
+        ...(contentWhere ? { where: contentWhere, required: true } : { required: false }),
         paranoid: false,
+        include: [{ model: FlexParam, as: 'category', attributes: ['id', 'value_param'], required: false }],
       },
       {
         model: MarketingSocialAccount,
