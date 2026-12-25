@@ -8,10 +8,12 @@ import { AppError } from '../utils/app-error';
  */
 export type AIErrorCode = 'ai_limit' | 'ai_timeout' | 'ai_unavailable' | 'ai_trial_used';
 
+// 503, bukan 502 atau 504: Cloudflare mengganti isi balasan 502 dan 504 dengan halamannya sendiri, sehingga pesan dan
+// `code` ini tidak sampai ke layar
 const ERRORS: Record<AIErrorCode, { message: string; status: number }> = {
   ai_limit: { message: 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.', status: 429 },
-  ai_timeout: { message: 'AI terlalu lama menjawab. Silakan coba beberapa saat lagi.', status: 504 },
-  ai_unavailable: { message: 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.', status: 502 },
+  ai_timeout: { message: 'AI terlalu lama menjawab. Silakan coba beberapa saat lagi.', status: 503 },
+  ai_unavailable: { message: 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.', status: 503 },
   // jatah 9Router bawaan Luma habis dan usaha ini belum punya akun AI sendiri (services/ai-connector/trial.ts)
   ai_trial_used: { message: 'Jatah coba AI gratis sudah habis. Sambungkan akun AI Anda untuk melanjutkan.', status: 402 },
 };

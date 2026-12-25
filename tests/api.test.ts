@@ -2174,7 +2174,7 @@ describe('Chat AI', () => {
     const { token } = await register('ChatLimit');
     const cases = [
       { status: 400, message: '[429]: You exceeded your current quota', expected: [429, 'ai_limit', 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.'] },
-      { status: 503, message: 'overloaded', expected: [502, 'ai_unavailable', 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.'] },
+      { status: 503, message: 'overloaded', expected: [503, 'ai_unavailable', 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.'] },
       { status: 400, message: 'maximum context length', expected: [400, undefined, 'AI: maximum context length'] },
     ];
     try {
@@ -2197,7 +2197,7 @@ describe('Chat AI', () => {
       assert.equal((await tanya()).status, 200);
       hasAIAccount = false;
       aiFailure = { status: 503, message: 'overloaded' };
-      assert.equal((await tanya()).status, 502);
+      assert.equal((await tanya()).status, 503);
       aiFailure = null;
       // jawaban akun sendiri dan yang gagal tidak mengurangi jatah
       for (let i = 0; i < 20; i += 1) assert.equal((await tanya()).status, 200, `jatah ke-${i + 1}`);
