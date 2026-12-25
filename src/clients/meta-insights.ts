@@ -212,26 +212,28 @@ export const readFacebookAudience = async ({ externalId, accessToken }: InsightT
 export const readFacebookPost = async ({ externalId, accessToken }: InsightTarget): Promise<PostInsights | null> => {
   const path = `/${encodeURIComponent(externalId)}`;
   type Count = { summary?: { total_count?: number } };
-  const readCounts = async () => {
+  type Fields = { shares?: { count?: number }; reactions?: Count; comments?: Count };
+  // satu kolom yang ditolak menggagalkan kolom lain di permintaan yang sama, dan tiap kolom butuh izin berbeda
+  const readField = async (fields: string): Promise<Fields | null> => {
     try {
-      return await get<{ shares?: { count?: number }; reactions?: Count; comments?: Count }>(facebookUrl(path), accessToken, {
-        fields: 'shares,reactions.limit(0).summary(true),comments.limit(0).summary(true)',
-      });
+      return await get<Fields>(facebookUrl(path), accessToken, { fields });
     } catch (err) {
       if (isRefusedMetric(err)) return null;
       throw err;
     }
   };
   try {
-    const [counts, reachRows, viewRows] = await Promise.all([
-      readCounts(),
+    const [reactionCount, commentCount, shareCount, reachRows, viewRows] = await Promise.all([
+      readField('reactions.limit(0).summary(true)'),
+      readField('comments.limit(0).summary(true)'),
+      readField('shares'),
       orEmpty(getInsights(facebookUrl(`${path}/insights`), accessToken, { metric: 'post_total_media_view_unique', period: 'lifetime' })),
       orEmpty(getInsights(facebookUrl(`${path}/insights`), accessToken, { metric: 'post_media_view', period: 'lifetime' })),
     ]);
-    const likes = counts?.reactions?.summary?.total_count ?? null;
-    const comments = counts?.comments?.summary?.total_count ?? null;
+    const likes = reactionCount?.reactions?.summary?.total_count ?? null;
+    const comments = commentCount?.comments?.summary?.total_count ?? null;
     // Facebook tidak mengirim "shares" untuk postingan yang belum pernah dibagikan
-    const shares = counts ? (counts.shares?.count ?? 0) : null;
+    const shares = shareCount ? (shareCount.shares?.count ?? 0) : null;
     return compact({
       reach: latest(reachRows, 'post_total_media_view_unique'),
       views: latest(viewRows, 'post_media_view'),
@@ -239,7 +241,7 @@ export const readFacebookPost = async ({ externalId, accessToken }: InsightTarge
       comments,
       shares,
       saves: null,
-      interactions: counts ? (likes ?? 0) + (comments ?? 0) + (shares ?? 0) : null,
+      interactions: [likes, comments, shares].some((value) => value !== null) ? (likes ?? 0) + (comments ?? 0) + (shares ?? 0) : null,
     });
   } catch (err) {
     throw toAppError(err, 'Facebook');

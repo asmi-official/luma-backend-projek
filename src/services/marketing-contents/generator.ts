@@ -18,6 +18,7 @@ import {
 } from './context';
 import { canvasOf, fitToCanvas } from './canvas';
 import { makeCarousel } from './carousel';
+import { ensureEvaluation } from './evaluation';
 import { makeImage } from './image';
 import { MARKETING_CONTENT_FILE_REF_TYPE } from './model';
 import { findContentById, updateContent } from './repository';
@@ -26,7 +27,8 @@ import { makeVideo } from './video';
 /**
  * Membuat satu konten AI (dipanggil worker marketing-content-generation; konten dibuat perencana jadwal tayang
  * atau lewat Buat Konten di menu Konten):
- *   0. tanpa tema/perintah: AI mengusulkan ide konten dulu (berbeda dari ide brand ini sebelumnya)
+ *   0. hasil postingan sebelumnya dievaluasi (evaluation.ts); tanpa tema/perintah, AI mengusulkan ide konten dulu
+ *      (berbeda dari ide brand ini sebelumnya, mengikuti evaluasi dan momen terdekat)
  *   1. model chat yang bisa melihat gambar membaca referensi → catatan gaya editing (TANPA warna)
  *      + prompt gambar yang memakai warna brand dari brief
  *   2. gambar dibuat lewat middleware, yang memilih model gambar dan menyimpan hasilnya ke Galeri Gambar
@@ -48,6 +50,7 @@ import { makeVideo } from './video';
 
 const generate = async (auth: MiddlewareAuth, context: GenerationContext): Promise<GeneratedContent> => {
   const { content } = context;
+  await ensureEvaluation(auth, context);
   // konten jadwal tanpa tema: ide dibuat dulu dan disimpan, supaya terlihat saat ditinjau
   if (!content.prompt.trim()) {
     content.prompt = await proposeIdea(auth, context);

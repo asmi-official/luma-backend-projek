@@ -768,6 +768,8 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 
 - Unggahan `feed` dengan beberapa gambar menjadi satu postingan slide; `story` menjadi satu konten per gambar, tayang berurutan.
 - Gambar disimpan sebagai JPEG. Slide memakai rasio slide pertama (4:5 sampai 1.91:1), Story 9:16; gambar yang rasionya berbeda tetap utuh dengan latar blur.
+- Sebelum membuat konten, AI membandingkan hasil postingan 90 hari terakhir cabang itu di platform yang sama (minimal 5 postingan yang sudah punya angka) dan menyimpan 3 pelajarannya di `evaluation`. Data belum cukup atau evaluasi gagal: `evaluation` kosong dan konten tetap dibuat.
+- Konten tanpa perintah: idenya mengikuti momen terdekat dari waktu tayang (Ramadhan, Idul Fitri, Natal, Tahun Baru, Imlek, dan lainnya; `marketing-contents/moments.ts`).
 - `slides` berisi semua gambar slide; `result_url` berisi sampulnya (salinan slide pertama).
 
 ## Audiens (`/api/marketing-audience`)

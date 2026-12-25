@@ -1,8 +1,9 @@
 import { Op } from 'sequelize';
 import { chatCompletion } from '../../clients/middleware-ai';
 import { AppError } from '../../utils/app-error';
-import { briefSummary, requestSummary, type GenerationContext, type MiddlewareAuth } from './context';
+import { briefSummary, evaluationNote, requestSummary, type GenerationContext, type MiddlewareAuth } from './context';
 import MarketingContent from './model';
+import { upcomingMoments } from './moments';
 
 // ide konten yang sudah pernah dipakai brand ini, supaya ide baru tidak berulang
 const RECENT_IDEAS = 10;
@@ -19,6 +20,7 @@ export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationConte
     order: [['created_at', 'DESC']],
     limit: RECENT_IDEAS,
   });
+  const moments = upcomingMoments(content.scheduled_at ?? new Date());
   const system = [
     `Kamu perencana konten media sosial. Usulkan SATU ide konten ${platform} untuk brand berikut dalam bahasa Indonesia, 1-2 kalimat: apa yang ditampilkan di gambar dan pesan utamanya.`,
     briefSummary(brief),
@@ -27,7 +29,10 @@ export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationConte
     product.names.length > 0 &&
       `Foto produk yang tersedia: ${product.names.join(', ')}. Ide harus menampilkan salah satu produk ini sebagai menu atau barang utamanya, karena hanya produk ini yang punya foto asli.`,
     category && `Kategori konten: ${category.value_param}.${category.description ? ` Arahan: ${category.description}` : ''}`,
-    content.scheduled_at && `Jadwal tayang: ${formatScheduleDate(content.scheduled_at)} WIB. Boleh kaitkan dengan momen di sekitar tanggal itu bila relevan.`,
+    content.scheduled_at && `Jadwal tayang: ${formatScheduleDate(content.scheduled_at)} WIB.`,
+    moments.length > 0 &&
+      `Momen di Indonesia sekitar tanggal itu: ${moments.join(', ')}. Utamakan ide yang terkait momen terdekat bila cocok dengan brand dan belum dipakai di ide sebelumnya; jangan dipaksakan. Hormati momen keagamaan, dan jangan menulis tanggal pastinya.`,
+    evaluationNote(context),
     recent.length > 0 && `Ide yang sudah pernah dipakai (jangan diulang, cari sudut lain):\n${recent.map((row) => `- ${row.prompt}`).join('\n')}`,
     'Jangan mengarang harga, diskon, atau promo yang tidak disebut di brief. Jawab hanya dengan ide itu, tanpa judul, tanpa tanda kutip, tanpa penjelasan.',
   ]
@@ -57,6 +62,7 @@ export const writeCaption = async (auth: MiddlewareAuth, context: GenerationCont
     brief.target_audience && `Target pembeli: ${brief.target_audience}.`,
     brief.notes && `Catatan brand (wajib diikuti untuk caption, termasuk klaim yang boleh, kata terlarang, dan yang wajib disebut): ${brief.notes}`,
     `Permintaan bisnis: ${content.prompt}`,
+    evaluationNote(context),
     'Jangan mengarang harga, diskon, tanggal, atau klaim yang tidak disebut di brief atau permintaan.',
     // hashtag wajib dari brief selalu ikut; AI menambah sendiri yang relevan dengan isi konten
     brief.hashtags.length > 0

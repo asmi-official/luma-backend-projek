@@ -126,6 +126,11 @@ export interface GeneratedContent {
 export const requestSummary = ({ content, brief, platform }: GenerationContext): string =>
   `konten ${platform} untuk brand ${brief.brand_name}: ${content.prompt}`;
 
+/** Pelajaran dari hasil postingan sebelumnya; permintaan bisnis dan aturan brand tetap di atasnya */
+export const evaluationNote = ({ content }: GenerationContext): string | null =>
+  content.evaluation &&
+  `Pelajaran dari hasil postingan sebelumnya (terapkan bila cocok dengan permintaan dan catatan brand; jangan menulis angka atau kalimatnya di konten):\n${content.evaluation}`;
+
 export const briefSummary = (brief: MarketingBrief): string =>
   [
     `Brand: ${brief.brand_name}`,

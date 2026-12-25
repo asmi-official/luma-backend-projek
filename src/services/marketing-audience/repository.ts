@@ -13,7 +13,7 @@ const includePlatform = {
   required: false,
 };
 
-const accountAttributes = ['id', 'account_name', 'username', 'avatar_url', 'publish_mode', 'status', 'is_active', 'external_id', 'owner_id', 'company_id'];
+const accountAttributes = ['id', 'account_name', 'username', 'avatar_url', 'publish_mode', 'status', 'is_active', 'external_id', 'scopes', 'owner_id', 'company_id'];
 
 export const findAudienceAccounts = (where: WhereOptions, t?: Transaction) =>
   MarketingSocialAccount.findAll({
