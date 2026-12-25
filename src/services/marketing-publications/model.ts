@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type { PostInsights } from '../../clients/meta-insights';
 
 /**
  * Tahap posting satu tayang di satu akun:
@@ -26,6 +27,8 @@ export interface MarketingPublicationAttributes {
   error: string | null;
   attempts: number;
   published_at: Date | null;
+  insights: PostInsights | null; // hasil postingan di platform, diperbarui worker marketing-audience
+  insights_at: Date | null;
   user_id: string;
   owner_id: string;
   company_id: string | null; // cabang pemilik
@@ -49,6 +52,8 @@ export interface MarketingPublicationCreationAttributes
     | 'error'
     | 'attempts'
     | 'published_at'
+    | 'insights'
+    | 'insights_at'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -68,6 +73,8 @@ class MarketingPublication
   declare error: string | null;
   declare attempts: number;
   declare published_at: Date | null;
+  declare insights: PostInsights | null;
+  declare insights_at: Date | null;
   declare user_id: string;
   declare owner_id: string;
   declare company_id: string | null;
@@ -145,6 +152,16 @@ MarketingPublication.init(
       defaultValue: 0,
     },
     published_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null,
+    },
+    insights: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
+    },
+    insights_at: {
       type: DataTypes.DATE,
       allowNull: true,
       defaultValue: null,

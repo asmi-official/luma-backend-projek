@@ -15,6 +15,7 @@ import { parsePeriod } from '../src/services/dashboard/period';
 import { MAX_BRANCHES, pickBranches, pickEmployees, pickProducts, type ProductCandidate } from '../src/services/sandbox/selection';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
 import { publishFacebookCarousel, publishFacebookStory, publishInstagramCarousel, publishInstagramStory } from '../src/clients/meta-publish';
+import { readFacebookAudience, readFacebookPost, readInstagramAudience, readInstagramPost } from '../src/clients/meta-insights';
 import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing-contents/canvas';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
@@ -373,5 +374,73 @@ describe('posting slide dan Story lewat Graph API', () => {
     assert.equal(new URLSearchParams(calls[1]!.body).get('photo_id'), 'id1');
     failWith = { code: 200, message: 'Permissions error' };
     await assert.rejects(publishFacebookStory({ ...facebook, image: Buffer.from('a') }), /pages_manage_posts/);
+  });
+});
+
+describe('audiens dari Graph API', () => {
+  const requests: URLSearchParams[] = [];
+  let followers = 0;
+  /** Balasan per metrik; metrik yang tidak ada di sini ditolak seperti metrik yang sudah dihapus Meta */
+  let metrics: Record<string, object> = {};
+  let denied = false;
+  const graph = http.createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url ?? '', 'http://graph');
+    const send = (status: number, data: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (!pathname.endsWith('/insights')) {
+      return void send(200, { followers_count: followers, reactions: { summary: { total_count: 4 } }, comments: { summary: { total_count: 2 } } });
+    }
+    requests.push(searchParams);
+    if (denied) return void send(403, { error: { code: 200, message: 'Requires read_insights' } });
+    const names = searchParams.get('metric')!.split(',');
+    if (names.some((name) => !metrics[name])) return void send(400, { error: { code: 100, message: 'invalid metric' } });
+    send(200, { data: names.map((name) => ({ name, ...metrics[name] })) });
+  });
+
+  beforeEach(async () => {
+    requests.length = 0;
+    denied = false;
+    await new Promise<void>((resolve) => graph.listen(0, '127.0.0.1', resolve));
+    const address = `http://127.0.0.1:${(graph.address() as AddressInfo).port}`;
+    Object.assign(process.env, { META_GRAPH_URL: address, INSTAGRAM_GRAPH_URL: address, META_GRAPH_VERSION: 'v1' });
+  });
+  afterEach(() => new Promise((resolve) => graph.close(resolve)));
+
+  const target = { externalId: 'akun', accessToken: 'token' };
+  const totals = { reach: { total_value: { value: 90 } }, views: { total_value: { value: 200 } }, total_interactions: { total_value: { value: 7 } } };
+
+  it('Instagram: demografi baru diminta setelah 100 pengikut', async () => {
+    followers = 99;
+    metrics = totals;
+    assert.deepEqual(await readInstagramAudience(target), {
+      status: 'too_small', followers: 99, reach: 90, views: 200, interactions: 7, demographics: {},
+    });
+    assert.equal(requests.length, 1);
+
+    followers = 150;
+    const results = [{ dimension_values: ['25-34'], value: 80 }, { dimension_values: ['18-24'], value: 40 }];
+    metrics = { ...totals, follower_demographics: { total_value: { breakdowns: [{ results }] } } };
+    const reading = await readInstagramAudience(target);
+    assert.equal(reading.status, 'ready');
+    assert.deepEqual(reading.demographics.followers!.age, { '25-34': 80, '18-24': 40 });
+    // interaksi belum cukup untuk demografi "yang berinteraksi": kosong, bukan gagal
+    assert.deepEqual(reading.demographics.engaged, {});
+  });
+
+  it('Facebook: metrik yang dihapus Meta tidak menggagalkan yang lain, dan izin yang kurang ditandai', async () => {
+    followers = 300;
+    metrics = { page_media_view: { values: [{ value: 10 }, { value: 12 }] }, page_follows_city: { values: [{ value: { 'Bandung, Indonesia': 60 } }] } };
+    assert.deepEqual(await readFacebookAudience(target), {
+      status: 'ready', followers: 300, reach: null, views: 12, interactions: null, demographics: { followers: { city: { 'Bandung, Indonesia': 60 } } },
+    });
+    denied = true;
+    const reading = await readFacebookAudience(target);
+    assert.deepEqual([reading.status, reading.followers], ['need_permission', 300]);
+  });
+
+  it('hasil postingan: Story yang penontonnya sedikit kosong, Facebook tetap punya suka dan komentar tanpa izin insight', async () => {
+    metrics = {};
+    assert.equal(await readInstagramPost(target, true), null);
+    denied = true;
+    assert.deepEqual(await readFacebookPost(target), { likes: 4, comments: 2, shares: 0, interactions: 6 });
   });
 });

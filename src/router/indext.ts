@@ -30,6 +30,7 @@ import marketingAssetRoute from "../services/marketing-assets/router";
 import marketingContentCategoryRoute from "../services/marketing-content-categories/router";
 import marketingContentRoute from "../services/marketing-contents/router";
 import marketingScheduleRoute from "../services/marketing-schedules/router";
+import marketingAudienceRoute from "../services/marketing-audience/router";
 import marketingPublicationRoute from "../services/marketing-publications/router";
 
 const router = Router();
@@ -66,5 +67,6 @@ router.use("/marketing-content-categories", marketingContentCategoryRoute);
 router.use("/marketing-contents", marketingContentRoute);
 router.use("/marketing-schedules", marketingScheduleRoute);
 router.use("/marketing-publications", marketingPublicationRoute);
+router.use("/marketing-audience", marketingAudienceRoute);
 
 export default router;

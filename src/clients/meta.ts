@@ -253,8 +253,8 @@ export const instagram: SocialConnection = {
 
 // ---------- Instagram: login resmi (Business Login for Instagram) ----------
 
-// izin yang diminta: baca profil akun bisnis & memposting konten
-const INSTAGRAM_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'];
+// izin yang diminta: baca profil akun bisnis, memposting konten, dan membaca audiensnya
+const INSTAGRAM_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish', 'instagram_business_manage_insights'];
 
 // "Instagram app ID/secret" dari produk Instagram di aplikasi Meta (bukan Meta App ID)
 const instagramAppCredentials = (): { appId: string; appSecret: string } | null => {
@@ -495,8 +495,8 @@ export const instagramOAuth: SocialOAuth = {
 
 // ---------- Facebook: login resmi (Facebook Login) → Halaman yang diizinkan ----------
 
-// izin untuk melihat Halaman milik pengguna, membaca, dan memposting atas nama Halaman
-const FACEBOOK_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
+// izin untuk melihat Halaman milik pengguna, membaca, memposting atas nama Halaman, dan membaca audiensnya
+const FACEBOOK_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights'];
 
 interface FacebookAccountsResponse {
   data?: { id: string; name: string; access_token?: string }[];

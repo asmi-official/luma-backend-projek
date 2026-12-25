@@ -37,6 +37,7 @@ export const API_MODULES = {
       '/marketing-contents',
       '/marketing-schedules',
       '/marketing-publications',
+      '/marketing-audience',
       '/marketing-social-accounts',
     ],
     // akun sosial media hanya bisa dilihat: menu yang boleh mengubahnya tidak ikut diberikan
