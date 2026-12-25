@@ -12,7 +12,7 @@ const formatScheduleDate = (at: Date): string =>
 
 /** Ide konten untuk jadwal tanpa tema: AI memilih sendiri dari brief, kategori, tanggal tayang & ide sebelumnya */
 export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationContext): Promise<string> => {
-  const { content, brief, platform, category } = context;
+  const { content, brief, platform, category, product } = context;
   const recent = await MarketingContent.findAll({
     where: { brief_id: brief.id, id: { [Op.ne]: content.id }, prompt: { [Op.ne]: '' } },
     attributes: ['prompt'],
@@ -24,6 +24,8 @@ export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationConte
     briefSummary(brief),
     brief.target_audience && `Target pembeli: ${brief.target_audience}.`,
     brief.notes && `Catatan brand: ${brief.notes}`,
+    product.names.length > 0 &&
+      `Foto produk yang tersedia: ${product.names.join(', ')}. Ide harus menampilkan salah satu produk ini sebagai menu atau barang utamanya, karena hanya produk ini yang punya foto asli.`,
     category && `Kategori konten: ${category.value_param}.${category.description ? ` Arahan: ${category.description}` : ''}`,
     content.scheduled_at && `Jadwal tayang: ${formatScheduleDate(content.scheduled_at)} WIB. Boleh kaitkan dengan momen di sekitar tanggal itu bila relevan.`,
     recent.length > 0 && `Ide yang sudah pernah dipakai (jangan diulang, cari sudut lain):\n${recent.map((row) => `- ${row.prompt}`).join('\n')}`,

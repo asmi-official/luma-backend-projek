@@ -64,20 +64,24 @@ const referenceImages = (references: ContentReference[]): InputImage[] => {
 
 /** Foto produk & logo asli dari brief: bahan gambar yang harus tampil apa adanya */
 export interface ProductAssets {
+  /** nama produk di foto, urutannya sama dengan photos */
+  names: string[];
   photos: InputImage[];
   logo: InputImage | null;
 }
 
 const productAssets = async (brief_id: string): Promise<ProductAssets> => {
   const assets = (await findAssetsByBriefId(brief_id)).filter((asset) => asset.is_active);
-  const photos = assets
+  const products = assets
     .filter((asset) => asset.kind === 'foto_produk')
-    .map((asset) => readImageFile(asset.file_url, `foto produk ${asset.name ?? asset.id}`))
-    .filter((image): image is InputImage => image !== null)
+    .flatMap((asset) => {
+      const image = readImageFile(asset.file_url, `foto produk ${asset.name ?? asset.id}`);
+      return image ? [{ name: asset.name ?? '', image }] : [];
+    })
     .slice(0, MAX_PRODUCT_PHOTOS);
   const logoAsset = assets.find((asset) => asset.kind === 'logo');
   const logo = logoAsset ? readImageFile(logoAsset.file_url, `logo ${logoAsset.name ?? logoAsset.id}`) : null;
-  return { photos, logo };
+  return { names: products.map(({ name }) => name).filter(Boolean), photos: products.map(({ image }) => image), logo };
 };
 
 // urutan gambar bahan sama dengan yang dikirim ke pembuat gambar: foto produk dulu, logo terakhir
