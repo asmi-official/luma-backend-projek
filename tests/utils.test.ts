@@ -11,6 +11,7 @@ import { reuseLongPeriod } from '../src/services/dashboard/figures-cache';
 import { parsePeriod } from '../src/services/dashboard/period';
 import { MAX_BRANCHES, pickBranches, pickEmployees, pickProducts, type ProductCandidate } from '../src/services/sandbox/selection';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
+import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
 import { renderCsv } from '../src/services/ai-analyst/file-maker/spreadsheet';
@@ -34,6 +35,39 @@ describe('tanggal WIB', () => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-24T18:00:00Z') }); // 25 Des pukul 01.00 WIB
     assert.throws(() => assertStartNotPast('2026-12-24'), BadRequestError);
     assert.doesNotThrow(() => assertStartNotPast('2026-12-25'));
+  });
+});
+
+describe('rasio gambar konten', () => {
+  const png = (width: number, height: number) => {
+    const buffer = Buffer.alloc(24);
+    buffer.writeUInt32BE(0x89504e47, 0);
+    buffer.writeUInt32BE(width, 16);
+    buffer.writeUInt32BE(height, 20);
+    return buffer;
+  };
+  // SOI, segmen APP0 16 byte, lalu SOF0
+  const jpeg = (width: number, height: number) => {
+    const buffer = Buffer.alloc(40);
+    buffer.writeUInt16BE(0xffd8, 0);
+    buffer.writeUInt16BE(0xffe0, 2);
+    buffer.writeUInt16BE(16, 4);
+    buffer.writeUInt16BE(0xffc0, 20);
+    buffer.writeUInt16BE(17, 22);
+    buffer.writeUInt16BE(height, 25);
+    buffer.writeUInt16BE(width, 27);
+    return buffer;
+  };
+
+  it('gambar persegi untuk TikTok dianggap salah, selisih kecil tidak', () => {
+    for (const make of [png, jpeg]) {
+      assert.match(ratioProblem(make(1024, 1024), '1080x1920') ?? '', /1024x1024/);
+      assert.equal(ratioProblem(make(1790, 2240), '1080x1350'), null);
+    }
+  });
+
+  it('file yang tidak terbaca tidak dianggap salah', () => {
+    assert.equal(ratioProblem(Buffer.from('bukan gambar'), '1080x1920'), null);
   });
 });
 

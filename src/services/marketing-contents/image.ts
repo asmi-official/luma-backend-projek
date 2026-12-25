@@ -3,6 +3,7 @@ import { AppError } from '../../utils/app-error';
 import {
   aspectLabel,
   briefSummary,
+  errorMessage,
   productInputs,
   requestSummary,
   toImagePart,
@@ -11,7 +12,9 @@ import {
   type MiddlewareAuth,
   type ProductAssets,
 } from './context';
+import { imageProblems } from './image-review';
 import { parseJsonObject } from '../../utils/parse-json';
+import logger from '../../config/logger';
 
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/png': '.png',
@@ -26,6 +29,23 @@ const imageSizeFor = (format: string): string => {
   if (!width || !height || width === height) return '1024x1024';
   return height > width ? '1024x1536' : '1536x1024';
 };
+
+// teks di gambar: sedikit dan hanya fakta dari permintaan bisnis atau brief
+const COPY_RULES =
+  'COPY: one headline of at most 6 words that gives the customer a reason to stop scrolling, at most two short supporting lines, and the brand name. When the request mentions a price, discount or end date, show it exactly as given and make the offer the second most visible text. Never invent prices, discounts, dates, awards, ratings, addresses or phone numbers. In image_prompt, list every text exactly once in double quotes and say that no other text may appear.';
+
+const SCENE_RULES =
+  'SCENE: one clear focal point (the product), readable at phone size, strong contrast between text and background, and nothing important within 6% of the edges. Props must make sense for the product and look used naturally: no empty plates or bowls around food, no duplicate of the product, no deformed hands.';
+
+const TIKTOK_SAFE_AREA =
+  'TikTok covers part of the canvas with its own buttons and caption: keep all text and the product out of the top 10%, the bottom 20% and the right 12%; only background may continue there.';
+
+// logo dan segel resmi yang dikarang AI bisa menyesatkan pembeli
+const NO_INVENTED_MARKS =
+  'Do not invent a logo, emblem or brand icon. Do not draw official certification marks or seals (halal certification logo, BPOM, SNI, award badges): a claim such as "Halal" may appear only as plain text.';
+
+// gambar yang masih bermasalah dibuat ulang satu kali; lebih dari itu hanya menghabiskan kuota gambar
+const MAX_IMAGE_ATTEMPTS = 2;
 
 interface ImagePlan {
   style_notes: string | null;
@@ -42,6 +62,9 @@ const imageInstructions = ({ content, brief, format, platform, references, produ
       : 'There are no style references: choose a clean, modern promotional layout that suits the brand.',
     `COLORS: the background, typography and decorations must use ONLY this brand palette: ${palette}. Never use the colors of the reference images. Neutral white/black/grey may support the palette. The palette is an instruction only: never draw color swatches, palette circles or hex codes in the image.`,
     `Canvas: ${aspectLabel(format)} for ${platform}. Any text in the image must be short, in Indonesian, and spelled exactly.`,
+    COPY_RULES,
+    SCENE_RULES,
+    platform.trim().toLowerCase() === 'tiktok' ? TIKTOK_SAFE_AREA : null,
     hasProduct
       ? 'The business also attached its REAL PRODUCT PHOTOS' +
         (product.logo ? ' and its REAL LOGO' : '') +
@@ -49,7 +72,9 @@ const imageInstructions = ({ content, brief, format, platform, references, produ
       : 'The product/brand is described below. The image generator cannot see any photo, so describe the product visually from the description.',
     product.logo && !hasProduct ? 'The business attached its REAL LOGO; the image generator receives it and must place it unchanged.' : null,
     briefSummary(brief),
-    brief.notes && `Brand notes for the AI (apply only what concerns the image): ${brief.notes}`,
+    brief.target_audience && `Target audience (let it guide the mood and the setting, never write it in the image): ${brief.target_audience}`,
+    brief.notes &&
+      `Brand notes for the AI. These are RULES to follow, not text to print: never copy their wording into the image. Something that must be mentioned becomes natural customer-facing copy (a note "wajib menyebut halal" becomes "Halal", never "Wajib halal"): ${brief.notes}`,
     `Request from the business: ${content.prompt}`,
     'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (hex codes), the product, and the requested message>"}',
   ]
@@ -87,7 +112,8 @@ const planImage = async (auth: MiddlewareAuth, context: GenerationContext): Prom
       imagePrompt,
       `Color the background, typography and decorations only with these brand colors: ${content.brand_colors.join(', ')}. Do not show color swatches, palette samples or hex codes anywhere in the image.`,
       authenticityRules(product),
-      `Image aspect ratio: ${aspectLabel(format)}. Do not draw app interface elements (icons, buttons, like/share symbols).`,
+      product.logo ? NO_INVENTED_MARKS : `${NO_INVENTED_MARKS} Write the brand name as plain text.`,
+      `Image aspect ratio: ${aspectLabel(format)}. Fill the whole canvas. Do not draw app interface elements (icons, buttons, like/share symbols).`,
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -115,18 +141,46 @@ const authenticityRules = (product: ProductAssets): string | null => {
     .join(' ');
 };
 
+type ImageMedia = Awaited<ReturnType<typeof generateImage>>;
+
+/** Gambar dibuat lalu diperiksa; yang bermasalah dibuat ulang dengan catatan perbaikan, dan yang paling sedikit masalahnya dipakai */
+const createReviewedImage = async (auth: MiddlewareAuth, context: GenerationContext, prompt: string): Promise<ImageMedia> => {
+  const inputs = productInputs(context.product);
+  const create = (text: string): Promise<ImageMedia> => {
+    // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
+    const request = {
+      prompt: text,
+      size: imageSizeFor(context.format),
+      alt: requestSummary(context),
+      model: process.env.AI_IMAGE_MODEL?.trim() || undefined,
+    };
+    return inputs.length > 0 ? editImage(auth, { ...request, images: inputs }) : generateImage(auth, request);
+  };
+
+  let best = await create(prompt);
+  let problems = await imageProblems(auth, context, best);
+  for (let attempt = 2; attempt <= MAX_IMAGE_ATTEMPTS && problems.length > 0; attempt += 1) {
+    logger.info(`[content-generation] gambar konten ${context.content.id} dibuat ulang: ${problems.join('; ')}`);
+    try {
+      const image = await create(`${prompt}\n\nA previous version had these problems, make sure they do not happen again: ${problems.join('; ')}.`);
+      const remaining = await imageProblems(auth, context, image);
+      if (remaining.length < problems.length) {
+        best = image;
+        problems = remaining;
+      }
+    } catch (err) {
+      // gambar pertama tetap bisa ditinjau pemilik
+      logger.warn(`[content-generation] gambar konten ${context.content.id} gagal dibuat ulang: ${errorMessage(err)}`);
+      break;
+    }
+  }
+  return best;
+};
+
 /** Gambar konten: rancangan dari model chat, lalu dibuat dari teks atau dari foto produk & logo asli */
 export const makeImage = async (auth: MiddlewareAuth, context: GenerationContext): Promise<Omit<GeneratedContent, 'caption'>> => {
   const plan = await planImage(auth, context);
-  // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
-  const request = {
-    prompt: plan.image_prompt,
-    size: imageSizeFor(context.format),
-    alt: requestSummary(context),
-    model: process.env.AI_IMAGE_MODEL?.trim() || undefined,
-  };
-  const inputs = productInputs(context.product);
-  const image = inputs.length > 0 ? await editImage(auth, { ...request, images: inputs }) : await generateImage(auth, request);
+  const image = await createReviewedImage(auth, context, plan.image_prompt);
   return {
     style_notes: plan.style_notes,
     prompt: plan.image_prompt,

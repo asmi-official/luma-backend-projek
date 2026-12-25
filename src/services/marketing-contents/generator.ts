@@ -31,6 +31,8 @@ import { makeVideo } from './video';
  *      akun middleware bisnis itu. Bila brief punya foto produk/logo, keduanya dikirim sebagai bahan
  *      (/v1/images/edits, diteruskan ke Gemini) supaya produk & logo tampil apa adanya, bukan digambar ulang;
  *      tanpa itu /v1/images/generations dari teks saja
+ *      Gambar jadi diperiksa model chat (ejaan, harga, klaim, keaslian produk) dan rasionya; yang bermasalah dibuat
+ *      ulang satu kali (image-review.ts)
  *      Video: AI menyusun storyboard sekali (panduan konsistensi tokoh & gaya + adegan sesuai template cerita &
  *      durasi), tiap adegan dibuat Veo lewat /v1/videos/generations (foto produk hanya di adegan produk) dan disimpan
  *      per adegan, lalu klipnya dipotong, disambung, & diberi teks layar menjadi satu video vertikal + pratinjau
