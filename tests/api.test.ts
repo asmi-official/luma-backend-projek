@@ -2252,6 +2252,13 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(total, 2);
     await db.close();
 
+    // izin yang tercatat waktu login tidak mencakup insight
+    const izin = openDatabase();
+    await izin.query(`UPDATE marketing_social_accounts SET scopes = 'instagram_basic' WHERE id = :ig`, { replacements: { ig } });
+    await izin.query(`UPDATE marketing_audience_snapshots SET updated_at = now() - interval '1 hour' WHERE social_account_id = :ig`, { replacements: { ig } });
+    await izin.close();
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).body.data.status, 'need_permission');
+
     const stafB = await karyawan(await role('Staf Audiens', ['Audiens']), b);
     assert.deepEqual(await audiens(stafB.call), []);
     assert.equal((await stafB.call('GET', '/marketing-audience/posts')).body.meta.total, 0);

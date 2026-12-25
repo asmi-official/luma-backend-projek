@@ -383,10 +383,12 @@ describe('audiens dari Graph API', () => {
   /** Balasan per metrik; metrik yang tidak ada di sini ditolak seperti metrik yang sudah dihapus Meta */
   let metrics: Record<string, object> = {};
   let denied = false;
+  let deniedField = '';
   const graph = http.createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url ?? '', 'http://graph');
     const send = (status: number, data: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (!pathname.endsWith('/insights')) {
+      if (deniedField && searchParams.get('fields')!.includes(deniedField)) return void send(400, { error: { code: 10, message: 'permission' } });
       return void send(200, { followers_count: followers, reactions: { summary: { total_count: 4 } }, comments: { summary: { total_count: 2 } } });
     }
     requests.push(searchParams);
@@ -442,5 +444,8 @@ describe('audiens dari Graph API', () => {
     assert.equal(await readInstagramPost(target, true), null);
     denied = true;
     assert.deepEqual(await readFacebookPost(target), { likes: 4, comments: 2, shares: 0, interactions: 6 });
+    // komentar butuh izin tersendiri; penolakannya tidak menghilangkan suka
+    deniedField = 'comments';
+    assert.deepEqual(await readFacebookPost(target), { likes: 4, shares: 0, interactions: 4 });
   });
 });

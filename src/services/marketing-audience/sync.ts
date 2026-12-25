@@ -20,21 +20,35 @@ const STORY_WINDOW_MS = 24 * HOUR_MS;
 const POSTS_AT_ONCE = 5;
 
 interface InsightSource {
+  /** izin login untuk membaca insight, salah satunya cukup */
+  scopes: string[];
   audience(target: InsightTarget): Promise<AudienceReading>;
   /** null = platform tidak punya angkanya */
   post(target: InsightTarget, isStory: boolean): Promise<PostInsights | null>;
 }
 
 const SOURCES: Record<string, InsightSource> = {
-  instagram: { audience: readInstagramAudience, post: readInstagramPost },
-  // Story Halaman tidak punya angka per Story
-  facebook: { audience: readFacebookAudience, post: async (target, isStory) => (isStory ? null : readFacebookPost(target)) },
+  instagram: {
+    scopes: ['instagram_manage_insights', 'instagram_business_manage_insights'],
+    audience: readInstagramAudience,
+    post: readInstagramPost,
+  },
+  facebook: {
+    scopes: ['read_insights'],
+    audience: readFacebookAudience,
+    // Story Halaman tidak punya angka per Story
+    post: async (target, isStory) => (isStory ? null : readFacebookPost(target)),
+  },
 };
 
 export const INSIGHT_PLATFORMS = Object.keys(SOURCES);
 
 export const insightPlatform = (account: { get(key: 'platform'): unknown }): string =>
   (account.get('platform') as { value_param?: string } | null)?.value_param?.trim().toLowerCase() ?? '';
+
+/** Facebook membalas data kosong, bukan error, saat izinnya kurang; jadi izin yang tercatat waktu login ikut diperiksa */
+const lacksPermission = (scopes: string | null, source: InsightSource): boolean =>
+  scopes !== null && !scopes.split(',').some((scope) => source.scopes.includes(scope.trim()));
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -70,6 +84,7 @@ export const syncAccountAudience = async (accountId: string): Promise<void> => {
     social_account_id: account.id,
     snapshot_date: wibDate(new Date()),
     ...reading,
+    ...(lacksPermission(account.scopes, source) && { status: 'need_permission' as const }),
     owner_id: account.owner_id,
     company_id: account.company_id,
   });
