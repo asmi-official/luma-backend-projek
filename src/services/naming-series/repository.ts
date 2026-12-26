@@ -4,10 +4,6 @@ import NamingSeries, {
   TypeNamingSeries,
 } from "./model";
 
-export const findNamingSeriesById = async (id: string, t?: Transaction) => {
-  return NamingSeries.findByPk(id, { transaction: t });
-};
-
 export const findNamingSeriesByKey = async (
   type_naming_series: TypeNamingSeries,
   owner_id: string,
@@ -30,10 +26,10 @@ export const createNamingSeries = async (
   return NamingSeries.create(data, { transaction: t });
 };
 
-export const incrementSeq = async (id: string, t?: Transaction) => {
+export const incrementSeq = async (id: string, by: number, t?: Transaction) => {
   return NamingSeries.increment("seq", {
     where: { id },
     transaction: t,
-    by: 1,
+    by,
   });
 };

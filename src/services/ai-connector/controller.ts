@@ -7,6 +7,7 @@ import {
   startAILoginService,
   getAILoginService,
   cancelAILoginService,
+  saveAIKeyService,
   checkAIAccountService,
   updateAIAccountService,
   disconnectAIAccountService,
@@ -79,6 +80,15 @@ export const cancelAILogin = async (req: Request, res: Response): Promise<void> 
   try {
     await cancelAILoginService(req.params.id as string, req.user!);
     sendSuccess(res, null, 'Login dibatalkan');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const saveAIKey = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await saveAIKeyService(req.body ?? {}, req.user!);
+    sendSuccess(res, result, 'API key berhasil disimpan');
   } catch (err) {
     handleError(err, res);
   }

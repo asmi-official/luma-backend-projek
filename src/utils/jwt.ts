@@ -5,6 +5,10 @@ export interface JwtPayload {
   email: string;
   role: string;
   username: string;
+  /** Waktu terbit dalam detik, diisi oleh jsonwebtoken */
+  iat?: number;
+  /** Terisi hanya kalau peminta memakai x-api-key: akses sebatas izin key-nya */
+  api_access?: { menus: string[]; branch_ids: string[] | null };
 }
 
 export interface TokenPair {

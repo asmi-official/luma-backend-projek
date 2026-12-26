@@ -1,0 +1,3459 @@
+// Menjalankan hasil build (dist/) dengan Postgres kosong. DB_* diisi lewat env, dan DB_NAME wajib berakhiran _test:
+//   npm run build && npm run test:db && npm run migrate:prod && npm run test:api
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { Sequelize } from 'sequelize';
+import sharp from 'sharp';
+import { assertTestDatabase } from './test-database';
+import { decrypt, encrypt } from '../src/utils/encryption';
+import { wibDate } from '../src/utils/time';
+
+const PORT = 4999;
+const URL = `http://127.0.0.1:${PORT}`;
+
+let server: ChildProcess | undefined;
+let output = '';
+
+// pengganti Middleware AI: akun otomatis, lalu chat yang isinya dicatat supaya bisa diperiksa
+const AI_PORT = 4998;
+let lastChat: any;
+const chats: any[] = [];
+let aiAnswer = 'Jawaban AI';
+/** Diisi = chat ditolak dengan error ini */
+let aiFailure: { status: number; message: string } | null = null;
+/** Akun AI milik usaha di middleware, dipakai bila Luma meminta X-AI-Source */
+let hasAIAccount = false;
+const aiAccounts: any[] = [];
+const aiAccountCalls: any[] = [];
+const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
+const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
+// Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan satu rancangan bisa dibuat gagal sekali
+const imageRequests: any[] = [];
+// konten dari tes lain bisa ikut dibuat di antrean yang sama: tes slide dikenali dari warna brand-nya
+const SLIDE_COLOR = '#4e5bd7';
+const isSlideTest = ({ prompt }: any) => String(prompt).startsWith('Rancangan ') && String(prompt).includes(SLIDE_COLOR);
+let failImagePrompt: string | null = null;
+const marketingAnswer = (chat: any): string | null => {
+  const system = String(chat.messages[0].content);
+  if (/^You are an art director/.test(system)) {
+    const count = Number(/CAROUSEL of exactly (\d+)/.exec(system)?.[1] ?? 0);
+    return JSON.stringify({ image_prompt: 'Satu gambar', image_prompts: Array.from({ length: count }, (_, index) => `Rancangan ${index + 1}`) });
+  }
+  if (/^Kamu analis media sosial/.test(system)) return '- Edukasi paling ramai, interaksi 9';
+  return /^You check an AI-generated/.test(system) ? '{"problems": []}' : null;
+};
+const paint = (width: number, height: number, background = '#4e5bd6') =>
+  sharp({ create: { width, height, channels: 3, background } }).png().toBuffer();
+const fakeMiddleware = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  if (req.url === '/v1/chat/completions') {
+    body.source = req.headers['x-ai-source'];
+    chats.push(body);
+    // worker pemasaran juga memakai AI di belakang layar, kapan saja
+    if (isChatAI(body)) lastChat = body;
+  }
+  const isChat = req.url === '/v1/chat/completions';
+  if (isChat && aiFailure) {
+    return void res.writeHead(aiFailure.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: aiFailure.message } }));
+  }
+  const byAccount = isChat && body.source && hasAIAccount;
+  if (byAccount) res.setHeader('X-AI-Source', 'account');
+  if (isChat && body.source === 'account-only' && !byAccount) {
+    const error = { message: 'belum ada akun AI yang terhubung', type: 'no_ai_account' };
+    return void res.writeHead(402, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }));
+  }
+  if (req.url?.startsWith('/api/ai/accounts') && req.method !== 'GET') {
+    aiAccountCalls.push({ method: req.method, url: req.url, body });
+    if (body.api_key === 'sk-salah') {
+      return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: 'API key ditolak ChatGPT' }));
+    }
+    if (req.method === 'POST') aiAccounts.push({ id: 'akun-1', provider_id: body.provider_id, name: body.name, status: 'ok' });
+    return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: aiAccounts[0] }));
+  }
+  if (req.url?.startsWith('/v1/images/')) {
+    imageRequests.push({ url: req.url, ...body });
+    if (failImagePrompt && isSlideTest(body) && String(body.prompt).startsWith(failImagePrompt)) {
+      failImagePrompt = null;
+      return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
+    }
+    // model cadangan kadang membalas gambar kotak bila diberi gambar contoh
+    const isSquare = req.url === '/v1/images/edits' && String(body.prompt).startsWith('Rancangan 3');
+    const image = await paint(1024, isSquare ? 1024 : 1280);
+    return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: image.toString('base64') }] }));
+  }
+  const data: Record<string, unknown> = {
+    '/api/ai/accounts': { data: aiAccounts },
+    '/api/auth/register': { data: { access_token: 'token' } },
+    '/api/api-keys': { data: { key: 'msk_tes', prefix: 'msk_' } },
+    '/v1/chat/completions': { choices: [{ message: { content: isChat && isSummary(body) ? 'RINGKASAN' : ((isChat && marketingAnswer(body)) ?? aiAnswer) } }] },
+  };
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data[req.url ?? ''] ?? { data: [] }));
+});
+
+// pengganti Midtrans: hanya SERVER-KEY-TES (Production) dan SERVER-KEY-SANDBOX yang diterima, status tiap order bisa diubah dari tes
+const MIDTRANS_PORT = 4997;
+const qrisOrders = new Map<string, string>();
+let callbackOnExpire: (() => Promise<unknown>) | null = null;
+// nomor VA dibalas di kolom yang berbeda untuk tiap bank, seperti Midtrans
+const vaReplies = new Map<string, object>();
+const vaReply = (body: any): object | null => {
+  if (body.payment_type === 'echannel') return { bill_key: '778347787706', biller_code: '70012' };
+  if (body.payment_type === 'permata') return { permata_va_number: '850003072869607' };
+  return body.payment_type === 'bank_transfer' ? { va_numbers: [{ bank: body.bank_transfer.bank, va_number: '81277003' }] } : null;
+};
+const ewalletOrders = new Map<string, string>();
+// GoPay dan ShopeePay dibalas dengan link ke aplikasinya, OVO langsung menagih nomor HP
+const ewalletReply = (body: any): object | null => {
+  const link = { name: 'deeplink-redirect', url: `https://${body.payment_type}.test/bayar` };
+  switch (body.payment_type) {
+    case 'gopay':
+      return { expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: 'https://gopay.test/qr' }, link] };
+    case 'shopeepay':
+      return { expiry_time: '2030-01-01 10:15:00', actions: [link] };
+    case 'ovo':
+      return body.ovo.payer_phone_number === '081234567890' ? { expiry_time: '2030-01-01 10:01:05' } : null;
+    default:
+      return null;
+  }
+};
+const qrisCallbacks = new Map<string, string | undefined>();
+const fakeMidtrans = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  const send = (code: number, data: object = {}) =>
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status_code: String(code), ...data }));
+  // key Sandbox dan Production ditolak di tempat yang bukan asalnya
+  const isSandbox = req.url?.startsWith('/sandbox/');
+  const key = isSandbox ? 'SERVER-KEY-SANDBOX' : 'SERVER-KEY-TES';
+  if (req.headers.authorization !== `Basic ${Buffer.from(`${key}:`).toString('base64')}`) return void res.writeHead(401).end('{}');
+  if (isSandbox) req.url = req.url!.slice('/sandbox'.length);
+
+  if (req.url === '/v2/charge') {
+    const { order_id, gross_amount } = body.transaction_details;
+    const va = vaReply(body);
+    if (body.bank_transfer?.bank === 'cimb') return void send(402, { status_message: 'Payment channel is not activated.' });
+    const ewallet = ewalletReply(body);
+    if (body.payment_type === 'ovo' && !ewallet) return void send(404, { status_message: "User with requested phone number doesn't exist" });
+    if ((body.payment_type !== 'qris' && !va && !ewallet) || gross_amount > 10_000_000) return void send(400, { validation_messages: ['gross_amount terlalu besar'] });
+    qrisOrders.set(order_id, 'pending');
+    qrisCallbacks.set(order_id, req.headers['x-override-notification'] as string | undefined);
+    if (va) {
+      assert.deepEqual(body.custom_expiry, { expiry_duration: 60, unit: 'minute' });
+      vaReplies.set(order_id, va);
+      return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, expiry_time: '2030-01-01 11:00:00', ...va });
+    }
+    if (ewallet) {
+      ewalletOrders.set(order_id, body.payment_type);
+      return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, payment_type: body.payment_type, ...ewallet });
+    }
+    return void send(201, {
+      transaction_status: 'pending', expiry_time: '2030-01-01 10:15:00', actions: [{ name: 'generate-qr-code', url: `http://qr.test/${order_id}` }],
+    });
+  }
+  const [, , order = '', action] = (req.url ?? '').split('/');
+  const status = qrisOrders.get(order);
+  if (!status) return void res.writeHead(404).end('{}');
+  if (action === 'expire') {
+    if (status !== 'pending') return void send(412);
+    qrisOrders.set(order, 'expire');
+    await callbackOnExpire?.();
+    return void send(407, { transaction_status: 'expire' });
+  }
+  send(200, {
+    transaction_status: status, fraud_status: 'accept', transaction_id: `mid-${order}`, gross_amount: '11000.00',
+    ...(vaReplies.get(order) ?? (ewalletOrders.has(order) ? { payment_type: ewalletOrders.get(order) } : { acquirer: 'gopay' })),
+    ...(status === 'settlement' && { settlement_time: '2026-12-24 10:15:00', ...(!vaReplies.has(order) && !ewalletOrders.has(order) && { issuer: 'gopay', reference_id: 'REF-1' }) }),
+  });
+});
+
+// pengganti luma-mcp: mencatat header yang sampai, supaya terlihat siapa yang dikenali backend
+const LUMA_MCP_PORT = 4996;
+let lumaMcpStatus = 200;
+let lastMcpRequest: { headers: http.IncomingHttpHeaders; body: any } | null = null;
+const fakeLumaMcp = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  lastMcpRequest = { headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) };
+  res.writeHead(lumaMcpStatus, { 'Content-Type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}');
+});
+
+// pengganti SMTP Gmail: menyimpan isi email yang dikirim
+const SMTP_PORT = 4995;
+const mails: { to: string; body: string }[] = [];
+let smtpDown = false;
+const fakeSmtp = net.createServer((socket) => {
+  let to = '';
+  let body: string | null = null;
+  let pending = '';
+  const command = (line: string) => {
+    if (/^EHLO/i.test(line)) return '250-tes\r\n250 AUTH PLAIN';
+    if (/^AUTH/i.test(line)) return smtpDown ? '535 ditolak' : '235 ok';
+    if (/^RCPT/i.test(line)) to = /<(.+)>/.exec(line)![1]!;
+    if (!/^DATA/i.test(line)) return '250 ok';
+    body = '';
+    return '354 lanjut';
+  };
+  socket.on('error', () => undefined);
+  socket.write('220 tes\r\n');
+  socket.on('data', (chunk) => {
+    const lines = (pending + chunk.toString()).split('\r\n');
+    pending = lines.pop()!;
+    for (const line of lines) {
+      if (body === null) socket.write(`${command(line)}\r\n`);
+      else if (line !== '.') body += `${line}\n`;
+      else {
+        mails.push({ to, body });
+        body = null;
+        socket.write('250 terkirim\r\n');
+      }
+    }
+  });
+});
+
+// pengganti Graph API Meta: satu akun Instagram dengan 200 pengikut
+const META_PORT = 4994;
+const metaRequests: string[] = [];
+const fakeMeta = http.createServer((req, res) => {
+  const { pathname, searchParams } = new globalThis.URL(req.url ?? '', 'http://graph');
+  metaRequests.push(pathname);
+  const metric = searchParams.get('metric') ?? '';
+  const value = (names: string) => ({ data: names.split(',').map((name) => ({ name, total_value: { value: 30 } })) });
+  const people = searchParams.get('breakdown') === 'gender' ? [['F', 150], ['M', 50]] : [];
+  const reply = !pathname.endsWith('/insights')
+    ? { followers_count: 200 }
+    : metric.endsWith('_demographics')
+      ? { data: [{ name: metric, total_value: { breakdowns: [{ results: people.map(([label, count]) => ({ dimension_values: [label], value: count })) }] } }] }
+      : value(metric);
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply));
+});
+
+// pengganti API Claude: mencatat panggilan ke tugas terjadwal milik Owner
+const CLAUDE_PORT = 4993;
+let claudeStatus = 200;
+const claudeCalls: { url: string; authorization: string | undefined; text: string }[] = [];
+const fakeClaude = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  claudeCalls.push({ url: req.url ?? '', authorization: req.headers.authorization, text: JSON.parse(Buffer.concat(chunks).toString()).text });
+  res.writeHead(claudeStatus, { 'Content-Type': 'application/json' }).end('{"type":"routine_fire"}');
+});
+
+const aiEnv = {
+  CLAUDE_API_URL: `http://127.0.0.1:${CLAUDE_PORT}`,
+  META_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
+  INSTAGRAM_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
+  META_GRAPH_VERSION: 'v1',
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: String(SMTP_PORT),
+  SMTP_USER: 'pengirim@luma.test',
+  SMTP_PASSWORD: 'sandi aplikasi',
+  LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
+  LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
+  FRONTEND_URL: 'https://app.luma.test/',
+  MIDTRANS_SANDBOX_URL: `http://127.0.0.1:${MIDTRANS_PORT}/sandbox`,
+  MIDTRANS_PRODUCTION_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
+  PUBLIC_BASE_URL: 'https://api.luma.test/',
+  MIDDLEWARE_BASE_URL: `http://127.0.0.1:${AI_PORT}`,
+  NINEROUTER_URL: 'http://127.0.0.1:1/v1',
+  NINEROUTER_KEY: 'tes',
+  NINEROUTER_MODEL: 'tes',
+  LUMA_CONTEXT_SECRET: 'rahasia-khusus-tes-minimal-32-karakter',
+  LUMA_APP_ENV: 'dev',
+  ENCRYPTION_KEY: 'ab'.repeat(32),
+};
+
+const post = (route: string, body: unknown): Promise<Response> =>
+  fetch(`${URL}${route}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+// selalu 12 digit: angka acak yang kecil tanpa nol di depan ditolak sebagai nomor terlalu pendek
+const randomPhone = () => `08${String(Math.floor(Math.random() * 1e10)).padStart(10, '0')}`;
+
+const register = async (name: string) => {
+  const unique = `${name}_${Date.now()}`;
+  const account = {
+    full_name: name,
+    email: `${unique}@example.com`,
+    phone: randomPhone(),
+    username: unique,
+    password: 'Rahasia123!',
+    role: 'Owner',
+    company_name: `Toko ${name}`,
+    agree: true,
+  };
+  const res = await post('/api/users/register', account);
+  const body = (await res.json()) as { data: { access_token: string } };
+  assert.equal(res.status, 201, JSON.stringify(body));
+  return { account, token: body.data.access_token };
+};
+
+const api = (token: string) => async (method: string, route: string, body?: unknown) => {
+  const res = await fetch(`${URL}/api${route}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+// untuk data yang tidak bisa dibuat lewat API
+const openDatabase = () => {
+  const { DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT } = process.env;
+  return new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
+};
+
+const query = async (sql: string, replacements: Record<string, unknown>) => {
+  const db = openDatabase();
+  try {
+    return await db.query(sql, { replacements });
+  } finally {
+    await db.close();
+  }
+};
+
+/** Menjalankan service hasil build di proses terpisah, seperti worker di server */
+const runServices = async (code: string): Promise<void> => {
+  const script = `(async () => { await require('./dist/databases').connectDB(); ${code} process.exit(0); })().catch((err) => { console.error(err); process.exit(1); })`;
+  await promisify(execFile)(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false' },
+  });
+};
+
+/** Data master bersama (menu, metode bayar, platform), yang di aplikasi diisi lewat migration atau database */
+const createMaster = async (type_param: string, value_param: string, header_id: string | null = null): Promise<string> => {
+  const db = openDatabase();
+  const id = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO flex_params (id, type_param, value_param, header_id, user_id, level, active, created_by, updated_by, created_at, updated_at)
+     VALUES (:id, :type_param, :value_param, :header_id, gen_random_uuid(), 1, true, 'tes', 'tes', now(), now())`,
+    { replacements: { id, type_param, value_param, header_id } }
+  );
+  await db.close();
+  return id;
+};
+
+before(async () => {
+  assertTestDatabase();
+  fakeMiddleware.listen(AI_PORT, '127.0.0.1');
+  fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
+  fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
+  fakeClaude.listen(CLAUDE_PORT, '127.0.0.1');
+  fakeMeta.listen(META_PORT, '127.0.0.1');
+  fakeSmtp.listen(SMTP_PORT, '127.0.0.1');
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
+    env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
+  });
+  server = child;
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null) break;
+    if (await fetch(URL).then((res) => res.ok, () => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`Server tidak siap:\n${output}`);
+});
+
+after(() => {
+  server?.kill();
+  fakeMiddleware.close();
+  fakeMidtrans.close();
+  fakeLumaMcp.close();
+  fakeClaude.close();
+  fakeMeta.close();
+  fakeSmtp.close();
+});
+
+describe('API', () => {
+  it('register, login, dan profil', async () => {
+    const { account } = await register('Budi');
+
+    const login = await post('/api/users/login', { email: account.email, password: account.password });
+    assert.equal(login.status, 200);
+    const { data } = (await login.json()) as { data: { access_token: string } };
+
+    const profile = await fetch(`${URL}/api/users/profile`, {
+      headers: { Authorization: `Bearer ${data.access_token}` },
+    });
+    assert.equal(profile.status, 200);
+    const text = await profile.text();
+    assert.ok(text.includes(account.email));
+    assert.ok(!text.includes('$2b$'), 'hash password tidak boleh ikut terkirim');
+  });
+
+  it('password salah ditolak', async () => {
+    const { account } = await register('Sari');
+    const res = await post('/api/users/login', { email: account.email, password: 'salah' });
+    assert.equal(res.status, 401);
+  });
+
+  describe('lupa password', () => {
+    const reset = async (route: string, body: unknown) => {
+      const res = await post(`/api/password-resets${route}`, body);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const codeFor = (email: string) => /(\d{6}) adalah kode/.exec(mails.filter((mail) => mail.to === email).pop()!.body)![1]!;
+    const wrong = (code: string) => (code === '000000' ? '111111' : '000000');
+    const ageCodes = async (email: string, age: string) => {
+      const db = openDatabase();
+      await db.query(
+        `UPDATE password_resets SET created_at = created_at - CAST(:age AS interval), expires_at = expires_at - CAST(:age AS interval)
+         WHERE user_id = (SELECT id FROM users WHERE email = :email)`,
+        { replacements: { age, email } }
+      );
+      await db.close();
+    };
+
+    it('kode dari email mengganti password, lalu hangus dan sesi lama keluar', async () => {
+      const { account } = await register('Lupa');
+      const { email } = account;
+      const login = (await (await post('/api/users/login', { email, password: account.password })).json()) as any;
+      await new Promise((resolve) => setTimeout(resolve, 1100)); // waktu terbit token dihitung per detik
+
+      assert.equal((await reset('', { email })).status, 200);
+      const code = codeFor(email);
+      assert.equal((await reset('/verify', { email, code: wrong(code) })).body.errors[0].field, 'code');
+      assert.equal((await reset('/verify', { email, code })).status, 200);
+      assert.equal((await reset('/confirm', { email, code, password: 'pendek' })).body.errors[0].field, 'password');
+      assert.equal((await reset('/confirm', { email, code, password: 'SandiBaru123' })).status, 200);
+
+      assert.equal((await reset('/confirm', { email, code, password: 'SandiLain123' })).status, 400, 'kode hanya sekali pakai');
+      assert.equal((await post('/api/users/login', { email, password: account.password })).status, 401);
+      const relogin = await post('/api/users/login', { email, password: 'SandiBaru123' });
+      assert.equal(relogin.status, 200);
+      assert.equal((await post('/api/users/refresh-token', { refresh_token: login.data.refresh_token })).status, 401);
+      const { data } = (await relogin.json()) as any;
+      assert.equal((await post('/api/users/refresh-token', { refresh_token: data.refresh_token })).status, 200);
+    });
+
+    it('tebakan, jeda, masa berlaku, dan jumlah kode dibatasi', async () => {
+      const { email } = (await register('Batas')).account;
+      assert.equal((await reset('', { email })).status, 200);
+      const early = await post('/api/password-resets', { email });
+      assert.equal(early.status, 429);
+      assert.ok(Number(early.headers.get('retry-after')) > 0);
+
+      const code = codeFor(email);
+      await Promise.all(Array.from({ length: 8 }, () => reset('/verify', { email, code: wrong(code) })));
+      assert.match((await reset('/verify', { email, code })).body.errors[0].message, /Terlalu banyak/);
+
+      await ageCodes(email, '2 minutes');
+      assert.equal((await reset('', { email })).status, 200);
+      const second = codeFor(email);
+      await ageCodes(email, '11 minutes');
+      assert.match((await reset('/verify', { email, code: second })).body.errors[0].message, /tidak berlaku/);
+
+      for (let i = 2; i < 10; i++) {
+        assert.equal((await reset('', { email })).status, 200);
+        await ageCodes(email, '2 minutes');
+      }
+      assert.match((await reset('', { email })).body.message, /terlalu banyak meminta kode/);
+    });
+
+    it('email yang salah atau gagal dikirim langsung ketahuan', async () => {
+      assert.equal((await reset('', {})).body.errors[0].field, 'email');
+      assert.equal((await reset('', { email: 'tidak-ada@example.com' })).body.errors[0].message, 'Email tidak terdaftar');
+
+      const { email } = (await register('Gagal')).account;
+      smtpDown = true;
+      assert.equal((await reset('', { email })).status, 502);
+      smtpDown = false;
+      assert.equal((await reset('', { email })).status, 200, 'kode yang gagal terkirim tidak menahan percobaan berikutnya');
+    });
+  });
+
+  it('data usaha butuh login', async () => {
+    for (const route of ['/api/products', '/api/transactions', '/api/purchases', '/api/inventories/batches', '/api/karyawan', '/api/cabangs']) {
+      const res = await fetch(`${URL}${route}`);
+      assert.equal(res.status, 401, route);
+    }
+  });
+
+  it('list utama bisa dibuka usaha baru', async () => {
+    const { token } = await register('Dewi');
+    for (const route of [
+      '/api/products',
+      '/api/transactions',
+      '/api/purchases',
+      '/api/inventories/batches',
+      '/api/karyawan',
+      '/api/cabangs',
+      '/api/promos',
+      '/api/feedbacks',
+      '/api/marketing-contents',
+      '/api/marketing-schedules',
+    ]) {
+      const res = await fetch(`${URL}${route}`, { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(res.status, 200, `${route}: ${await res.text()}`);
+    }
+  });
+});
+
+describe('inventory terhubung dengan produk', () => {
+  // satu usaha dengan bantuan panggilan API dan data yang dipakai semua skenario
+  const setup = async (name: string) => {
+    const { token } = await register(name);
+    const call = async (method: string, route: string, body?: unknown) => {
+      const res = await fetch(`${URL}/api${route}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    const units = await call('GET', '/flex-params/type/UNIT?limit=100');
+    const unit = (value: string): string => units.body.data.find((row: any) => row.value_param === value).id;
+    const company_id: string = (await call('GET', '/cabangs')).body.data[0].id;
+    const category = await call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' });
+    const product = async (productName: string): Promise<string> => {
+      const res = await call('POST', '/products', {
+        name: productName, category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id;
+    };
+    const batch = (body: Record<string, unknown>) => call('POST', '/inventories/batches', { company_id, ...body });
+
+    return { call, unit, company_id, product, batch };
+  };
+
+  it('satu belanja dipakai banyak produk, dan belanja berikutnya mengantre di belakangnya', async () => {
+    const { call, unit, product, batch } = await setup('Warung');
+    const nasiGoreng = await product('Nasi Goreng');
+    const nasiUduk = await product('Nasi Uduk');
+    const items = [
+      { product_id: nasiGoreng, quantity: 150, unit_id: unit('gram') },
+      { product_id: nasiUduk, quantity: 0.2, unit_id: unit('kg') },
+    ];
+
+    const lama = await batch({ name: 'Beras', unit_id: unit('kg'), stock: 100, items });
+    assert.equal(lama.status, 201, JSON.stringify(lama.body));
+    const baru = await batch({ name: 'beras', unit_id: unit('kg'), stock: 50.5, items });
+    assert.equal((await batch({ name: 'Gula', unit_id: unit('kg'), stock: 30, items })).body.data.queue_position, 1);
+
+    const list = await call('GET', '/inventories/batches?search=beras');
+    assert.deepEqual(
+      list.body.data.map((row: any) => [row.stock, row.remaining_stock, row.queue_position, row.items.length]).sort((a: any, b: any) => a[2] - b[2]),
+      [[100, 100, 1, 2], [50.5, 50.5, 2, 2]]
+    );
+    assert.deepEqual(
+      lama.body.data.items.map((item: any) => [item.product.name, item.quantity, item.unit.value_param]).sort(),
+      [['Nasi Goreng', 150, 'gram'], ['Nasi Uduk', 0.2, 'kg']]
+    );
+
+    // yang lama hilang, yang baru naik ke depan
+    assert.equal((await call('DELETE', `/inventories/batches/${lama.body.data.id}`)).status, 200);
+    assert.equal((await call('GET', `/inventories/batches/${baru.body.data.id}`)).body.data.queue_position, 1);
+    // menghubungkan produk tidak menyentuh stok produknya
+    assert.equal((await call('GET', `/products/${nasiGoreng}`)).body.data.stock, 5);
+  });
+
+  it('jumlah dan produknya bisa dikoreksi, satuannya tidak', async () => {
+    const { call, unit, product, batch } = await setup('Koreksi');
+    const nasi = await product('Nasi');
+    const { body } = await batch({
+      name: 'Beras', unit_id: unit('kg'), stock: 10, items: [{ product_id: nasi, quantity: 1, unit_id: unit('ons') }],
+    });
+    const route = `/inventories/batches/${body.data.id}`;
+
+    // produk yang sama diperbarui di baris yang sama, bukan dihapus lalu dibuat ulang
+    const takaran = await call('PUT', route, { items: [{ product_id: nasi, quantity: 2, unit_id: unit('ons') }] });
+    assert.deepEqual(
+      takaran.body.data.items.map((item: any) => [item.id, item.quantity]),
+      [[body.data.items[0].id, 2]]
+    );
+
+    // items yang tidak dikirim tidak berubah
+    const diubah = await call('PUT', route, { stock: 12.5 });
+    assert.deepEqual([diubah.body.data.stock, diubah.body.data.remaining_stock, diubah.body.data.items.length], [12.5, 12.5, 1]);
+    // produk yang sudah dilepas bisa dihubungkan lagi
+    const mie = await product('Mie');
+    const diganti = await call('PUT', route, { items: [{ product_id: mie, quantity: 1, unit_id: unit('ons') }] });
+    assert.deepEqual(diganti.body.data.items.map((item: any) => item.product.name), ['Mie']);
+    const kembali = await call('PUT', route, { items: [{ product_id: nasi, quantity: 3, unit_id: unit('ons') }] });
+    assert.deepEqual([kembali.status, kembali.body.data.items.length], [200, 1]);
+    assert.equal((await call('PUT', route, { unit_id: unit('gram') })).status, 400);
+  });
+
+  it('wajib minimal 1 produk, dan produk yang sama hanya boleh sekali', async () => {
+    const { call, unit, product, batch } = await setup('Wajib');
+    const nasi = await product('Nasi');
+    const beras = { name: 'Beras', unit_id: unit('kg'), stock: 10 };
+    const item = { product_id: nasi, quantity: 1, unit_id: unit('ons') };
+
+    assert.equal((await batch(beras)).status, 400);
+    assert.equal((await batch({ ...beras, items: [] })).status, 400);
+    const kembar = await batch({ ...beras, items: [item, { ...item, quantity: 2 }] });
+    assert.deepEqual([kembar.status, kembar.body.errors[0].field], [400, 'items[1].product_id']);
+    // yang ditolak tidak meninggalkan baris stok tanpa produk
+    assert.equal((await call('GET', '/inventories/batches')).body.meta.total, 0);
+
+    const { body } = await batch({ ...beras, items: [item] });
+    const route = `/inventories/batches/${body.data.id}`;
+    assert.equal((await call('PUT', route, { items: [] })).status, 400);
+    assert.equal((await call('PUT', route, { items: [item, item] })).status, 400);
+    assert.equal((await call('GET', route)).body.data.items.length, 1);
+  });
+
+  it('satuan tidak sejenis dan data usaha lain ditolak, master satuan terkunci', async () => {
+    const a = await setup('UsahaA');
+    const b = await setup('UsahaB');
+    const produkA = await a.product('Nasi');
+    const beras = { name: 'Beras', unit_id: a.unit('kg'), stock: 10 };
+    const item = (product_id: string, unit: string) => ({ ...beras, items: [{ product_id, quantity: 1, unit_id: a.unit(unit) }] });
+
+    assert.equal((await a.batch(item(produkA, 'ml'))).status, 400);
+    assert.equal((await b.batch(item(produkA, 'gram'))).status, 400);
+    assert.equal((await b.batch({ ...item(produkA, 'gram'), company_id: a.company_id })).status, 404);
+
+    const milikA = await a.batch(item(produkA, 'gram'));
+    const route = `/inventories/batches/${milikA.body.data.id}`;
+    assert.equal((await b.call('GET', route)).status, 404);
+    assert.equal((await b.call('PUT', route, { stock: 1 })).status, 404);
+    assert.equal((await b.call('DELETE', route)).status, 404);
+
+    assert.equal((await a.call('PUT', `/flex-params/${a.unit('gram')}`, { conversion: 5 })).status, 403);
+    assert.equal((await a.call('DELETE', `/flex-params/${a.unit('gram')}`)).status, 403);
+    assert.equal((await a.call('POST', '/flex-params', { type_param: 'UNIT', value_param: 'x' })).status, 403);
+  });
+});
+
+describe('akses karyawan mengikuti role dan cabang', () => {
+  // satu usaha: pusat + 2 cabang, dan bantuan untuk membuat role serta karyawan yang bisa login
+  const setup = async (name: string) => {
+    const { account, token } = await register(name);
+    const owner = api(token);
+
+    const menus = (await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100')).body.data;
+    const menu = (value_param: string): string => menus.find((row: any) => row.value_param === value_param).id;
+
+    const pusat: string = (await owner('GET', '/cabangs')).body.data[0].id;
+    const cabang = async (company_name: string): Promise<string> => {
+      const res = await owner('POST', '/cabangs', { company_name, address: 'Jl. A', phone: '081', open_time: '08:00', close_time: '20:00' });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id;
+    };
+    const role = async (role_name: string, names: string[]): Promise<string> => {
+      const res = await owner('POST', '/role-menu-permissions', { role_name, flex_param_menu_id: names.map(menu) });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data[0].flex_param_role_id;
+    };
+    const payload = (flexParamsRoleId: string, cabangId: string, cabangIds?: string[]) => {
+      const unique = `k${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+      return {
+        namaLengkap: 'Karyawan', email: `${unique}@example.com`, nomorHp: `08${Math.floor(1e9 + Math.random() * 9e9)}`,
+        cabangId, cabangIds, role: 'x', flexParamsRoleId, loginAccess: true, username: unique, password: 'Rahasia123!',
+      };
+    };
+    const karyawan = async (...args: Parameters<typeof payload>) => {
+      const input = payload(...args);
+      const res = await owner('POST', '/karyawan', input);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const login = await post('/api/users/login', { email: input.email, password: input.password });
+      const { data } = (await login.json()) as { data: { access_token: string } };
+      return { id: res.body.data.id as string, data: res.body.data, call: api(data.access_token) };
+    };
+    const belanja = (company_id: string) => ({
+      company_id, purchase_date: '2026-12-23', items: [{ item_name: 'Beras', quantity: 1, unit: 'kg', unit_price: 1000 }],
+    });
+
+    return { token, owner, account, pusat, cabang, role, payload, karyawan, belanja };
+  };
+
+  it('menu di luar role ditolak, menu yang diberikan ikut membuka turunannya', async () => {
+    const { owner, pusat, role, karyawan, belanja } = await setup('Menu');
+    const kasir = await karyawan(await role('Kasir', ['Kasir', 'Data Master']), pusat);
+
+    // menyambungkan AI ke seluruh data usaha hanya untuk Owner
+    assert.equal((await kasir.call('GET', '/mcp-connections')).status, 403);
+    assert.equal((await kasir.call('POST', '/mcp-connections', { name: 'x' })).status, 403);
+
+    const profil = (await kasir.call('GET', '/users/profile')).body.data;
+    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Role Pengguna']);
+    assert.equal((await owner('GET', '/users/profile')).body.data.menus, null);
+
+    // data yang dipakai layar Kasir tetap terbaca
+    for (const route of ['/products', '/promos/active', '/payment-methods', '/cabangs']) {
+      assert.equal((await kasir.call('GET', route)).status, 200, route);
+    }
+    for (const route of ['/purchases', '/inventories/batches', '/karyawan', '/marketing-contents', `/cabangs/${pusat}`]) {
+      assert.equal((await kasir.call('GET', route)).status, 403, route);
+    }
+    assert.equal((await kasir.call('POST', '/purchases', belanja(pusat))).status, 403);
+    assert.equal((await kasir.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' })).status, 201);
+  });
+
+  type Call = (method: string, route: string, body?: any) => Promise<any>;
+
+  const tungguSalinan = async (call: Call, id: string): Promise<any> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const kabar = (await call('GET', '/notifications?limit=100')).body.data.find((row: any) => row.id === id);
+      if (!kabar.type.endsWith('_COPY_RUNNING')) return kabar;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Salinannya tidak selesai');
+  };
+
+  /** Salinannya berjalan di latar belakang: ditunggu sampai selesai, lalu hasilnya dibaca dari notifikasinya */
+  const salinDitunggu = async (call: Call, route: string, isian: Record<string, unknown>): Promise<{ status: number; body: any; kabar?: any }> => {
+    const res = await call('POST', route, isian);
+    if (res.status !== 202) return res;
+    const kabar = await tungguSalinan(call, res.body.data.id);
+    return { status: res.status, body: { ...res.body, data: kabar.details?.results }, kabar };
+  };
+
+
+  // usaha dengan Kasir yang siap dipakai: Tunai aktif dan satu produk
+  const setupKasir = async (name: string) => {
+    const usaha = await setup(name);
+    const { owner, pusat, role, karyawan } = usaha;
+    assert.equal((await owner('PUT', `/cabangs/${pusat}`, { tax_rate: 10 })).status, 200);
+    const kasir = (await karyawan(await role('Kasir', ['Kasir']), pusat)).call;
+    const category = await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' });
+    const produk = async (productName: string, sell_price: number, stock: number): Promise<string> => {
+      const res = await owner('POST', '/products', {
+        name: productName, category: 'Makanan', category_id: category.body.data.id, unit: 'porsi', cost_price: 4000, sell_price, stock,
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id;
+    };
+    const metode = async (value_param: string) => {
+      const res = await owner('POST', '/payment-methods', { key_payment_param_id: await createMaster('PAYMENT_METHODS', value_param) });
+      return (active: boolean) => owner('PUT', `/payment-methods/${res.body.data.id}`, { active });
+    };
+    const stok = async (id: string): Promise<number> => (await owner('GET', `/products/${id}`)).body.data.stock;
+    return { ...usaha, kasir, produk, metode, stok };
+  };
+
+  it('Tunai tersimpan lunas dengan harga dari server, dan stoknya berkurang', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode, stok } = await setupKasir('Tunai');
+    const [nasi, teh] = [await produk('Nasi Goreng', 20000, 5), await produk('Es Teh', 5000, 9)];
+    const today = wibDate(new Date());
+    const promo = await owner('POST', '/promos', {
+      name: 'Hemat', discount_type: 'percentage', discount_value: 20, start_date: today, end_date: '2099-01-01', status: 'Aktif',
+      company_id: pusat, products: [{ id: nasi }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+
+    // (2 x 16.000 + 3 x 5.000) + pajak 10%
+    const pesanan = { payment_method: 'TUNAI', total: 51700, items: [{ product_id: nasi, quantity: 2 }, { product_id: teh, quantity: 3 }] };
+    assert.match((await kasir('POST', '/transactions', pesanan)).body.message, /nonaktif/);
+    assert.equal((await (await metode('Tunai'))(true)).status, 200);
+
+    const res = await kasir('POST', '/transactions', pesanan);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const { transaction } = res.body.data;
+    assert.match(transaction.transaction_no, /^TRX-\d{8}-[0-9A-F]{12}$/);
+    assert.deepEqual(
+      [transaction.status, transaction.subtotal, transaction.discount, transaction.tax, transaction.total].map(String),
+      ['paid', '47000.00', '8000.00', '4700.00', '51700.00']
+    );
+    assert.deepEqual([transaction.source.value_param, transaction.payment_method.value_param, transaction.company.id], ['LUMA', 'Tunai', pusat]);
+    assert.deepEqual(
+      transaction.items.map((item: any) => [item.product_name, item.quantity, Number(item.normal_price), Number(item.price), item.promo_id]),
+      [['Es Teh', 3, 5000, 5000, null], ['Nasi Goreng', 2, 20000, 16000, promo.body.data.id]]
+    );
+    assert.deepEqual([await stok(nasi), await stok(teh)], [3, 6]);
+
+    // yang ditolak tidak menyentuh stok
+    const ditolak = async (body: object, status: number) => {
+      const hasil = await kasir('POST', '/transactions', { ...pesanan, ...body });
+      assert.equal(hasil.status, status, JSON.stringify(hasil.body));
+    };
+    await ditolak({ total: 1 }, 409);
+    await ditolak({ items: [{ product_id: nasi, quantity: 4 }] }, 409);
+    await ditolak({ items: [] }, 400);
+    await ditolak({ items: [{ product_id: nasi, quantity: 1.5 }] }, 400);
+    await ditolak({ items: [{ product_id: nasi, quantity: 1 }, { product_id: nasi, quantity: 1 }] }, 400);
+    await ditolak({ payment_method: 'KARTU' }, 400);
+    await ditolak({ company_id: await cabang('B') }, 404);
+    assert.deepEqual([await stok(nasi), await stok(teh)], [3, 6]);
+
+    // harga di riwayat tidak ikut berubah saat produknya diedit
+    await owner('PUT', `/products/${teh}`, { name: 'Teh Manis', sell_price: 9000 });
+    const detail = (await owner('GET', `/transactions/${transaction.id}`)).body.data;
+    assert.deepEqual([detail.items[0].product_name, Number(detail.items[0].price)], ['Es Teh', 5000]);
+
+    // Kasir tidak lagi mengubah stok produk langsung, dan gudang tidak bisa membuka transaksi
+    assert.equal((await kasir('PUT', `/products/${teh}`, { stock: 99 })).status, 403);
+    const gudang = (await karyawan(await role('Gudang', ['Produk']), pusat)).call;
+    assert.equal((await gudang('GET', '/transactions')).status, 403);
+    assert.equal((await gudang('POST', '/transactions', pesanan)).status, 403);
+  });
+
+  it('pajak diatur Owner per cabang, dan tarif lama tetap di transaksi lama', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Pajak');
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 10);
+    const jual = (total: number) => kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: [{ product_id: nasi, quantity: 1 }] });
+    const pajak = (tax_rate: unknown) => owner('PUT', `/cabangs/${pusat}`, { tax_rate });
+
+    // cabang baru tanpa pajak
+    assert.equal(Number((await owner('GET', `/cabangs/${await cabang('Baru')}`)).body.data.tax_rate), 0);
+
+    const lama = (await jual(11000)).body.data.transaction;
+    assert.equal((await pajak(0)).status, 200);
+    assert.equal((await jual(11000)).status, 409);
+    const tanpa = (await jual(10000)).body.data.transaction;
+    assert.deepEqual([tanpa.tax_rate, tanpa.tax, tanpa.total], ['0.00', '0.00', '10000.00']);
+    assert.equal((await pajak('2.5')).status, 200);
+    assert.equal((await jual(10250)).status, 201);
+    assert.equal((await owner('GET', `/transactions/${lama.id}`)).body.data.tax_rate, '10.00');
+
+    for (const salah of [-1, 101, 1.234, 'sepuluh', null, '']) assert.equal((await pajak(salah)).status, 400, String(salah));
+    const staf = (await karyawan(await role('Cabang', ['Cabang']), pusat)).call;
+    assert.equal((await staf('PUT', `/cabangs/${pusat}`, { tax_rate: 0 })).status, 403);
+  });
+
+  it('uang tunai yang diterima dicatat, dan ditolak kalau kurang', async () => {
+    const { kasir, produk, metode, stok } = await setupKasir('Kembalian');
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 5);
+    const jual = (cash_received?: unknown) =>
+      kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, cash_received, items: [{ product_id: nasi, quantity: 1 }] });
+
+    assert.equal((await jual(20000)).body.data.transaction.cash_received, '20000.00');
+    assert.equal((await jual()).body.data.transaction.cash_received, null);
+    const kurang = await jual(10000);
+    assert.deepEqual([kurang.status, kurang.body.errors[0].message], [400, 'Uang diterima kurang Rp1.000']);
+    for (const salah of ['20000', -1, 11000.5]) assert.equal((await jual(salah)).status, 400, String(salah));
+    assert.equal(await stok(nasi), 3);
+  });
+
+  it('transaksi lunas dibatalkan sekali saja, stok kembali, dan tercatat siapa yang membatalkan', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode, stok } = await setupKasir('Batal');
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 5);
+    const { id, transaction_no } = (
+      await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 22000, items: [{ product_id: nasi, quantity: 2 }] })
+    ).body.data.transaction;
+    assert.equal(await stok(nasi), 3);
+
+    const riwayat = await role('Riwayat', ['Riwayat Transaksi']);
+    const admin = (await karyawan(riwayat, pusat)).call;
+    const adminLain = (await karyawan(riwayat, await cabang('B'))).call;
+    const batal = (call: typeof owner, reason?: unknown) => call('POST', `/transactions/${id}/refund`, { reason });
+
+    assert.equal((await batal(kasir, 'Salah input')).status, 403);
+    assert.equal((await batal(adminLain, 'Salah input')).status, 404);
+    for (const salah of [undefined, ' ', 'x'.repeat(201)]) assert.equal((await batal(admin, salah)).status, 400);
+    assert.equal((await owner('GET', '/transactions')).body.total_sales, 22000);
+
+    // ditekan dua kali bersamaan
+    const hasil = await Promise.all([batal(admin, 'Salah input'), batal(admin, 'Salah input')]);
+    assert.deepEqual(hasil.map((res) => res.status).sort(), [200, 409]);
+    const { data } = hasil.find((res) => res.status === 200)!.body;
+    assert.deepEqual([data.status, data.status_note, data.refunder.full_name], ['refunded', 'Salah input', 'Karyawan']);
+    assert.ok(data.refunded_at);
+    assert.equal(await stok(nasi), 5);
+
+    const daftar = (await owner('GET', '/transactions')).body;
+    assert.deepEqual([daftar.total_sales, daftar.count_paid, daftar.count_refunded], [0, 0, 1]);
+    const kabar = (await owner('GET', '/notifications')).body.data.find((row: any) => row.type === 'TRANSACTION_REFUNDED');
+    assert.equal(kabar.message, `Karyawan membatalkan ${transaction_no} senilai Rp22.000. Alasan: Salah input`);
+  });
+
+  it('tutup kasir mencocokkan uang di laci, termasuk transaksi yang dibatalkan', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Shift');
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 50);
+    const buka = (call: typeof owner, opening_cash: unknown) => call('POST', '/cashier-shifts', { company_id: pusat, opening_cash });
+    const jual = async (shift_id: unknown, quantity: number, status = 201) => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000 * quantity, shift_id, items: [{ product_id: nasi, quantity }] });
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      return res.body.data?.transaction?.id as string;
+    };
+
+    assert.equal((await kasir('GET', '/cashier-shifts/current')).body.data, null);
+    for (const salah of [undefined, -1, '5000', 1.5]) assert.equal((await buka(kasir, salah)).status, 400, String(salah));
+    // ditekan dua kali bersamaan
+    const pembukaan = await Promise.all([buka(kasir, 100000), buka(kasir, 100000)]);
+    assert.deepEqual(pembukaan.map((res) => res.status).sort(), [201, 409]);
+    const shift = pembukaan.find((res) => res.status === 201)!.body.data;
+    const current = (await kasir('GET', `/cashier-shifts/current?company_id=${pusat}`)).body.data;
+    assert.deepEqual([current.id, 'expected_cash' in current], [shift.id, false]);
+
+    // penjualan di luar layar Kasir tidak masuk hitungan laci
+    await jual(undefined, 5);
+    await jual(shift.id, 3);
+    const salahInput = await jual(shift.id, 2);
+    assert.equal((await owner('POST', `/transactions/${salahInput}/refund`, { reason: 'Salah input' })).status, 200);
+
+    // shift orang lain tidak bisa dipakai atau ditutup sesama kasir
+    const lain = (await karyawan(await role('Kasir', ['Kasir']), pusat)).call;
+    const shiftLain = (await buka(lain, 0)).body.data.id;
+    await jual(shiftLain, 1, 404);
+    assert.equal((await kasir('POST', `/cashier-shifts/${shiftLain}/close`, { closing_cash: 0 })).status, 404);
+    assert.equal((await kasir('GET', '/cashier-shifts')).status, 403);
+
+    const tutup = await kasir('POST', `/cashier-shifts/${shift.id}/close`, { closing_cash: 130000, note: 'Beli es' });
+    assert.equal(tutup.status, 200, JSON.stringify(tutup.body));
+    const { cash_sales, cash_refunds, non_cash_sales, transaction_count, expected_cash, difference } = tutup.body.data;
+    assert.deepEqual([cash_sales, cash_refunds, non_cash_sales, transaction_count, expected_cash, difference], [55000, 22000, 0, 1, 133000, -3000]);
+    assert.equal((await kasir('POST', `/cashier-shifts/${shift.id}/close`, { closing_cash: 0 })).status, 409);
+    await jual(shift.id, 1, 409);
+    assert.equal((await kasir('GET', '/cashier-shifts/current')).body.data, null);
+
+    // kasir berikutnya mengembalikan uang transaksi shift yang sudah ditutup; laporan lama tidak berubah
+    const lama = (await owner('GET', '/transactions')).body.data.find((row: any) => row.shift_id === shift.id && row.status === 'paid').id;
+    assert.equal((await owner('POST', `/transactions/${lama}/refund`, { reason: 'Komplain' })).status, 200);
+    // Owner menutup shift yang lupa ditutup
+    const ditutupOwner = (await owner('POST', `/cashier-shifts/${shiftLain}/close`, { closing_cash: 0 })).body.data;
+    assert.deepEqual([ditutupOwner.expected_cash, ditutupOwner.difference], [-33000, 33000]);
+
+    const daftar = (await owner('GET', `/cashier-shifts?company_id=${pusat}`)).body;
+    assert.deepEqual(daftar.data.map((row: any) => [row.id, row.difference]), [[shiftLain, 33000], [shift.id, -3000]]);
+    const admin = (await karyawan(await role('Riwayat', ['Riwayat Transaksi']), await cabang('B'))).call;
+    assert.equal((await admin('GET', '/cashier-shifts')).body.meta.total, 0);
+
+    // dibuka dari notifikasi
+    const detail = (await owner('GET', `/cashier-shifts/${shift.id}`)).body.data;
+    assert.deepEqual([detail.id, detail.expected_cash, detail.difference], [shift.id, 133000, -3000]);
+    assert.deepEqual([(await admin('GET', `/cashier-shifts/${shift.id}`)).status, (await kasir('GET', `/cashier-shifts/${shift.id}`)).status], [404, 403]);
+    const asing = await setupKasir('ShiftAsing');
+    assert.equal((await asing.owner('GET', `/cashier-shifts/${shift.id}`)).status, 404);
+
+    const kabar = (await owner('GET', '/notifications')).body.data.filter((row: any) => row.type === 'SHIFT_DIFFERENCE').map((row: any) => row.message);
+    assert.ok(kabar.includes('Kasir Karyawan ditutup dengan uang kurang Rp3.000. Catatan: Beli es'), JSON.stringify(kabar));
+  });
+
+  it('dua Kasir yang berebut stok terakhir: hanya satu yang berhasil', async () => {
+    const { kasir, produk, metode, stok } = await setupKasir('Rebutan');
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 1);
+    const beli = () => kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+    const hasil = await Promise.all([beli(), beli(), beli()]);
+    assert.deepEqual(hasil.map((res) => res.status).sort(), [201, 409, 409]);
+    assert.equal(await stok(nasi), 0);
+  });
+
+  it('analitik produk membandingkan 30 hari terakhir dengan 30 hari sebelumnya', async () => {
+    const { owner, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Analitik');
+    await (await metode('TUNAI'))(true);
+    const [nasi, teh, roti] = [await produk('Nasi', 10000, 99), await produk('Teh', 5000, 99), await produk('Roti', 5000, 9)];
+    const db = openDatabase();
+    const jual = async (product_id: string, quantity: number, total: number, daysAgo: number, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: [{ product_id, quantity }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      await db.query(
+        `UPDATE transactions SET status = :status, created_at = now() - :daysAgo * INTERVAL '1 day', paid_at = now() - :daysAgo * INTERVAL '1 day' WHERE id = :id`,
+        { replacements: { status, daysAgo, id: res.body.data.transaction.id } },
+      );
+    };
+    await jual(nasi, 3, 33000, 0);
+    await jual(nasi, 3, 33000, 29);
+    await jual(nasi, 4, 44000, 30);
+    await jual(nasi, 5, 55000, 60); // sebelum kedua periode
+    await jual(nasi, 7, 77000, 1, 'cancelled');
+    await jual(teh, 8, 44000, 2);
+    await db.close();
+
+    const analitik = async (id: string, call = owner) => call('GET', `/products/${id}/sales-analytics`);
+    const { status, body } = await analitik(nasi);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { average_per_weekday, ...angka } = body.data;
+    assert.deepEqual(angka, {
+      days: 30, sold: 6, sold_growth_percent: 50, revenue: 60000, revenue_growth_percent: 50, category: 'Makanan', category_rank: 2,
+    });
+    assert.equal(average_per_weekday.length, 7);
+    const hariIni = (new Date(`${wibDate(new Date())}T00:00:00Z`).getUTCDay() + 6) % 7;
+    assert.ok(average_per_weekday[hariIni] > 0);
+    assert.equal(average_per_weekday.filter((rata: number) => rata > 0).length, 2, 'hari ini dan 29 hari lalu');
+
+    assert.deepEqual([(await analitik(teh)).body.data.category_rank, (await analitik(teh)).body.data.sold_growth_percent], [1, null]);
+    const kosong = (await analitik(roti)).body.data;
+    assert.deepEqual([kosong.sold, kosong.revenue, kosong.category_rank], [0, 0, null]);
+
+    // angka penjualan butuh menu Produk dan akses ke cabangnya
+    assert.equal((await analitik(nasi, kasir)).status, 403);
+    const cabangLain = await karyawan(await role('Produk', ['Produk']), await cabang('B'));
+    assert.equal((await analitik(nasi, cabangLain.call)).status, 404);
+  });
+
+  it('ringkasan cabang menghitung penjualan, pengeluaran, stok menipis, dan aktivitas cabangnya', async () => {
+    const { owner, pusat, cabang, role, karyawan, belanja, kasir, produk, metode } = await setupKasir('Ringkasan');
+    await (await metode('TUNAI'))(true);
+    const cabangLain = await cabang('B');
+    const [nasi, teh] = [await produk('Nasi', 10000, 99), await produk('Teh', 5000, 3)];
+    const db = openDatabase();
+    const jual = async (paid_at: string, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id } = res.body.data.transaction;
+      // dibuat sesaat sebelum lunas, seperti QRIS yang dibayar lewat tengah malam
+      await db.query(
+        `UPDATE transactions SET status = :status, paid_at = :paid_at, created_at = CAST(:paid_at AS timestamptz) - INTERVAL '5 minutes' WHERE id = :id`,
+        { replacements: { status, paid_at, id } },
+      );
+    };
+    const today = wibDate(new Date());
+    const kemarin = wibDate(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    await jual(`${today}T00:00:00+07:00`);
+    await jual(`${today}T23:59:59+07:00`);
+    await jual(`${today}T12:00:00+07:00`, 'cancelled');
+    await jual(`${kemarin}T23:59:59+07:00`);
+    await db.close();
+    const beli = async (company_id: string, purchase_date: string, status: string) => {
+      const res = await owner('POST', '/purchases', { ...belanja(company_id), purchase_date, status });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+    };
+    await beli(pusat, today, 'Selesai');
+    await beli(pusat, today, 'Draft');
+    await beli(pusat, kemarin, 'Selesai');
+    await beli(cabangLain, today, 'Selesai');
+
+    const { status, body } = await owner('GET', `/cabangs/${pusat}/summary`);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { today: hariIni, month, low_stock, activities } = body.data;
+    assert.deepEqual(hariIni, { company_id: pusat, sales_total: 22000, transaction_count: 2, expense_total: 1000, expense_count: 1 });
+    // di tanggal 1, kemarin sudah termasuk bulan lalu
+    const kali = kemarin.slice(0, 7) === today.slice(0, 7) ? 1 : 0;
+    assert.deepEqual([month.sales_total, month.expense_total], [22000 + 11000 * kali, 1000 + 1000 * kali]);
+    assert.deepEqual([low_stock.count, low_stock.items], [1, [{ id: teh, name: 'Teh', category: 'Makanan', stock: 3, unit: 'porsi' }]]);
+    assert.deepEqual(activities.map((aktivitas: any) => aktivitas.type).sort(), ['expense', 'expense', 'sale', 'sale', 'sale']);
+    assert.ok(activities.every((aktivitas: any) => aktivitas.user_name && aktivitas.amount > 0));
+    const waktu = activities.map((aktivitas: any) => aktivitas.created_at);
+    assert.deepEqual(waktu, [...waktu].sort().reverse());
+
+    const semua = (await owner('GET', '/cabangs/today-totals')).body.data;
+    assert.deepEqual(semua.find((row: any) => row.company_id === pusat), hariIni);
+    assert.deepEqual(semua.find((row: any) => row.company_id === cabangLain), {
+      company_id: cabangLain, sales_total: 0, transaction_count: 0, expense_total: 1000, expense_count: 1,
+    });
+
+    // butuh menu Cabang, dan hanya cabang yang boleh dibuka
+    assert.equal((await kasir('GET', `/cabangs/${pusat}/summary`)).status, 403);
+    assert.equal((await kasir('GET', '/cabangs/today-totals')).status, 403);
+    const pengelola = (await karyawan(await role('Pengelola', ['Cabang']), cabangLain)).call;
+    assert.equal((await pengelola('GET', `/cabangs/${pusat}/summary`)).status, 404);
+    assert.deepEqual((await pengelola('GET', '/cabangs/today-totals')).body.data.map((row: any) => row.company_id), [cabangLain]);
+  });
+
+  it('Dashboard menghitung penjualan, laba, produk, dan aktivitas dari data asli', async () => {
+    const { owner, pusat, cabang, role, karyawan, belanja, kasir, produk, metode } = await setupKasir('Dashboard');
+    await (await metode('TUNAI'))(true);
+    const cabangLain = await cabang('B');
+    // harga modal setiap produk 4.000
+    const [nasi, teh, roti] = [await produk('Nasi 100%', 10000, 99), await produk('Teh', 5000, 99), await produk('Roti', 5000, 40)];
+    const db = openDatabase();
+    const today = wibDate(new Date());
+    const hari = (daysAgo: number) => wibDate(new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000));
+    const jual = async (items: [string, number][], total: number, paid_at: string, status = 'paid') => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: items.map(([product_id, quantity]) => ({ product_id, quantity })) });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      await db.query('UPDATE transactions SET status = :status, paid_at = :paid_at, created_at = :paid_at WHERE id = :id', {
+        replacements: { status, paid_at, id: res.body.data.transaction.id },
+      });
+    };
+    for (let i = 0; i < 3; i += 1) await jual([[nasi, 2], [teh, 1]], 27500, `${hari(1)}T12:15:00+07:00`);
+    await jual([[teh, 1]], 5500, `${hari(1)}T08:00:00+07:00`);
+    await jual([[teh, 1]], 5500, `${hari(1)}T23:30:00+07:00`);
+    await jual([[nasi, 9]], 99000, `${hari(2)}T12:00:00+07:00`, 'cancelled');
+    // 7 hari sebelumnya
+    await jual([[roti, 6]], 33000, `${hari(9)}T10:00:00+07:00`);
+    await jual([[teh, 2]], 11000, `${hari(9)}T10:00:00+07:00`);
+    await db.close();
+    await owner('PUT', `/products/${roti}`, { stock: 4 });
+    assert.equal((await owner('POST', '/purchases', { ...belanja(pusat), supplier_name: 'Pasar', status: 'Selesai' })).status, 201);
+
+    const dashboard = async (query: string, call = owner) => call('GET', `/dashboard?${query}`);
+    const { status, body } = await dashboard(`company_id=${pusat}`);
+    assert.equal(status, 200, JSON.stringify(body));
+    const { period, totals, series, hours, top_products, growing_product, dropping_product, product_pair, low_stock, activities } = body.data;
+    assert.deepEqual(period, { from: hari(6), to: today, unit: 'day' });
+    // laba: 6 x 6.000 + 5 x 1.000
+    assert.deepEqual(totals, {
+      sales: { value: 93500, growth_percent: 112.5 },
+      profit: { value: 41000, growth_percent: 412.5 },
+      transactions: { value: 5, growth_percent: 150 },
+      average_transaction: { value: 18700, growth_percent: -15 },
+    });
+    assert.equal(series.length, 7);
+    assert.deepEqual(series.at(-2), { date: hari(1), revenue: 93500, count: 5 });
+    assert.deepEqual([hours[0].hour, hours.at(-1).hour, hours.find((jam: any) => jam.hour === 12).count], [8, 23, 3]);
+    assert.deepEqual(top_products.map((item: any) => [item.rank, item.id, item.sold, item.revenue, item.growth_percent]), [
+      [1, nasi, 6, 60000, null], [2, teh, 5, 25000, 150],
+    ]);
+    assert.equal(growing_product, null, 'pembanding di bawah 5 terjual belum disebut tren');
+    assert.deepEqual([dropping_product.id, dropping_product.sold, dropping_product.growth_percent], [roti, 0, -100]);
+    assert.deepEqual(product_pair, { product: 'Nasi 100%', other_product: 'Teh', together: 3, product_transactions: 3, normal_price: 15000 });
+    assert.deepEqual([low_stock.count, low_stock.items[0].id], [1, roti]);
+    assert.equal(activities.length, 5);
+
+    for (const [query, unit, points] of [['period=today', 'hour', 0], ['period=30d', 'day', 30], ['period=3m', 'week', 13], ['period=6m', 'month', 6]] as const) {
+      const { data } = (await dashboard(query)).body;
+      assert.deepEqual([data.period.unit, data.series.length], [unit, points], query);
+    }
+    assert.equal((await dashboard('period=year')).status, 200);
+    const kemarin = (await dashboard(`period=custom&start_date=${hari(1)}&end_date=${hari(1)}`)).body.data;
+    assert.deepEqual([kemarin.totals.sales, kemarin.period.unit], [{ value: 93500, growth_percent: null }, 'hour']);
+    for (const query of ['period=besok', 'period=custom', `period=custom&start_date=${today}&end_date=2099-01-01`, 'period=custom&start_date=2026-02-31&end_date=2026-03-01', 'company_id=x']) {
+      assert.equal((await dashboard(query)).status, 400, query);
+    }
+
+    // daftar lengkapnya: peringkat tetap sama saat dicari atau diurutkan
+    const daftar = async (query: string) => {
+      const res = await owner('GET', `/dashboard/products?company_id=${pusat}&${query}`);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return [res.body.meta.total, res.body.data.map((item: any) => item.rank), res.body.categories];
+    };
+    assert.deepEqual(await daftar('limit=1&page=2'), [2, [2], ['Makanan']]);
+    assert.deepEqual(await daftar('search=TEH'), [1, [2], ['Makanan']]);
+    assert.deepEqual(await daftar(`search=${encodeURIComponent('0%')}`), [1, [1], ['Makanan']]);
+    assert.deepEqual(await daftar('sort=growth&order=desc'), [2, [2, 1], ['Makanan']]);
+    assert.deepEqual(await daftar('category=Minuman'), [0, [], ['Makanan']]);
+    assert.equal((await owner('GET', '/dashboard/products?sort=id')).status, 400);
+    const detail = (await owner('GET', `/dashboard/products/${roti}?period=30d`)).body.data;
+    assert.deepEqual([detail.sold, detail.series.length, detail.hours], [6, 30, [{ hour: 10, revenue: 30000, count: 6 }]]);
+
+    const aktivitas = async (query: string) => (await owner('GET', `/dashboard/activities?${query}`)).body;
+    const semua = await aktivitas('limit=2&page=2');
+    assert.deepEqual([semua.meta.total, semua.data.length], [8, 2]);
+    const pengeluaran = await aktivitas('type=expense');
+    assert.deepEqual([pengeluaran.meta.total, pengeluaran.data[0].detail, pengeluaran.data[0].amount], [1, 'Pasar', 1000]);
+    const penjualan = await aktivitas('type=sale&search=TRX');
+    assert.equal(penjualan.meta.total, 7);
+    assert.ok(penjualan.data.some((item: any) => item.detail === 'Nasi 100% × 2, Teh × 1'));
+
+    // butuh menu Cabang, dan hanya cabang yang boleh dibuka
+    for (const route of ['', '/insight', '/products', `/products/${nasi}`, '/activities']) {
+      assert.equal((await kasir('GET', `/dashboard${route}`)).status, 403, route);
+    }
+    const pengelola = (await karyawan(await role('Pengelola', ['Cabang']), cabangLain)).call;
+    assert.equal((await dashboard(`company_id=${pusat}`, pengelola)).status, 404);
+    assert.equal((await dashboard('', pengelola)).body.data.totals.sales.value, 0);
+    assert.equal((await pengelola('GET', `/dashboard/products/${nasi}`)).status, 404);
+    const lain = await setup('DashboardLain');
+    assert.equal((await dashboard(`company_id=${pusat}`, lain.owner)).status, 404);
+  });
+
+  it('insight Dashboard ditulis AI sekali dari angka yang tampil, dan kegagalannya bisa diulang', async () => {
+    const { owner, pusat, kasir, produk, metode } = await setupKasir('Insight');
+    const insight = async (query = '') => {
+      for (let i = 0; i < 50; i += 1) {
+        const { status, body } = await owner('GET', `/dashboard/insight?company_id=${pusat}${query}`);
+        assert.equal(status, 200, JSON.stringify(body));
+        if (body.data.status !== 'processing') return body.data;
+        query = query.replace('&retry=true', '');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('insight tidak selesai');
+    };
+    const ditulis = () => chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).length;
+    const sebelum = ditulis();
+    assert.deepEqual(await insight(), { status: 'empty' });
+    assert.equal(ditulis(), sebelum, 'tanpa penjualan AI tidak dipanggil');
+
+    await (await metode('TUNAI'))(true);
+    const nasi = await produk('Nasi', 10000, 50);
+    assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 22000, items: [{ product_id: nasi, quantity: 2 }] })).status, 201);
+    const jawabanBiasa = aiAnswer;
+    try {
+      aiFailure = { status: 429, message: 'Too many requests' };
+      const limit = { status: 'failed', message: 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.', code: 'ai_limit' };
+      assert.deepEqual(await insight(), limit);
+      assert.deepEqual(await insight(), limit);
+      assert.equal(ditulis(), sebelum + 1, 'kegagalan tidak memanggil AI terus');
+      aiFailure = null;
+
+      aiAnswer = '```json\n{"headline":"Penjualan **mulai** jalan","summary":"Nasi terjual **2**.","recommendations":[{"topic":"aneh","title":"Jaga stok","body":"Sisa 48."},{"title":""}]}\n```';
+      const hasil = await insight('&retry=true');
+      assert.deepEqual([hasil.status, hasil.headline, hasil.summary, hasil.recommendations], [
+        'done', 'Penjualan mulai jalan', 'Nasi terjual **2**.', [{ topic: 'penjualan', title: 'Jaga stok', body: 'Sisa 48.' }],
+      ]);
+      assert.deepEqual(hasil.opportunities, [], 'belum ada peluang yang bisa dibahas');
+      await insight('&retry=true');
+      assert.equal(ditulis(), sebelum + 2, 'yang sudah jadi dipakai lagi');
+      const kiriman = chats.filter((chat) => /^Kamu menulis kartu/.test(chat.messages[0].content)).pop();
+      assert.deepEqual([kiriman.tool_choice, kiriman.source], ['none', 'account-first']);
+      assert.match(kiriman.messages[1].content, /"penjualan_rupiah":\{"value":22000,"growth_percent":null\}/);
+
+      // Peluang Bisnis: saran AI hanya untuk peluang yang ada di data, dan yang tidak lengkap dilewati
+      const teh = await produk('Teh', 5000, 50);
+      for (let i = 0; i < 3; i += 1) {
+        const items = [{ product_id: nasi, quantity: 1 }, { product_id: teh, quantity: 1 }];
+        assert.equal((await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 16500, items })).status, 201);
+      }
+      const saran = { suggestion: 'Jual sebagai paket sarapan', reason: 'Sering dibeli bersama.', steps: ['Hitung modalnya', '', 'Buat promonya'] };
+      aiAnswer = JSON.stringify({
+        headline: 'Nasi dan Teh laku', summary: 'Sering dibeli bersama.', recommendations: [{ topic: 'bundling', title: 'Buat paket', body: 'Nasi dan Teh.' }],
+        opportunities: { bundling: saran, quiet_hours: saran, growing_product: { suggestion: 'Tambah stok' } },
+      });
+      assert.deepEqual((await insight('&period=30d')).opportunities, [
+        { id: 'bundling', subject: 'Nasi|Teh', suggestion: saran.suggestion, reason: saran.reason, steps: ['Hitung modalnya', 'Buat promonya'] },
+      ]);
+    } finally {
+      aiFailure = null;
+      aiAnswer = jawabanBiasa;
+    }
+  });
+
+  it('riwayat bisa dicari dan disaring, dan mengikuti cabang serta usahanya', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Riwayat');
+    await (await metode('TUNAI'))(true);
+    const [nasi, teh] = [await produk('Nasi 100%', 10000, 9), await produk('Teh', 10000, 9)];
+    for (const product_id of [nasi, teh]) {
+      const res = await kasir('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id, quantity: 1 }] });
+      assert.equal(res.status, 201);
+    }
+    const jumlah = async (query: string, call = owner) => {
+      const { status, body } = await call('GET', `/transactions?${query}`);
+      assert.equal(status, 200, JSON.stringify(body));
+      return [body.meta.total, body.data.length, body.total_sales, body.count_paid];
+    };
+    assert.deepEqual(await jumlah('limit=1'), [2, 1, 22000, 2]);
+    assert.deepEqual(await jumlah(`search=${encodeURIComponent('100%')}`), [1, 1, 11000, 1]);
+    assert.deepEqual(await jumlah(`search=${encodeURIComponent("' OR 1=1 --")}`), [0, 0, 0, 0]);
+    assert.deepEqual(await jumlah('search=karyawan'), [2, 2, 22000, 2]);
+    assert.deepEqual(await jumlah('payment_method=tunai&source=LUMA'), [2, 2, 22000, 2]);
+    assert.deepEqual(await jumlah('payment_method=QRIS'), [0, 0, 0, 0]);
+    assert.deepEqual(await jumlah('start_date=2020-01-01&end_date=2020-01-31'), [0, 0, 0, 0]);
+    // ringkasan mengabaikan filter status
+    const batal = encodeURIComponent(JSON.stringify([{ key: 'status', operator: 'equal', value: 'cancelled' }]));
+    assert.deepEqual(await jumlah(`filter=${batal}`), [0, 0, 22000, 2]);
+
+    const kasirB = (await karyawan(await role('KasirB', ['Kasir']), await cabang('B'))).call;
+    assert.deepEqual(await jumlah('', kasirB), [0, 0, 0, 0]);
+    const { id } = (await owner('GET', `/transactions?filter=${encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: pusat }]))}`)).body.data[0];
+    assert.equal((await kasirB('GET', `/transactions/${id}`)).status, 404);
+    const lain = await setup('RiwayatLain');
+    assert.equal((await lain.owner('GET', `/transactions/${id}`)).status, 404);
+    assert.equal((await lain.owner('POST', '/flex-params', { type_param: 'TRANSACTION_SOURCE', value_param: 'x' })).status, 403);
+  });
+
+  it('QRIS tersimpan sejak QR dibuat, dan lunas dengan bukti dari Midtrans', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Qris');
+    const aktif = await metode('QRIS');
+    const nasi = await produk('Nasi', 10000, 5);
+    const buat = (quantity = 1) =>
+      kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000 * quantity, items: [{ product_id: nasi, quantity }] });
+    assert.equal((await aktif(true)).status, 400, 'QRIS butuh Midtrans');
+
+    const kunci = { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' };
+    assert.equal((await owner('POST', '/payment-gateway', { ...kunci, server_key: 'salah' })).status, 400);
+    assert.equal((await owner('POST', '/payment-gateway', kunci)).status, 201);
+    assert.match((await buat()).body.message, /nonaktif/);
+    assert.equal((await aktif(true)).status, 200);
+
+    const satu = await buat();
+    assert.equal(satu.status, 201, JSON.stringify(satu.body));
+    const { transaction, qris } = satu.body.data;
+    assert.deepEqual([transaction.status, transaction.paid_at, qris.qr_url, qris.expires_at],
+      ['pending', null, `http://qr.test/${transaction.transaction_no}`, '2030-01-01T03:15:00.000Z']);
+    assert.ok(!JSON.stringify(satu.body).includes('SERVER-KEY'));
+
+    const cek = async (id: string, action = 'check') => (await kasir('POST', `/transactions/${id}/${action}-payment`)).body.data;
+    assert.equal((await cek(transaction.id)).status, 'pending');
+    assert.equal(await stok(nasi), 5, 'stok belum berkurang sebelum lunas');
+
+    qrisOrders.set(transaction.transaction_no, 'settlement');
+    // dicek bersamaan pun stoknya hanya berkurang sekali; sudah dibayar tidak bisa dibatalkan
+    const hasil = await Promise.all([cek(transaction.id), cek(transaction.id), cek(transaction.id, 'cancel')]);
+    assert.deepEqual(hasil.map((row) => row.status), ['paid', 'paid', 'paid']);
+    assert.equal(await stok(nasi), 4);
+    assert.equal(hasil[0].paid_at, '2026-12-24T03:15:00.000Z');
+    assert.deepEqual(hasil[0].payment_proof, {
+      provider: 'MIDTRANS', transaction_id: `mid-${transaction.transaction_no}`, reference_id: 'REF-1', transaction_status: 'settlement',
+      gross_amount: '11000.00', issuer: 'gopay', acquirer: 'gopay', settlement_time: '2026-12-24 10:15:00',
+    });
+
+    const dua = (await buat()).body.data.transaction;
+    const dibatalkan = await cek(dua.id, 'cancel');
+    assert.deepEqual([dibatalkan.status, dibatalkan.status_note], ['cancelled', 'Dibatalkan di Kasir']);
+    assert.equal(await stok(nasi), 4);
+
+    // stoknya terjual habis selama menunggu: uangnya sudah masuk, jadi tetap lunas dengan catatan
+    const tiga = (await buat(4)).body.data.transaction;
+    await owner('PUT', `/products/${nasi}`, { stock: 1 });
+    qrisOrders.set(tiga.transaction_no, 'settlement');
+    const kurang = await cek(tiga.id);
+    assert.deepEqual([kurang.status, kurang.status_note, await stok(nasi)], ['paid', 'Stok kurang saat dibayar: Nasi', 0]);
+
+    // yang ditolak Midtrans tidak meninggalkan transaksi
+    const mahal = await produk('Emas', 20_000_000, 1);
+    const ditolak = await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 22_000_000, items: [{ product_id: mahal, quantity: 1 }] });
+    assert.match(ditolak.body.message, /gross_amount terlalu besar/);
+    assert.equal((await owner('GET', '/transactions')).body.meta.total, 3);
+
+    const lain = await setup('QrisLain');
+    assert.equal((await lain.owner('POST', `/transactions/${transaction.id}/check-payment`)).status, 404);
+  });
+
+  it('Midtrans Sandbox dan Production berdampingan, dan pembayaran tes tidak dihitung', async () => {
+    const { owner, pusat, kasir, produk, metode, stok } = await setupKasir('Sandbox');
+    const aktif = await metode('QRIS');
+    const nasi = await produk('Nasi', 10000, 5);
+    const sandbox = { environment: 'sandbox', merchant_id: 'M-TES', client_key: 'C-TES', server_key: 'SERVER-KEY-SANDBOX' };
+    const production = { environment: 'production', merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' };
+    const buat = async () => {
+      const res = await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.transaction;
+    };
+    const cek = async (id: string) => (await kasir('POST', `/transactions/${id}/check-payment`)).body.data;
+    const dipakai = async () => (await kasir('GET', '/payment-methods')).body.data[0].payment_gateway.environment;
+
+    // key dari mode lain ditolak, dan pesannya menyebut mode yang diminta
+    const tertukar = await owner('POST', '/payment-gateway', { ...sandbox, server_key: production.server_key });
+    assert.deepEqual([tertukar.status, /Sandbox/.test(tertukar.body.errors[0].message)], [400, true]);
+    assert.equal((await owner('POST', '/payment-gateway', { ...sandbox, environment: 'staging' })).status, 400);
+
+    assert.equal((await owner('POST', '/payment-gateway', sandbox)).body.data.is_active, true);
+    assert.equal((await owner('POST', '/payment-gateway', sandbox)).status, 409);
+    await aktif(true);
+    assert.equal(await dipakai(), 'sandbox');
+    const tes = await buat();
+    assert.equal(tes.is_test, true);
+
+    // menghubungkan Production tidak langsung menggantikan yang sedang dipakai
+    assert.equal((await owner('POST', '/payment-gateway', production)).body.data.is_active, false);
+    assert.equal(await dipakai(), 'sandbox');
+    assert.equal((await kasir('PUT', '/payment-gateway/active', { environment: 'production' })).status, 403);
+    assert.equal((await owner('PUT', '/payment-gateway/active', {})).status, 400);
+    assert.equal((await owner('PUT', '/payment-gateway/active', { environment: 'production' })).status, 200);
+    assert.equal(await dipakai(), 'production');
+    const status = (await owner('GET', '/payment-gateway')).body.data;
+    assert.deepEqual([status.merchant_id, status.gateways.length], ['M-ASLI', 2]);
+    assert.ok(!JSON.stringify(status).includes('SERVER-KEY'));
+
+    // QR tes yang masih menunggu tetap dicek ke Sandbox; lunasnya tidak menyentuh stok dan penjualan
+    qrisOrders.set(tes.transaction_no, 'settlement');
+    assert.deepEqual([(await cek(tes.id)).status, await stok(nasi)], ['paid', 5]);
+    const asli = await buat();
+    qrisOrders.set(asli.transaction_no, 'settlement');
+    assert.deepEqual([asli.is_test, (await cek(asli.id)).status, await stok(nasi)], [false, 'paid', 4]);
+
+    const riwayat = (await owner('GET', '/transactions')).body;
+    assert.deepEqual([riwayat.meta.total, riwayat.count_paid, riwayat.total_sales], [2, 1, 11000]);
+    const cabang = (await owner('GET', `/cabangs/${pusat}/summary`)).body.data;
+    assert.ok(!JSON.stringify(cabang).includes(tes.transaction_no));
+    assert.deepEqual((await owner('GET', '/notifications')).body.data.filter((row: any) => row.reference_id === tes.id), []);
+
+    // mode yang disebut saja yang diperbarui
+    assert.equal((await owner('PUT', '/payment-gateway', { environment: 'sandbox', merchant_id: 'M-BARU' })).body.data.merchant_id, 'M-BARU');
+    assert.equal((await owner('GET', '/payment-gateway')).body.data.merchant_id, 'M-ASLI');
+    assert.equal((await owner('DELETE', '/payment-gateway?environment=sandbox')).status, 200);
+    assert.equal((await owner('DELETE', '/payment-gateway?environment=sandbox')).status, 404);
+    assert.equal((await owner('GET', '/payment-gateway')).body.data.gateways.length, 1);
+  });
+
+  it('callback Midtrans menyelesaikan QRIS, dan callback palsu tidak', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Callback');
+    const aktif = await metode('QRIS');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    await aktif(true);
+    const nasi = await produk('Nasi', 10000, 5);
+    const buat = async () =>
+      (await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }] })).body.data.transaction;
+    const callback = async (transaction_no: string) => {
+      const url = qrisCallbacks.get(transaction_no) ?? '';
+      assert.ok(url.startsWith('https://api.luma.test/api/transactions/'), url);
+      return (await post(new globalThis.URL(url).pathname, { order_id: transaction_no, transaction_status: 'settlement' })).status;
+    };
+    const status = async ({ id }: { id: string }) => (await owner('GET', `/transactions/${id}`)).body.data.status;
+
+    const satu = await buat();
+    assert.equal(await callback(satu.transaction_no), 200);
+    assert.deepEqual([await status(satu), await stok(nasi)], ['pending', 5], 'mengaku lunas padahal belum dibayar');
+
+    qrisOrders.set(satu.transaction_no, 'settlement');
+    // Midtrans bisa mengirim callback yang sama lebih dari sekali
+    assert.deepEqual(await Promise.all([callback(satu.transaction_no), callback(satu.transaction_no)]), [200, 200]);
+    assert.equal(await callback(satu.transaction_no), 200);
+    assert.deepEqual([await status(satu), await stok(nasi)], ['paid', 4]);
+
+    const dua = await buat();
+    qrisOrders.set(dua.transaction_no, 'expire');
+    await callback(dua.transaction_no);
+    // dibatalkan Kasir: catatannya tetap benar walaupun callback Midtrans tiba lebih dulu
+    const tiga = await buat();
+    callbackOnExpire = () => callback(tiga.transaction_no);
+    const batal = (await kasir('POST', `/transactions/${tiga.id}/cancel-payment`)).body.data;
+    callbackOnExpire = null;
+    assert.deepEqual([batal.status, batal.status_note], ['cancelled', 'Dibatalkan di Kasir']);
+    assert.deepEqual([await status(dua), await stok(nasi)], ['cancelled', 4]);
+
+    assert.equal((await post('/api/transactions/bukan-uuid/midtrans-callback', {})).status, 400);
+    assert.equal((await post('/api/transactions/00000000-0000-4000-8000-000000000000/midtrans-callback', {})).status, 200);
+  });
+
+  it('VA: nomor tiap bank diminta ke Midtrans, dan lunas lewat callback', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Va');
+    const aktif = await metode('Virtual Account');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    const [nasi, teh] = [await produk('Nasi', 10000, 9), await produk('Teh', 5000, 9)];
+    const buat = (bank?: string, product_id = nasi, total = 11000) =>
+      kasir('POST', '/transactions', { payment_method: 'VA', bank, total, items: [{ product_id, quantity: 1 }] });
+    assert.match((await buat('bca')).body.message, /nonaktif/);
+    assert.equal((await aktif(true)).status, 200);
+
+    assert.equal((await buat()).status, 400);
+    assert.equal((await buat('toString')).status, 400);
+    assert.match((await buat('bca', teh, 5500)).body.message, /VA BCA minimal Rp10.000/);
+    assert.match((await buat('cimb')).body.message, /VA CIMB Niaga belum aktif/);
+
+    const nomor = { bca: ['81277003', null], bni: ['81277003', null], bri: ['81277003', null], permata: ['850003072869607', null], mandiri: ['778347787706', '70012'] };
+    for (const [bank, [va_number, biller_code]] of Object.entries(nomor)) {
+      const res = await buat(bank);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data.va, { bank, va_number, biller_code, expires_at: '2030-01-01T04:00:00.000Z' });
+      const { status, payment_proof } = res.body.data.transaction;
+      assert.deepEqual([status, payment_proof.bank, payment_proof.va_number], ['pending', bank, va_number]);
+    }
+    assert.equal(await stok(nasi), 9);
+
+    const { transaction } = (await buat('mandiri')).body.data;
+    qrisOrders.set(transaction.transaction_no, 'settlement');
+    const url = new globalThis.URL(qrisCallbacks.get(transaction.transaction_no) ?? '');
+    assert.equal((await post(url.pathname, {})).status, 200);
+    const lunas = (await owner('GET', `/transactions/${transaction.id}`)).body.data;
+    assert.deepEqual([lunas.status, lunas.payment_proof.transaction_status, lunas.payment_proof.va_number, lunas.payment_proof.biller_code, await stok(nasi)],
+      ['paid', 'settlement', '778347787706', '70012', 8]);
+
+    const batal = (await buat('bni')).body.data.transaction;
+    assert.equal((await kasir('POST', `/transactions/${batal.id}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await owner('GET', '/transactions?payment_method=VA')).body.meta.total, 7);
+    assert.equal((await owner('GET', '/transactions?payment_method=QRIS')).body.meta.total, 0);
+  });
+
+  it('E-Wallet: GoPay, ShopeePay, dan OVO ditagih lewat Midtrans, dan lunas lewat callback', async () => {
+    const { owner, kasir, produk, stok } = await setupKasir('Ewallet');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    const nasi = await produk('Nasi', 10000, 9);
+    const buat = (ewallet?: string, phone?: string) =>
+      kasir('POST', '/transactions', { payment_method: 'E-WALLET', ewallet, phone, total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+    assert.match((await buat('gopay')).body.message, /nonaktif/);
+    // metodenya sudah ada di master tanpa dibuat usaha
+    const params = (await owner('GET', '/flex-params/type/PAYMENT_METHODS')).body.data as { id: string; value_param: string; owner_id: string | null }[];
+    const jenis = params.find((param) => param.value_param === 'E-Wallet' && param.owner_id === null);
+    assert.ok(jenis);
+    assert.equal((await owner('POST', '/payment-methods', { key_payment_param_id: jenis.id, active: true })).status, 201);
+
+    assert.equal((await buat()).status, 400);
+    assert.equal((await buat('dana')).status, 400);
+    assert.equal((await buat('ovo')).status, 400);
+    assert.match((await buat('ovo', '089999999999')).body.message, /tidak bisa membuat OVO/);
+
+    const expected = {
+      gopay: { pay_url: 'https://gopay.test/bayar', qr_url: 'https://gopay.test/qr', expires_at: '2030-01-01T03:15:00.000Z' },
+      shopeepay: { pay_url: 'https://shopeepay.test/bayar', qr_url: null, expires_at: '2030-01-01T03:15:00.000Z' },
+      ovo: { pay_url: null, qr_url: null, expires_at: '2030-01-01T03:01:05.000Z' },
+    };
+    for (const [provider, payment] of Object.entries(expected)) {
+      const res = await buat(provider, '+62 812-3456-7890');
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.deepEqual(res.body.data.ewallet, { provider, ...payment });
+      const { id, transaction_no, status, payment_proof } = res.body.data.transaction;
+      assert.deepEqual([status, payment_proof.issuer], ['pending', provider]);
+
+      qrisOrders.set(transaction_no, 'settlement');
+      const url = new globalThis.URL(qrisCallbacks.get(transaction_no) ?? '');
+      assert.equal((await post(url.pathname, {})).status, 200);
+      const lunas = (await owner('GET', `/transactions/${id}`)).body.data;
+      assert.deepEqual([lunas.status, lunas.payment_proof.issuer], ['paid', provider]);
+    }
+    assert.equal(await stok(nasi), 6);
+    const batal = (await buat('gopay')).body.data.transaction;
+    assert.equal((await kasir('POST', `/transactions/${batal.id}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await owner('GET', '/transactions?payment_method=E-WALLET')).body.meta.total, 4);
+  });
+
+  it('master bank VA dan e-wallet dari Midtrans punya logo, dan tidak bisa diubah usaha', async () => {
+    const { owner } = await setup('BankVa');
+    const master = {
+      VA_BANK: ['BCA', 'BNI', 'BRI', 'BSI', 'CIMB', 'DANAMON', 'MANDIRI', 'PERMATA', 'SAQU', 'SEABANK'],
+      EWALLET: ['DANA', 'GOPAY', 'OVO', 'SHOPEEPAY'],
+    };
+    for (const [type_param, codes] of Object.entries(master)) {
+      const rows = (await owner('GET', `/flex-params/type/${type_param}`)).body.data as { id: string; value_param: string; photo_url: string }[];
+      assert.deepEqual(rows.map((row) => row.value_param).sort(), codes);
+      for (const { photo_url } of rows) {
+        const res = await fetch(`${URL}${new globalThis.URL(photo_url).pathname}`);
+        assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'image/png'], photo_url);
+      }
+      assert.equal((await owner('POST', '/flex-params', { type_param, value_param: 'x' })).status, 403);
+      assert.equal((await owner('DELETE', `/flex-params/${rows[0]!.id}`)).status, 403);
+    }
+  });
+
+  it('QRIS yang dibayar setelah layar Kasir ditutup diselesaikan worker', async () => {
+    const { owner, kasir, produk, metode, stok } = await setupKasir('Worker');
+    const aktif = await metode('QRIS');
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    await aktif(true);
+    const nasi = await produk('Nasi', 10000, 5);
+    const buat = async () =>
+      (await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }] })).body.data.transaction;
+    const [dibayar, kedaluwarsa, hilang] = [await buat(), await buat(), await buat()];
+    qrisOrders.set(dibayar.transaction_no, 'settlement');
+    qrisOrders.set(kedaluwarsa.transaction_no, 'expire');
+    qrisOrders.delete(hilang.transaction_no);
+
+    // worker berjalan tiap menit di server; di sini servicenya dipanggil langsung setelah waktunya dimundurkan
+    const { default: db } = await import('../src/databases');
+    await db.query(`UPDATE transactions SET created_at = now() - interval '5 minutes' WHERE status = 'pending'`);
+    process.env.MIDTRANS_SANDBOX_URL = aiEnv.MIDTRANS_SANDBOX_URL;
+    process.env.MIDTRANS_PRODUCTION_URL = aiEnv.MIDTRANS_PRODUCTION_URL;
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const { syncPendingPaymentsService } = await import('../src/services/transactions/service');
+    await syncPendingPaymentsService();
+    await db.close();
+
+    const status = async ({ id }: { id: string }) => (await owner('GET', `/transactions/${id}`)).body.data.status;
+    assert.deepEqual([await status(dibayar), await status(kedaluwarsa), await status(hilang)], ['paid', 'cancelled', 'pending']);
+    assert.equal(await stok(nasi), 4);
+  });
+
+  it('notifikasi: pembayaran dan stok, terlihat sesuai menu dan cabang, dibaca per orang', async () => {
+    const { owner, pusat, cabang, role, karyawan, kasir, produk, metode } = await setupKasir('Notif');
+    const [qris, tunai] = [await metode('QRIS'), await metode('TUNAI')];
+    await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' });
+    await qris(true);
+    await tunai(true);
+    const nasi = await produk('Nasi', 10000, 12);
+    const jual = async (payment_method: string, quantity: number) => {
+      const res = await kasir('POST', '/transactions', { payment_method, total: 11000 * quantity, items: [{ product_id: nasi, quantity }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.transaction;
+    };
+    const lunas = async ({ id, transaction_no }: { id: string; transaction_no: string }) => {
+      qrisOrders.set(transaction_no, 'settlement');
+      await Promise.all([kasir('POST', `/transactions/${id}/check-payment`), kasir('POST', `/transactions/${id}/check-payment`)]);
+    };
+    const lihat = async (call = owner) => (await call('GET', '/notifications')).body;
+    const jenis = async (call = owner) => (await lihat(call)).data.map((row: any) => row.type).sort();
+
+    await jual('TUNAI', 1);
+    assert.deepEqual(await jenis(), [], 'Tunai dan stok yang masih cukup tidak dikabarkan');
+    await jual('TUNAI', 1);
+    await jual('TUNAI', 1);
+    assert.deepEqual(await jenis(), ['STOCK_LOW'], 'hanya saat baru melewati batas');
+
+    const bayar = await jual('QRIS', 2);
+    await lunas(bayar);
+    const { data, count_unread } = await lihat();
+    assert.deepEqual([data.length, count_unread], [2, 2]);
+    const { id, created_at, ...pembayaran } = data.find((row: any) => row.type === 'PAYMENT_SUCCESS');
+    assert.deepEqual(pembayaran, {
+      type: 'PAYMENT_SUCCESS', title: 'Pembayaran berhasil', message: `Rp22.000 untuk ${bayar.transaction_no} sudah masuk.`,
+      menu: 'Riwayat Transaksi', reference_id: bayar.id, company_id: pusat, company: pembayaran.company, is_read: false, details: null,
+    });
+    assert.equal(pembayaran.company.id, pusat);
+
+    const kurang = await jual('QRIS', 5);
+    await owner('PUT', `/products/${nasi}`, { stock: 1 });
+    await lunas(kurang);
+    assert.deepEqual(await jenis(), ['PAYMENT_STOCK_SHORT', 'PAYMENT_SUCCESS', 'STOCK_EMPTY', 'STOCK_LOW']);
+
+    const gudang = await karyawan(await role('Gudang', ['Produk']), pusat);
+    const cabangLain = await karyawan(await role('Gudang B', ['Produk', 'Riwayat Transaksi']), await cabang('B'));
+    assert.deepEqual(await jenis(gudang.call), ['STOCK_EMPTY', 'STOCK_LOW']);
+    assert.deepEqual([await jenis(kasir), await jenis(cabangLain.call)], [[], []]);
+    assert.equal((await lihat((await setup('NotifLain')).owner)).meta.total, 0);
+
+    // yang dibaca satu orang tetap baru untuk orang lain, dan yang tidak terlihat tidak bisa ditandai
+    assert.equal((await gudang.call('POST', '/notifications/read', { ids: [id] })).status, 200);
+    assert.equal((await lihat()).count_unread, 4);
+    await owner('POST', '/notifications/read', { ids: [id] });
+    await owner('POST', '/notifications/read', { ids: [id] });
+    assert.deepEqual([(await lihat()).count_unread, (await lihat()).data.find((row: any) => row.id === id).is_read], [3, true]);
+    await owner('POST', '/notifications/read');
+    assert.deepEqual([(await lihat()).count_unread, (await lihat(gudang.call)).count_unread], [0, 2]);
+    for (const ids of [[], ['bukan-uuid'], 'x']) assert.equal((await owner('POST', '/notifications/read', { ids })).status, 400);
+  });
+
+  it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {
+    const { owner, account, pusat, cabang, role, karyawan, produk } = await setupKasir('NotifWorker');
+    const nasi = await produk('Nasi', 10000, 50);
+    const staf = await karyawan(await role('Staf', ['Event Promo', 'Bantuan & Feedback', 'Jadwal Tayang']), pusat);
+    const besok = wibDate(new Date(Date.now() + 864e5));
+    const promo = await owner('POST', '/promos', {
+      name: 'Hemat', discount_type: 'fixed', discount_value: 1000, start_date: wibDate(new Date()), end_date: besok,
+      company_id: pusat, products: [{ id: nasi, promo_discount: 1000 }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+
+    const db = openDatabase();
+    const [[pemilik]] = (await db.query('SELECT id FROM users WHERE email = :email', { replacements: { email: account.email } })) as any;
+    const laporan = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO feedbacks (id, feedback_number, type, title, module, details, status, reporter_name, user_id, owner_id, created_by, updated_by, created_at, updated_at)
+       VALUES (:laporan, :laporan, 'bug', 'Kasir lambat', 'Kasir', 'x', 'resolved', 'x', :owner, :owner, 'x', 'x', now(), now());
+       INSERT INTO feedback_status_histories (id, feedback_id, status, note, owner_id, created_by, updated_by, created_at, updated_at)
+       VALUES (gen_random_uuid(), :laporan, 'submitted', NULL, :owner, 'x', 'x', now(), now()),
+              (gen_random_uuid(), :laporan, 'reviewing', NULL, :owner, 'x', 'x', now() - interval '2 days', now()),
+              (gen_random_uuid(), :laporan, 'resolved', 'Sudah diperbaiki.', :owner, 'x', 'x', now(), now());
+       INSERT INTO notifications (id, type, title, message, menu, owner_id, created_at)
+       VALUES (gen_random_uuid(), 'STOCK_LOW', 'Lama', 'Lama', 'Produk', :owner, now() - interval '91 days');
+       INSERT INTO marketing_publications (id, social_account_id, scheduled_at, status, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+       VALUES (gen_random_uuid(), gen_random_uuid(), now(), 'publishing', :owner, :owner, :pusat, 'x', 'x', now(), now() - interval '1 hour');`,
+      { replacements: { laporan, owner: pemilik.id, pusat } }
+    );
+    await db.close();
+
+    // worker berjalan sendiri di server; di sini servicenya dipanggil langsung lewat proses terpisah
+    await runServices(`
+      const { syncNotificationsService } = require('./dist/services/notifications/service');
+      const { failInterruptedPublications } = require('./dist/services/marketing-publications/publisher');
+      await syncNotificationsService();
+      await syncNotificationsService();
+      await failInterruptedPublications(new Date(Date.now() - 600000));
+    `);
+
+    const isi = async (call: typeof owner) =>
+      (await call('GET', '/notifications')).body.data.map((row: any) => [row.type, row.message]).sort();
+    const promoBesok = ['PROMO_ENDING', 'Promo "Hemat" berakhir besok. Perpanjang kalau masih ingin dijalankan.'];
+    const tayang = ['CONTENT_FAILED', 'Konten tidak jadi tayang: Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.'];
+    assert.deepEqual(await isi(owner), [tayang, ['FEEDBACK_STATUS', '"Kasir lambat" sudah selesai. Sudah diperbaiki.'], promoBesok]);
+    const status = (await owner('GET', '/notifications')).body.data.find((row: any) => row.type === 'FEEDBACK_STATUS');
+    assert.deepEqual(status.details, { feedback_id: laporan });
+    assert.deepEqual(await isi(staf.call), [tayang, promoBesok], 'status laporan hanya untuk pelapornya');
+    const lain = await karyawan(await role('Lain', ['Event Promo']), await cabang('B'));
+    assert.deepEqual(await isi(lain.call), []);
+  });
+
+  it('produk, kategori, dan promo milik satu cabang', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('Katalog');
+    const b = await cabang('B');
+    const kategori = (company_id?: string) =>
+      owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id });
+    const produk = (category_id: string, company_id?: string, call = owner) =>
+      call('POST', '/products', {
+        name: 'Nasi', category: 'Makanan', category_id, company_id, unit: 'porsi', cost_price: 1, sell_price: 10000, stock: 5,
+      });
+    const promo = (product_id: string, company_id: string) =>
+      owner('POST', '/promos', {
+        name: 'Hemat', discount_type: 'fixed', discount_value: 1000, start_date: '2099-01-01', end_date: '2099-01-02',
+        company_id, products: [{ id: product_id, promo_discount: 1000 }],
+      });
+
+    // nama yang sama boleh dipakai di cabang lain, tidak di cabang yang sama; tanpa cabang masuk Pusat
+    const katPusat = await kategori();
+    const katB = await kategori(b);
+    assert.deepEqual([katPusat.body.data.company_id, katB.body.data.company_id], [pusat, b]);
+    assert.equal((await kategori(b)).status, 409);
+    const nasiPusat = await produk(katPusat.body.data.id);
+    const nasiB = await produk(katB.body.data.id, b);
+    assert.deepEqual([nasiPusat.body.data.company_id, nasiB.body.data.company_id], [pusat, b]);
+    assert.equal((await produk(katB.body.data.id, b)).status, 409);
+    assert.equal((await produk(katPusat.body.data.id, b)).status, 404);
+
+    // promo hanya untuk produk cabangnya
+    const [idPusat, idB] = [nasiPusat.body.data.id, nasiB.body.data.id];
+    assert.equal((await promo(idPusat, b)).status, 404);
+    const promoB = await promo(idB, b);
+    assert.equal(promoB.status, 201, JSON.stringify(promoB.body));
+    assert.equal((await promo(idPusat, pusat)).status, 201);
+
+    // stok masuk juga hanya untuk produk cabangnya
+    const kg = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'kg').id;
+    const beras = (product_id: string) =>
+      owner('POST', '/inventories/batches', {
+        company_id: b, name: 'Beras', unit_id: kg, stock: 10, items: [{ product_id, quantity: 1, unit_id: kg }],
+      });
+    assert.equal((await beras(idPusat)).status, 400);
+    assert.equal((await beras(idB)).status, 201);
+
+    // cabang tidak bisa dipindah
+    assert.equal((await owner('PUT', `/products/${idB}`, { company_id: pusat })).status, 400);
+    assert.equal((await owner('PUT', `/flex-params/${katB.body.data.id}`, { company_id: pusat })).status, 400);
+
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: b }]));
+    for (const route of ['/products', '/promos', '/flex-params/type/CATEGORY_OWNER']) {
+      const { data } = (await owner('GET', `${route}?filter=${filter}`)).body;
+      assert.deepEqual(data.map((row: any) => row.company_id), [b], route);
+    }
+
+    // karyawan cabang B hanya melihat dan mengubah data cabang B
+    const staf = await karyawan(await role('Staf', ['Produk', 'Kategori', 'Event Promo']), b);
+    for (const [route, id] of [['/products', idB], ['/promos', promoB.body.data.id]]) {
+      assert.deepEqual((await staf.call('GET', route!)).body.data.map((row: any) => row.id), [id], route);
+    }
+    assert.equal((await staf.call('GET', `/products/${idPusat}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/products/${idPusat}`, { stock: 1 })).status, 404);
+    assert.equal((await staf.call('PUT', `/flex-params/${katPusat.body.data.id}`, { value_param: 'x' })).status, 404);
+    assert.equal((await produk(katPusat.body.data.id, pusat, staf.call)).status, 404);
+    const kopi = await staf.call('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Kopi' });
+    assert.equal(kopi.body.data.company_id, b);
+  });
+
+  it('salin produk ke cabang lain beserta foto dan kategorinya', async () => {
+    const { token, owner, pusat, cabang, role, karyawan } = await setup('Salin');
+    const [b, c] = [await cabang('B'), await cabang('C')];
+    const kategori = async (value_param: string, company_id: string): Promise<string> =>
+      (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param, company_id, icon: 'soup' })).body.data.id;
+    const produk = async (name: string, category_id: string, company_id: string): Promise<string> =>
+      (await owner('POST', '/products', { name, category: 'Makanan', category_id, company_id, unit: 'porsi', cost_price: 6000, sell_price: 10000, stock: 7 })).body.data.id;
+    const isi = async (company_id: string): Promise<any[]> => {
+      const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: company_id }]));
+      return (await owner('GET', `/products?limit=100&sort=name&order=asc&filter=${filter}`)).body.data;
+    };
+    const salin = (body: Record<string, unknown>, call: Call = owner) => salinDitunggu(call, '/products/copy', { from_company_id: pusat, ...body });
+
+    const makanan = await kategori('Makanan', pusat);
+    const makananB = await kategori('makanan', b);
+    const nasi = await produk('Nasi', makanan, pusat);
+    const mie = await produk('Mie', makanan, pusat);
+    await produk('NASI', makananB, b);
+    const form = new FormData();
+    form.append('photo', new Blob(['gambar mie'], { type: 'image/png' }), 'mie.png');
+    const foto = await fetch(`${URL}/api/products/${mie}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: form });
+    assert.equal(foto.status, 200, await foto.text());
+
+    // cabang yang belum punya kategorinya dilewati: tidak ada produk maupun kategori yang dibuat di sana
+    const kosong = await cabang('Kosong');
+    const tanpaKategori = (await salin({ company_ids: [kosong], update_existing: true })).body.data[0];
+    assert.deepEqual([tanpaKategori.copied, tanpaKategori.skipped, tanpaKategori.without_category, tanpaKategori.missing_categories], [0, 2, 2, [{ name: 'Makanan', products: 2 }]]);
+    assert.equal((await isi(kosong)).length, 0);
+    const laporan = async () => (await owner('GET', '/notifications')).body.data.filter((row: any) => row.type === 'PRODUCT_COPY_SKIPPED');
+    const [kabar] = await laporan();
+    assert.deepEqual([kabar.title, kabar.menu, kabar.company_id], ['2 produk dilewati saat disalin', 'Produk', pusat]);
+    assert.equal(tanpaKategori.without_category, kabar.details.results[0].without_category);
+    assert.match(kabar.message, /ke 1 cabang: 0 produk baru, 0 diperbarui, 2 dilewati\. 2 di antaranya karena kategorinya belum ada/);
+    const salinan = (await owner('GET', `/copy-jobs/${kabar.id}`)).body.data;
+    assert.deepEqual([salinan.kind, salinan.status, salinan.results], ['PRODUCT', 'skipped', kabar.details.results]);
+    assert.equal(kabar.is_read, false, 'hasilnya ditandai baru, walau kabar sedang berjalannya tidak');
+    const salinKategori = (company_ids: string[]) => salinDitunggu(owner, '/flex-params/categories/copy', { from_company_id: pusat, company_ids });
+    assert.equal((await salinKategori([c])).body.data[0].copied, 1, 'kategorinya memang belum ada');
+
+    // semua produk ke dua cabang: yang namanya sudah ada dilewati, harga dan stok ikut
+    const res = await salin({ company_ids: [b, c] });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal(res.kabar.type, 'PRODUCT_COPY_DONE');
+    assert.deepEqual(res.body.data.map((row: any) => [row.without_category, row.missing_categories]), [[0, []], [0, []]]);
+    assert.equal((await laporan()).length, 1, 'tanpa produk yang dilewati tidak ada laporan');
+    const hasil = new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.skipped]]));
+    assert.deepEqual([hasil.get(b), hasil.get(c)], [[1, 1], [2, 0]]);
+    const [[mieB, nasiB], isiC] = [await isi(b), await isi(c)];
+    assert.deepEqual([mieB.name, nasiB.stock, isiC.map((row) => row.name)], ['Mie', 7, ['Mie', 'Nasi']]);
+    assert.deepEqual([mieB.stock, Number(mieB.sell_price), Number(mieB.cost_price), mieB.category_id], [7, 10000, 6000, makananB]);
+    const kategoriC = (await owner('GET', `/flex-params/${isiC[0].category_id}`)).body.data;
+    assert.deepEqual([kategoriC.company_id, kategoriC.value_param, kategoriC.icon], [c, 'Makanan', 'soup']);
+    assert.equal(isiC[1].category_id, isiC[0].category_id, 'memakai kategori yang sudah ada');
+    assert.equal(new Set([...isiC, mieB, ...(await isi(pusat))].map((row) => row.sku)).size, 5);
+
+    // foto punya file sendiri, jadi menghapus produk asal tidak menghilangkan foto salinannya
+    const gambar = async (row: any) => (await fetch(`${URL}${new globalThis.URL(row.photo_url).pathname}`)).text();
+    assert.equal((await owner('DELETE', `/products/${mie}`)).status, 200);
+    assert.deepEqual([await gambar(mieB), await gambar(isiC[0])], ['gambar mie', 'gambar mie']);
+
+    // hanya yang dipilih; menyalin ulang tidak menggandakan
+    const d = await cabang('D');
+    await salinKategori([d]);
+    assert.equal((await salin({ company_ids: [d], product_ids: [nasi] })).status, 202);
+    assert.deepEqual((await isi(d)).map((row) => [row.name, row.stock]), [['Nasi', 7]]);
+    assert.deepEqual((await salin({ company_ids: [d] })).body.data.map((row: any) => [row.copied, row.skipped]), [[0, 1]]);
+
+    // dikenali dari produk asalnya: nama yang diganti dan salinan dari salinan tidak menggandakan
+    const [nasiD] = await isi(d);
+    assert.equal(nasiD.source_product_id, nasi);
+    await owner('PUT', `/products/${nasiD.id}`, { name: 'Nasi Pulen' });
+    const nasiC = (await isi(c)).find((row) => row.name === 'Nasi');
+    await owner('PUT', `/products/${nasiC.id}`, { name: 'Nasi Hangat' });
+    assert.deepEqual((await salin({ company_ids: [d] })).body.data.map((row: any) => [row.copied, row.skipped]), [[0, 1]]);
+    const dariC = (await salin({ from_company_id: c, company_ids: [d, pusat] })).body.data;
+    assert.deepEqual(dariC.map((row: any) => [row.copied, row.skipped]), [[1, 1], [1, 1]], 'hanya Mie yang belum ada');
+    assert.equal((await isi(d)).find((row) => row.name === 'Mie').source_product_id, mie);
+
+    // update_existing: yang sudah ada disamakan dengan asalnya, harganya hanya bila diminta, stok dan statusnya selalu tetap
+    await owner('PUT', `/products/${nasi}`, { name: 'Nasi Uduk', sell_price: 12000 });
+    await owner('PUT', `/products/${nasiD.id}`, { stock: 3, active: false });
+    await produk('Teh', makanan, pusat);
+    const fotoBaru = new FormData();
+    fotoBaru.append('photo', new Blob(['gambar nasi'], { type: 'image/png' }), 'nasi.png');
+    await fetch(`${URL}/api/products/${nasi}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body: fotoBaru });
+    const samakan = async (isian = {}) => (await salin({ company_ids: [d], update_existing: true, ...isian })).body.data.map((row: any) => [row.copied, row.updated, row.skipped]);
+    assert.deepEqual(await samakan(), [[1, 2, 0]]);
+    const uduk = (await isi(d)).find((row) => row.id === nasiD.id);
+    assert.deepEqual([uduk.name, Number(uduk.sell_price), uduk.stock, uduk.active, uduk.sku], ['Nasi Uduk', 10000, 3, false, nasiD.sku]);
+    assert.equal(await gambar(uduk), 'gambar nasi');
+    assert.deepEqual(await samakan({ update_price: true }), [[0, 3, 0]]);
+    const seharga = (await isi(d)).find((row) => row.id === uduk.id);
+    assert.deepEqual([Number(seharga.sell_price), seharga.stock], [12000, 3]);
+    assert.equal(seharga.photo_url, uduk.photo_url, 'foto yang sama tidak digandakan lagi');
+
+    // disalin balik: produk paling awal ikut diperbarui, bukan digandakan
+    await owner('PUT', `/products/${uduk.id}`, { name: 'Nasi Kuning' });
+    await salin({ from_company_id: d, company_ids: [pusat], product_ids: [uduk.id], update_existing: true });
+    const awal = (await owner('GET', `/products/${nasi}`)).body.data;
+    assert.deepEqual([awal.name, awal.source_product_id], ['Nasi Kuning', null]);
+
+    // yang sudah ada pun tidak diperbarui selama kategorinya belum ada di cabang tujuan
+    const minuman = await kategori('Minuman', pusat);
+    await owner('PUT', `/products/${nasi}`, { name: 'Nasi Botol', category_id: minuman, category: 'Minuman' });
+    const lewat = (await salin({ company_ids: [d], update_existing: true })).body.data[0];
+    assert.deepEqual([lewat.without_category, lewat.missing_categories], [1, [{ name: 'Minuman', products: 1 }]]);
+    assert.equal((await isi(d)).find((row) => row.id === uduk.id).name, 'Nasi Kuning');
+    await owner('PUT', `/products/${nasi}`, { name: 'Nasi Kuning', category_id: makanan, category: 'Makanan' });
+
+    // produk buatan sendiri yang namanya sama ikut dihubungkan; nama yang dipakai produk lain tidak ditimpa
+    await produk('Kopi', makanan, pusat);
+    const kopiB = await produk('kopi', makananB, b);
+    await salin({ company_ids: [b], update_existing: true });
+    const linked = (await isi(b)).find((row) => row.id === kopiB);
+    assert.ok(linked.source_product_id);
+    await owner('PUT', `/products/${kopiB}`, { name: 'Kopi Tubruk' });
+    const lainKopi = await produk('Kopi', makananB, b);
+    await salin({ company_ids: [b], update_existing: true });
+    const names = new Map((await isi(b)).map((row) => [row.id, row.name]));
+    assert.deepEqual([names.get(kopiB), names.get(lainKopi)], ['Kopi Tubruk', 'Kopi']);
+
+    // satu produk gagal di tengah jalan membatalkan semuanya, termasuk cabang dan produk yang sudah lebih dulu tersimpan
+    const [e, f] = [await cabang('E'), await cabang('F')];
+    await salinKategori([e, f]);
+    const db = openDatabase();
+    try {
+      await db.query(`ALTER TABLE products ADD CONSTRAINT tes_gagal CHECK (company_id <> '${f}' OR name <> 'Teh') NOT VALID`);
+      const jumlahLaporan = (await laporan()).length;
+      const { kabar: gagal } = await salin({ company_ids: [e, f], update_existing: true });
+      assert.deepEqual([gagal.type, gagal.message], ['PRODUCT_COPY_FAILED', 'Ada gangguan di server. Coba salin lagi. Tidak ada produk yang berubah.']);
+      assert.deepEqual([(await isi(e)).length, (await isi(f)).length, (await laporan()).length], [0, 0, jumlahLaporan]);
+      await db.query('ALTER TABLE products DROP CONSTRAINT tes_gagal');
+      assert.equal((await salin({ company_ids: [e, f] })).status, 202);
+      assert.equal((await isi(e)).length, (await isi(f)).length);
+    } finally {
+      await db.query('ALTER TABLE products DROP CONSTRAINT IF EXISTS tes_gagal');
+      await db.close();
+    }
+
+    // isian salah, dan cabang yang tidak dikelola peminta
+    const lain = await setup('SalinLain');
+    const staf = await karyawan(await role('Staf', ['Produk']), b);
+    assert.equal((await salin({ company_ids: [] })).body.errors[0].field, 'company_ids');
+    assert.equal((await salin({ company_ids: [pusat] })).status, 400);
+    assert.equal((await salin({ company_ids: [b], product_ids: [] })).body.errors[0].field, 'product_ids');
+    assert.equal((await salin({ company_ids: [b], product_ids: [mieB.id] })).status, 404);
+    assert.equal((await salin({ company_ids: [lain.pusat] })).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, lain.owner)).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, staf.call)).status, 404);
+    assert.equal((await staf.call('POST', '/products/copy', { from_company_id: b, company_ids: [c] })).status, 404);
+  
+    // satu usaha satu salinan produk, tetapi salin kategori tidak ikut menunggu; yang terputus karena server dimulai ulang ditandai gagal
+    const [[pemilik]] = (await query('SELECT owner_id FROM companies WHERE id = :pusat', { pusat })) as any;
+    await query(
+      `INSERT INTO notifications (id, type, title, message, menu, owner_id, details, created_at)
+       VALUES (gen_random_uuid(), 'PRODUCT_COPY_RUNNING', 'x', 'x', 'Produk', :owner_id, '{"source_name":"Pusat","progress":40}', now() - interval '2 hours')`,
+      pemilik
+    );
+    const berjalan = (await owner('GET', '/copy-jobs/running')).body.data;
+    assert.deepEqual(berjalan, [{ id: berjalan[0].id, kind: 'PRODUCT', source_name: 'Pusat', progress: 40 }]);
+    assert.equal((await lain.owner('GET', `/copy-jobs/${kabar.id}`)).status, 404);
+    assert.equal((await lain.owner('GET', '/copy-jobs/running')).body.data.length, 0);
+    const bentrok = await salin({ company_ids: [b] });
+    assert.deepEqual([bentrok.status, bentrok.body.message], [409, 'Salin produk sebelumnya masih berjalan. Tunggu sampai selesai, lalu coba lagi.']);
+    assert.equal((await salinKategori([b])).status, 202);
+    await runServices("await require('./dist/services/copy-jobs/service').failInterruptedCopies();");
+    assert.equal((await owner('GET', '/copy-jobs/running')).body.data.length, 0);
+    const bersamaan = await Promise.all([1, 2, 3].map(() => owner('POST', '/products/copy', { from_company_id: pusat, company_ids: [b] })));
+    assert.deepEqual(bersamaan.map(({ status }) => status).sort(), [202, 409, 409]);
+    await tungguSalinan(owner, bersamaan.find(({ status }) => status === 202)!.body.data.id);
+  });
+
+  it('salin kategori ke cabang lain, dikenali dari kategori asalnya', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('SalinKategori');
+    const [b, c] = [await cabang('B'), await cabang('C')];
+    const kategori = async (value_param: string, company_id: string, isian = {}): Promise<string> =>
+      (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param, company_id, icon: 'soup', ...isian })).body.data.id;
+    const isi = async (company_id: string): Promise<any[]> => {
+      const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: company_id }]));
+      return (await owner('GET', `/flex-params/type/CATEGORY_OWNER?limit=100&sort=value_param&order=asc&filter=${filter}`)).body.data;
+    };
+    const salin = (body: Record<string, unknown>, call: Call = owner) => salinDitunggu(call, '/flex-params/categories/copy', { from_company_id: pusat, ...body });
+    const jumlah = (res: any) => new Map(res.body.data.map((row: any) => [row.company_id, [row.copied, row.updated, row.skipped]]));
+
+    const makanan = await kategori('Makanan', pusat, { description: 'Menu berat', color_icon: '#111111' });
+    const minuman = await kategori('Minuman', pusat, { active: false });
+    const makananB = await kategori('makanan', b);
+    const res = await salin({ company_ids: [b, c] });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.deepEqual([res.kabar.type, res.kabar.menu], ['CATEGORY_COPY_DONE', 'Kategori']);
+    assert.match(res.kabar.message, /ke 2 cabang: 3 kategori baru, 0 diperbarui, 1 dilewati\.$/);
+    assert.deepEqual([jumlah(res).get(b), jumlah(res).get(c)], [[1, 0, 1], [2, 0, 0]]);
+    const [makananC, minumanC] = await isi(c);
+    assert.deepEqual([makananC.description, makananC.color_icon, makananC.icon, makananC.source_param_id], ['Menu berat', '#111111', 'soup', makanan]);
+    assert.deepEqual([minumanC.active, minumanC.source_param_id], [false, minuman]);
+
+    // produk menyimpan nama kategorinya, jadi ikut berganti saat kategorinya berganti nama
+    const produk = async (category_id: string, company_id: string): Promise<string> =>
+      (await owner('POST', '/products', { name: 'Nasi', category: 'Makanan', category_id, company_id, unit: 'porsi', cost_price: 6000, sell_price: 10000, stock: 7 })).body.data.id;
+    const kategoriProduk = async (id: string) => (await owner('GET', `/products/${id}`)).body.data.category;
+    const [nasi, nasiC] = [await produk(makanan, pusat), await produk(makananC.id, c)];
+    await owner('PUT', `/flex-params/${makanan}`, { value_param: 'Menu Utama', source_param_id: minuman });
+    assert.equal(await kategoriProduk(nasi), 'Menu Utama');
+    assert.equal((await isi(pusat)).find((row) => row.id === makanan).source_param_id, null, 'asal tidak bisa diisi dari luar');
+
+    // yang sudah ada dilewati tanpa bekas, dan nama yang masih dipakai di sana tidak menjadi dobel
+    const makananBaru = await kategori('Makanan', pusat);
+    assert.deepEqual(jumlah(await salin({ company_ids: [c] })).get(c), [0, 0, 3]);
+    assert.deepEqual((await isi(c)).map((row) => row.value_param), ['Makanan', 'Minuman']);
+
+    // update_existing: dikenali walau namanya sudah beda, dan status aktifnya tetap
+    await owner('PUT', `/flex-params/${minuman}`, { active: true });
+    assert.deepEqual(jumlah(await salin({ company_ids: [c], update_existing: true })).get(c), [1, 2, 0]);
+    const isiC = new Map((await isi(c)).map((row) => [row.id, row]));
+    assert.deepEqual([isiC.size, isiC.get(makananC.id).value_param, isiC.get(minumanC.id).active], [3, 'Menu Utama', false]);
+    assert.equal(await kategoriProduk(nasiC), 'Menu Utama');
+    assert.ok([...isiC.values()].some((row) => row.source_param_id === makananBaru && row.value_param === 'Makanan'));
+
+    // salin produk memakai kategori yang sama walau namanya sudah diganti di cabang tujuan
+    await owner('PUT', `/flex-params/${makananC.id}`, { value_param: 'Hidangan' });
+    await owner('DELETE', `/products/${nasiC}`);
+    const salinProduk = await salinDitunggu(owner, '/products/copy', { from_company_id: pusat, company_ids: [c] });
+    assert.equal(salinProduk.kabar.type, 'PRODUCT_COPY_DONE');
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: c }]));
+    const [nasiBaru] = (await owner('GET', `/products?filter=${filter}`)).body.data;
+    assert.deepEqual([nasiBaru.category_id, nasiBaru.category], [makananC.id, 'Hidangan']);
+    assert.equal((await isi(c)).length, 3);
+
+    // disalin balik dan ke cabang lain: tetap menunjuk kategori paling awal
+    await salin({ from_company_id: c, company_ids: [pusat], category_ids: [makananC.id], update_existing: true });
+    const awal = (await isi(pusat)).find((row) => row.id === makanan);
+    assert.deepEqual([awal.value_param, awal.source_param_id], ['Hidangan', null]);
+
+    const lain = await setup('SalinKategoriLain');
+    const staf = await karyawan(await role('Staf', ['Kategori']), b);
+    const stafProduk = await karyawan(await role('StafProduk', ['Produk']), b);
+    assert.equal((await salin({ company_ids: [] })).body.errors[0].field, 'company_ids');
+    assert.equal((await salin({ company_ids: [pusat] })).status, 400);
+    assert.equal((await salin({ company_ids: [b], category_ids: [makananB] })).status, 404);
+    assert.equal((await salin({ company_ids: [lain.pusat] })).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, lain.owner)).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, staf.call)).status, 404);
+    assert.equal((await salin({ company_ids: [b] }, stafProduk.call)).status, 403);
+    assert.equal((await salin({ from_company_id: await cabang('Kosong'), company_ids: [b] })).body.errors[0].message, 'Cabang asal belum punya kategori');
+  });
+
+  it('promo: isian diperiksa, yang tidak dikirim tetap, dan produknya tidak bentrok', async () => {
+    const { owner } = await setup('PromoIsi');
+    const kategori = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan' })).body.data.id;
+    const produk = async (name: string): Promise<string> =>
+      (await owner('POST', '/products', { name, category: 'Makanan', category_id: kategori, unit: 'pcs', sell_price: 10000 })).body.data.id;
+    const [nasi, mie] = [await produk('Nasi'), await produk('Mie')];
+    const besok = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    const promo = {
+      name: 'Hemat', description: 'Akhir tahun', discount_type: 'percentage', discount_value: 20,
+      start_date: besok, end_date: besok, start_time: '08:00', end_time: '12:00', products: [{ id: nasi }],
+    };
+    const salah: [Record<string, unknown>, string][] = [
+      [{ name: '' }, 'name'], [{ start_date: '2020-01-01' }, 'start_date'], [{ end_date: '2020-01-01' }, 'end_date'],
+      [{ products: [] }, 'products'], [{ discount_type: undefined }, 'discount_type'], [{ discount_value: 101 }, 'discount_value'],
+      [{ discount_value: -1 }, 'discount_value'], [{ discount_type: 'fixed', discount_value: null }, 'discount_value'], [{ start_time: 'pagi' }, 'time'],
+    ];
+    for (const [isian, field] of salah) {
+      const res = await owner('POST', '/promos', { ...promo, ...isian });
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field], JSON.stringify(res.body));
+    }
+
+    const { id } = (await owner('POST', '/promos', promo)).body.data;
+    assert.equal((await owner('POST', '/promos', promo)).status, 409);
+    const bentrok = await owner('POST', '/promos', { ...promo, name: 'Lain' });
+    assert.equal(bentrok.status, 409);
+    assert.match(bentrok.body.errors[0].message, /Nasi sedang dipakai promo "Hemat" \(Terjadwal\)/);
+
+    const ubah = await owner('PUT', `/promos/${id}`, { discount_value: 30, end_time: null, products: [{ id: mie }] });
+    assert.equal(ubah.status, 200, JSON.stringify(ubah.body));
+    const { name, description, discount_type, discount_value, start_time, end_time, products } = ubah.body.data;
+    assert.deepEqual(
+      [name, description, discount_type, Number(discount_value), start_time, end_time, products.map((row: any) => row.id)],
+      ['Hemat', 'Akhir tahun', 'percentage', 30, '08:00:00', null, [mie]],
+    );
+    assert.equal((await owner('PUT', `/promos/${id}`, { discount_type: 'percentage', discount_value: 101, products: [{ id: mie }] })).status, 400);
+  });
+
+  it('karyawan dan belanja: ubah sebagian tidak menghapus isian lain, dan bukti belanja bisa diganti', async () => {
+    const { owner, account, pusat, role, karyawan, payload, belanja } = await setup('Sebagian');
+    const kasir = await role('Kasir', ['Kasir']);
+    const gudang = await role('Gudang', ['Inventory']);
+    const { id, data } = await karyawan(kasir, pusat);
+    const ubah = await owner('PUT', `/karyawan/${id}`, { namaLengkap: 'Baru', flexParamsRoleId: gudang });
+    assert.equal(ubah.status, 200, JSON.stringify(ubah.body));
+    assert.deepEqual(
+      ['namaLengkap', 'role', 'email', 'nomorHp', 'idKaryawan', 'cabangId', 'active'].map((key) => ubah.body.data[key]),
+      ['Baru', 'Gudang', data.email, data.nomorHp, data.idKaryawan, pusat, true],
+    );
+    for (const [isian, field] of [[{ email: 'x' }, 'email'], [{ nomorHp: '1' }, 'nomorHp'], [{ username: '' }, 'username'], [{ password: 'pendek' }, 'password']] as const) {
+      const res = await owner('PUT', `/karyawan/${id}`, isian);
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field]);
+    }
+
+    // akun login baru dibuat saat akses login diaktifkan
+    const tanpaAkun = await owner('POST', '/karyawan', { ...payload(kasir, pusat), loginAccess: false, username: undefined, password: undefined });
+    assert.equal(tanpaAkun.body.data.userId, null);
+    assert.equal((await owner('PUT', `/karyawan/${tanpaAkun.body.data.id}`, { loginAccess: true })).status, 400);
+    const aktif = await owner('PUT', `/karyawan/${tanpaAkun.body.data.id}`, { loginAccess: true, username: `u${Date.now()}`, password: 'Rahasia123!' });
+    assert.ok(aktif.body.data.userId, JSON.stringify(aktif.body));
+
+    const beli = (await owner('POST', '/purchases', { ...belanja(pusat), note: 'pasar' })).body.data;
+    const login = (await (await post('/api/users/login', { email: account.email, password: account.password })).json()) as any;
+    const kirimBukti = async (isi: string) => {
+      const form = new FormData();
+      form.append('attachment', new Blob([isi], { type: 'image/png' }), 'struk.png');
+      const res = await fetch(`${URL}/api/purchases/${beli.id}`, { method: 'PUT', headers: { Authorization: `Bearer ${login.data.access_token}` }, body: form });
+      return ((await res.json()) as any).data;
+    };
+    const pertama = await kirimBukti('satu');
+    const kedua = await kirimBukti('dua');
+    assert.ok(pertama.attachment_id && kedua.attachment_id === pertama.attachment_id);
+    assert.notEqual(kedua.attachment_url, pertama.attachment_url);
+    const items = [{ item_name: 'Gula', quantity: 2, unit: 'kg', unit_price: 5000 }];
+    const akhir = (await owner('PUT', `/purchases/${beli.id}`, { items, status: 'Selesai' })).body.data;
+    assert.deepEqual([Number(akhir.total_amount), akhir.items.length, akhir.note, akhir.attachment_id], [10000, 1, 'pasar', kedua.attachment_id]);
+    assert.equal((await owner('PUT', `/purchases/${beli.id}`, { note: 'x' })).status, 400);
+  });
+
+  it('jadwal mingguan menyiapkan stok sampai Minggu depan: kategori bergantian, Story, dan satu gambar di Facebook', async () => {
+    const { owner } = await setup('Mingguan');
+    const created = async (route: string, body: object) => {
+      const res = await owner('POST', route, body);
+      assert.equal(res.status, 201, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    for (const format of ['1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+    const brief = await created('/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'] });
+    const akun = async (platform: string) =>
+      (await created('/marketing-social-accounts', { platform_id: await createMaster('SOCIAL_PLATFORMS', platform), publish_mode: 'manual', account_name: platform })).id;
+    const isi = {
+      name: 'Mingguan', brief_id: brief.id, categories: [{ category_name: 'Promo M' }, { category_name: 'Edukasi M' }],
+      account_ids: [await akun('Instagram'), await akun('Facebook')], media_type: 'carousel', slide_count: 3,
+      prepare_weekly: true, with_story: true, facebook_single_image: true,
+      repeat_type: 'daily', publish_times: ['19:00'], start_date: new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10),
+    };
+    const bentrok = await owner('POST', '/marketing-schedules', { ...isi, publish_times: ['19:00', '19:30'] });
+    assert.equal(bentrok.status, 400);
+    const jadwal = await created('/marketing-schedules', isi);
+    assert.deepEqual(jadwal.categories.map((row: any) => row.value_param), ['Promo M', 'Edukasi M']);
+
+    const plan = "await require('./dist/services/marketing-schedules/planner').planSchedules();";
+    const konten = () =>
+      query(
+        `SELECT c.id, c.scheduled_at, c.media_type, c.slide_count, c.category_id, k.value_param AS platform
+           FROM marketing_contents c JOIN flex_params k ON k.id = c.platform_id
+          WHERE c.schedule_id = :id AND c.deleted_at IS NULL ORDER BY c.scheduled_at, platform`,
+        { id: jadwal.id }
+      ).then(([rows]) => rows as any[]);
+    await runServices(plan);
+    const stok = await konten();
+    // paling sedikit Sabtu-Minggu, dan tidak menjadi dobel saat perencana berjalan lagi
+    assert.ok(stok.length >= 4, String(stok.length));
+    await runServices(plan);
+    assert.equal((await konten()).length, stok.length);
+
+    const jenis = (rows: any[], platform: string) => [...new Set(rows.filter((row) => row.platform === platform).map((row) => row.media_type))].sort();
+    assert.deepEqual(jenis(stok, 'Instagram'), ['carousel', 'story']);
+    assert.deepEqual(jenis(stok, 'Facebook'), ['image', 'story']);
+    // semua konten di hari yang sama sekategori, dan hari berikutnya berganti
+    const perHari = new Map<string, Set<string>>();
+    for (const row of stok) {
+      const hari = new Date(row.scheduled_at).toISOString().slice(0, 10);
+      perHari.set(hari, (perHari.get(hari) ?? new Set()).add(row.category_id));
+    }
+    const urutan = [...perHari.values()].map((ids) => [...ids]);
+    assert.ok(urutan.every((ids) => ids.length === 1));
+    assert.ok(urutan.every((ids, i) => i === 0 || ids[0] !== urutan[i - 1]![0]));
+
+    // giliran warna latar: sama untuk semua konten sehari (platform lain dan Story), berurutan antar hari
+    await runServices(
+      `const { countPostsBefore } = require('./dist/services/marketing-contents/repository');
+       const Content = require('./dist/services/marketing-contents/model').default;
+       const giliran = {};
+       for (const row of await Content.findAll({ where: { schedule_id: '${jadwal.id}' }, order: [['scheduled_at', 'ASC']] })) {
+         const hari = new Date(row.scheduled_at).toISOString().slice(0, 10);
+         (giliran[hari] ??= new Set()).add(await countPostsBefore(row));
+       }
+       const hasil = JSON.stringify(Object.values(giliran).map((urutan) => [...urutan]));
+       if (hasil !== JSON.stringify(Object.keys(giliran).map((_, i) => [i]))) throw new Error('giliran salah: ' + hasil);`
+    );
+
+    // stok yang sudah jadi diganti bila jenisnya diubah; yang gagal dicoba lagi setelah sejam
+    await query("UPDATE marketing_contents SET status = 'draft' WHERE schedule_id = :id", { id: jadwal.id });
+    assert.equal((await owner('PUT', `/marketing-schedules/${jadwal.id}`, { ...isi, media_type: 'image', with_story: false })).status, 200);
+    await runServices(plan);
+    const dipakai = (await query(
+      `SELECT DISTINCT c.media_type FROM marketing_publications p JOIN marketing_contents c ON c.id = p.content_id
+        WHERE p.schedule_id = :id AND p.deleted_at IS NULL AND c.deleted_at IS NULL`,
+      { id: jadwal.id }
+    ))[0] as any[];
+    assert.deepEqual(dipakai.map((row) => row.media_type), ['image']);
+    await query("UPDATE marketing_contents SET status = 'failed', finished_at = now() - interval '2 hours' WHERE schedule_id = :id", { id: jadwal.id });
+    await runServices(
+      "await require('./dist/services/marketing-contents/repository').requeueFailedScheduleContents(new Date(Date.now() - 36e5), new Date(Date.now() - 864e5));"
+    );
+    // worker server tes bisa lebih dulu mencobanya lagi, jadi yang diperiksa keadaannya, bukan jumlah yang diubah panggilan di atas
+    const [tertinggal] = await query(
+      `SELECT c.id FROM marketing_contents c JOIN marketing_publications p ON p.content_id = c.id AND p.status = 'pending' AND p.deleted_at IS NULL
+        WHERE c.schedule_id = :id AND c.deleted_at IS NULL AND c.scheduled_at > now() AND c.status = 'failed' AND c.finished_at < now() - interval '1 hour'`,
+      { id: jadwal.id }
+    );
+    assert.deepEqual(tertinggal, []);
+  });
+
+  it('data Pemasaran milik satu cabang', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('Pemasaran');
+    const b = await cabang('B');
+    const created = async (route: string, body: object, call = owner) => {
+      const res = await call('POST', route, body);
+      assert.equal(res.status, 201, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Tes');
+    // ukuran konten adalah master global, tidak bisa dibuat lewat API
+    await createMaster('CONTENT_FORMATS', '1080x1350');
+
+    const brief = (company_id?: string) => ({ brand_name: 'Luma', brand_colors: ['#4e5bd6'], company_id });
+    const folder = (company_id?: string) => ({ name: 'Foto', company_id });
+    const akun = (company_id?: string) => ({ platform_id: platform, publish_mode: 'manual', account_name: 'Toko', company_id });
+    const kategori = (company_id?: string) => ({ name: 'Promo Khusus', company_id });
+
+    // nama yang sama boleh dipakai di cabang lain, tidak di cabang yang sama; tanpa cabang masuk Pusat
+    const isi = async (company_id?: string) => ({
+      brief: await created('/marketing-briefs', brief(company_id)),
+      folder: await created('/marketing-asset-folders', folder(company_id)),
+      akun: await created('/marketing-social-accounts', akun(company_id)),
+      kategori: await created('/marketing-content-categories', kategori(company_id)),
+    });
+    const [P, B] = [await isi(), await isi(b)];
+    for (const [data, company_id] of [[P, pusat], [B, b]] as const) {
+      for (const row of Object.values(data)) assert.equal(row.company_id, company_id);
+    }
+    assert.equal((await owner('POST', '/marketing-briefs', brief(b))).status, 409);
+    assert.equal((await owner('POST', '/marketing-asset-folders', folder(b))).status, 409);
+    assert.equal((await owner('POST', '/marketing-content-categories', kategori(b))).status, 409);
+
+    // jadwal dan konten mengikuti cabang brief; akun dan kategorinya harus dari cabang yang sama
+    const jadwal = (brief_id: string, account_id: string, category_id: string) => ({
+      name: 'Harian', brief_id, category_id, account_ids: [account_id], repeat_type: 'daily',
+      publish_times: ['19:00'], start_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10),
+    });
+    const jadwalB = await created('/marketing-schedules', jadwal(B.brief.id, B.akun.id, B.kategori.id));
+    const jadwalP = await created('/marketing-schedules', jadwal(P.brief.id, P.akun.id, P.kategori.id));
+    assert.deepEqual([jadwalB.company_id, jadwalP.company_id], [b, pusat]);
+    assert.equal((await owner('POST', '/marketing-schedules', jadwal(B.brief.id, P.akun.id, B.kategori.id))).status, 400);
+    assert.equal((await owner('POST', '/marketing-schedules', jadwal(B.brief.id, B.akun.id, P.kategori.id))).status, 400);
+    assert.equal((await owner('PUT', `/marketing-schedules/${jadwalB.id}`, jadwal(P.brief.id, P.akun.id, P.kategori.id))).status, 400);
+    const konten = (await created('/marketing-contents/generate', {
+      brief_id: B.brief.id, account_ids: [B.akun.id], category_name: 'Kategori Baru', publish_at: new Date(Date.now() + 864e5).toISOString(),
+    }))[0];
+    assert.equal(konten.company_id, b);
+
+    // cabang tidak bisa dipindah
+    for (const [route, id] of [
+      ['marketing-briefs', B.brief.id], ['marketing-asset-folders', B.folder.id],
+      ['marketing-social-accounts', B.akun.id], ['marketing-content-categories', B.kategori.id],
+    ]) {
+      assert.equal((await owner('PUT', `/${route}/${id}`, { company_id: pusat })).status, 400, route);
+    }
+
+    const staf = await karyawan(await role('Staf', ['Brief & Aset', 'Pustaka Aset', 'Konten', 'Kategori Konten', 'Jadwal Tayang', 'Akun Sosial Media']), b);
+    const routes = [
+      '/marketing-briefs', '/marketing-asset-folders', '/marketing-social-accounts', '/marketing-schedules',
+      '/marketing-contents', '/marketing-publications', '/marketing-content-categories',
+    ];
+    for (const route of routes) {
+      const branches = async (call: typeof owner, query = '') =>
+        [...new Set((await call('GET', route + query)).body.data.map((row: any) => row.company_id).filter(Boolean))];
+      assert.deepEqual(await branches(owner, `?company_id=${b}`), [b], route);
+      assert.deepEqual(await branches(staf.call), [b], route);
+      assert.equal((await staf.call('GET', `${route}?company_id=${pusat}`)).status, 404, route);
+    }
+    assert.equal((await owner('GET', `/marketing-briefs?company_id=${b}`)).body.count_total, 1);
+
+    // karyawan cabang B tidak bisa membuka atau memakai data Pusat
+    assert.equal((await staf.call('GET', `/marketing-briefs/${P.brief.id}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/marketing-schedules/${jadwalP.id}`, jadwal(B.brief.id, B.akun.id, B.kategori.id))).status, 404);
+    assert.equal((await staf.call('POST', '/marketing-schedules', jadwal(P.brief.id, P.akun.id, P.kategori.id))).status, 404);
+    assert.equal((await staf.call('DELETE', `/marketing-content-categories/${P.kategori.id}`)).status, 404);
+    assert.equal((await created('/marketing-briefs', { brand_name: 'Staf' }, staf.call)).company_id, b);
+  });
+
+  it('konten manual: brief disalin, gambar diunggah kembali, dan diambil alih AI Luma bila terlambat', async () => {
+    const { owner, token } = await setup('Manual');
+    const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Platform Manual');
+    for (const format of ['1080x1080', '1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Kopi', brand_colors: ['#4e5bd6', '#061530'], hashtags: ['#kopi'], notes: 'Bahasa santai' })).body.data;
+    const buat = async (body: object) => {
+      const res = await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, ...body });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data[0];
+    };
+    const kerja = () => runServices("await require('./dist/worker/marketing-contents/maker-worker').marketingContentMakerWorker.run();");
+    const slide = await buat({ media_type: 'carousel', slide_count: 3 });
+    assert.equal((await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, media_type: 'video' })).status, 400);
+
+    const { prompt } = (await owner('GET', `/marketing-contents/${slide.id}/brief`)).body.data;
+    for (const isi of [/3 gambar slide/, /Bahasa santai/, /#4e5bd6/, /#kopi/, /giliran postingan ini: #4e5bd6/, /Topik: pilih sendiri/]) assert.match(prompt, isi);
+
+    const gambar = await sharp({ create: { width: 900, height: 1200, channels: 3, background: '#4752e3' } }).png().toBuffer();
+    const unggah = async (id: string, jumlah: number, caption: string) => {
+      const form = new FormData();
+      form.append('caption', caption);
+      for (let index = 0; index < jumlah; index += 1) form.append('images', new Blob([new Uint8Array(gambar)], { type: 'image/png' }), `${index}.png`);
+      const res = await fetch(`${URL}/api/marketing-contents/${id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    assert.equal((await unggah(slide.id, 2, 'Halo')).status, 400);
+    assert.equal((await unggah(slide.id, 3, '')).status, 400);
+    const jadi = await unggah(slide.id, 3, 'Halo');
+    assert.equal(jadi.status, 200, JSON.stringify(jadi.body));
+    assert.deepEqual([jadi.body.data.status, jadi.body.data.slides.length, jadi.body.data.caption], ['draft', 3, 'Halo']);
+    assert.equal((await unggah(slide.id, 3, 'Lagi')).status, 409);
+
+    // AI Luma mengambil alih menjelang tayang; yang "segera setelah jadi" tetap menunggu
+    const segera = await buat({});
+    const dekat = await buat({ publish_at: new Date(Date.now() + 30 * 60e3).toISOString() });
+    await query("UPDATE marketing_contents SET updated_at = now() - interval '2 hours' WHERE id IN (:ids)", { ids: [segera.id, dekat.id] });
+    await kerja();
+    const manual = async (id: string) => (await owner('GET', `/marketing-contents/${id}`)).body.data.is_manual;
+    assert.deepEqual([await manual(segera.id), await manual(dekat.id)], [true, false]);
+  });
+
+  it('gambar sendiri diunggah sebagai slide atau Story, tanpa brief dan tanpa AI', async () => {
+    const { owner, pusat, token } = await setup('Unggah');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Unggah');
+    await createMaster('CONTENT_FORMATS', '1080x1920');
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const publish_at = new Date(Date.now() + 864e5).toISOString();
+    const upload = async (images: Buffer[], fields: Record<string, string>) => {
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ 'account_ids[]': akun.id, publish_at, ...fields })) form.append(key, value);
+      images.forEach((image, index) => form.append('images', new Blob([new Uint8Array(image)], { type: 'image/png' }), `${index}.png`));
+      const res = await fetch(`${URL}/api/marketing-contents/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const sizeOf = async (url: string) => {
+      const { format, width, height } = await sharp(Buffer.from(await (await fetch(URL + new globalThis.URL(url).pathname)).arrayBuffer())).metadata();
+      return [format, width, height];
+    };
+
+    // semua slide memakai rasio slide pertama, karena Instagram memotong sisanya
+    const slide = await upload([await paint(1080, 1350), await paint(900, 600)], { placement: 'feed', caption: ' Halo ' });
+    assert.equal(slide.status, 201, JSON.stringify(slide.body));
+    assert.equal(slide.body.data.length, 1);
+    const konten = slide.body.data[0];
+    assert.deepEqual(
+      [konten.media_type, konten.slide_count, konten.status, konten.caption, konten.company_id, konten.brief_id],
+      ['carousel', 2, 'approved', 'Halo', pusat, null]
+    );
+    for (const { url } of konten.slides) assert.deepEqual(await sizeOf(url), ['jpeg', 1080, 1350]);
+    assert.equal(konten.publications.length, 1);
+
+    // satu gambar = postingan biasa; Story = satu konten per gambar, urut, tanpa caption
+    assert.equal((await upload([await paint(800, 800)], { placement: 'feed' })).body.data[0].media_type, 'image');
+    const story = (await upload([await paint(1080, 1920), await paint(800, 800)], { placement: 'story', caption: 'Halo' })).body.data;
+    assert.deepEqual(story.map((row: any) => [row.media_type, row.caption]), [['story', null], ['story', null]]);
+    assert.ok(story[0].publications[0].scheduled_at < story[1].publications[0].scheduled_at);
+    assert.deepEqual(await sizeOf(story[1].result_url), ['jpeg', 1080, 1920]);
+
+    assert.equal((await upload([], { placement: 'feed' })).status, 400);
+    assert.equal((await upload([await paint(9, 9)], { placement: 'reels' })).status, 400);
+    assert.equal((await upload([Buffer.from('bukan gambar')], { placement: 'feed' })).body.errors[0].message, 'Gambar ke-1 tidak bisa dibaca, pilih file lain');
+    const kecil = await paint(9, 9);
+    assert.equal((await upload(Array(11).fill(kecil), { placement: 'feed' })).body.errors[0].message, 'Maksimal 10 gambar sekali unggah');
+
+    // tidak ada yang bisa dibuat ulang AI, dan menghapusnya ikut menghapus file slide
+    assert.equal((await owner('POST', `/marketing-contents/${konten.id}/regenerate`)).status, 400);
+    assert.equal((await owner('DELETE', `/marketing-contents/${konten.id}`)).status, 200);
+    assert.equal((await fetch(URL + new globalThis.URL(konten.slides[1].url).pathname)).status, 404);
+  });
+
+  it('konten AI memakai pelajaran dari hasil postingan sebelumnya di platform yang sama', async () => {
+    const { owner } = await setup('Evaluasi');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Evaluasi');
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma Evaluasi', brand_colors: ['#4e5bd6'] })).body.data;
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const buat = async () => {
+      const dibuat = await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips' });
+      assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const row = (await owner('GET', `/marketing-contents/${dibuat.body.data[0].id}`)).body.data;
+        if (!['queued', 'generating'].includes(row.status)) return row;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      throw new Error('konten tidak selesai dibuat');
+    };
+    const pertama = await buat();
+    assert.equal(pertama.evaluation, null, 'belum ada hasil postingan');
+
+    const db = openDatabase();
+    await db.query(
+      `INSERT INTO marketing_publications (id, social_account_id, content_id, status, scheduled_at, published_at, insights, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+       SELECT gen_random_uuid(), :akun, id, 'published', now(), now() - interval '2 days', jsonb_build_object('reach', 10 * n, 'interactions', n), user_id, owner_id, company_id, 'tes', 'tes', now(), now()
+         FROM marketing_contents, generate_series(1, 6) n WHERE id = :id`,
+      { replacements: { akun: akun.id, id: pertama.id } }
+    );
+    await db.close();
+    const kedua = await buat();
+    assert.equal(kedua.status, 'draft', kedua.error);
+    assert.equal(kedua.evaluation, '- Edukasi paling ramai, interaksi 9');
+    const milikKedua = chats.map((chat) => String(chat.messages[0].content)).filter((text) => text.includes(kedua.evaluation));
+    assert.deepEqual(
+      ['Kamu perencana', 'You are an art director', 'Kamu copywriter'].map((awal) => milikKedua.some((text) => text.startsWith(awal))),
+      [true, true, true]
+    );
+  });
+
+  it('slide buatan AI yang berhenti di tengah dilanjutkan tanpa mengulang slide yang sudah jadi', async () => {
+    const { owner } = await setup('SlideAI');
+    const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Slide');
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: [SLIDE_COLOR] })).body.data;
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const input = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips', prompt: 'Tips kasir', media_type: 'carousel' };
+    assert.equal((await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 9 })).status, 400);
+
+    failImagePrompt = 'Rancangan 2';
+    const dibuat = await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 3 });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const { id } = dibuat.body.data[0];
+    const finished = async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        const row = (await owner('GET', `/marketing-contents/${id}`)).body.data;
+        if (!['queued', 'generating'].includes(row.status)) return row;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      throw new Error('konten tidak selesai dibuat');
+    };
+    const gagal = await finished();
+    assert.equal(gagal.status, 'failed');
+    assert.match(gagal.error, /^Slide 2 gagal dibuat: .*klik Lanjutkan/);
+    assert.deepEqual(gagal.slides.map((row: any) => Boolean(row.url)), [true, false, false]);
+
+    assert.equal((await owner('POST', `/marketing-contents/${id}/resume`)).status, 200);
+    const jadi = await finished();
+    assert.equal(jadi.status, 'draft', jadi.error);
+    assert.equal(jadi.slides[0].url, gagal.slides[0].url);
+    assert.ok(jadi.slides.every((row: any) => row.url) && jadi.result_url && jadi.caption);
+    // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
+    const slideRequests = imageRequests.filter(isSlideTest);
+    // slide 3 datang kotak, jadi dibuat ulang tanpa gambar contoh
+    assert.deepEqual(
+      slideRequests.map(({ url }) => url),
+      ['/v1/images/generations', ...Array(3).fill('/v1/images/edits'), '/v1/images/generations']
+    );
+  });
+
+  it('Audiens: dibaca dari platform, disimpan per hari, dan dibatasi per cabang', async () => {
+    const { owner, cabang, role, karyawan } = await setup('Audiens');
+    const [a, b] = [await cabang('A'), await cabang('B')];
+    const [instagram, tiktok] = [await createMaster('SOCIAL_PLATFORMS', 'Instagram'), await createMaster('SOCIAL_PLATFORMS', 'TikTok')];
+    const akun = async (platform_id: string, account_name: string) =>
+      (await owner('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name, company_id: a })).body.data.id;
+    const [ig, tt] = [await akun(instagram, 'Toko IG'), await akun(tiktok, 'Toko TT')];
+
+    const audiens = async (call = owner, query = '') => (await call('GET', `/marketing-audience${query}`)).body.data as any[];
+    assert.deepEqual((await audiens()).map((row) => row.status), ['disconnected', 'unsupported']);
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 400);
+    assert.equal((await owner('POST', `/marketing-audience/${tt}/refresh`)).status, 400);
+
+    // akun yang sudah login resmi, dengan snapshot minggu lalu dan dua konten yang sudah tayang
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const db = openDatabase();
+    const run = (sql: string, replacements: object) => db.query(sql, { replacements: replacements as any });
+    await run(`UPDATE marketing_social_accounts SET publish_mode = 'api', status = 'connected', external_id = 'ig-1', access_token = :token WHERE id = :ig`, {
+      ig, token: encrypt('token'),
+    });
+    const [[{ owner_id }]] = (await run('SELECT owner_id FROM marketing_social_accounts WHERE id = :ig', { ig })) as any;
+    await run(
+      `INSERT INTO marketing_audience_snapshots (id, social_account_id, snapshot_date, status, followers, owner_id, company_id, updated_at)
+       VALUES (gen_random_uuid(), :ig, :date, 'ready', 180, :owner_id, :a, now() - interval '7 days')`,
+      { ig, a, owner_id, date: wibDate(new Date(Date.now() - 7 * 86400000)) }
+    );
+    const tayang = (external: string, age: string) =>
+      run(
+        `INSERT INTO marketing_publications (id, social_account_id, status, external_post_id, published_at, scheduled_at, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+         VALUES (gen_random_uuid(), :ig, 'published', :external, now() - CAST(:age AS interval), now(), :owner_id, :owner_id, :a, 'tes', 'tes', now(), now())`,
+        { ig, a, owner_id, external, age }
+      );
+    await tayang('post-baru', '1 day');
+    await tayang('post-lama', '60 days');
+    // satu konten AI berkategori promo, satu unggahan sendiri tanpa kategori
+    const kategori = (await owner('POST', '/marketing-content-categories', { name: 'Promo Audiens', company_id: a })).body.data.id;
+    const konten = async (external: string, media_type: string, caption: string, category_id: string | null) => {
+      const [[row]] = (await run(
+        `INSERT INTO marketing_contents (id, platform_id, format_id, category_id, prompt, media_type, caption, status, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+         VALUES (gen_random_uuid(), :instagram, :instagram, :category_id, '', :media_type, :caption, 'approved', :owner_id, :owner_id, :a, 'tes', 'tes', now(), now())
+         RETURNING id`,
+        { instagram, category_id, media_type, caption, owner_id, a }
+      )) as any;
+      await run('UPDATE marketing_publications SET content_id = :id WHERE external_post_id = :external', { id: row.id, external });
+    };
+    await konten('post-baru', 'image', 'Diskon 20% akhir tahun', kategori);
+    await konten('post-lama', 'carousel', 'Cara menghitung untung', null);
+
+    const segar = await owner('POST', `/marketing-audience/${ig}/refresh`);
+    assert.equal(segar.status, 200, JSON.stringify(segar.body));
+    const { status, followers, followers_change, reach, demographics } = segar.body.data;
+    assert.deepEqual([status, followers, followers_change, reach], ['ready', 200, 20, 30]);
+    assert.deepEqual(demographics.followers.gender, [{ label: 'F', value: 150, percent: 75 }, { label: 'M', value: 50, percent: 25 }]);
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 429);
+
+    const posts = (await owner('GET', `/marketing-audience/posts?social_account_id=${ig}`)).body;
+    assert.equal(posts.meta.total, 2);
+    assert.equal(posts.data[0].insights.reach, 30);
+    assert.equal(posts.data[1].insights, null);
+    assert.ok(!metaRequests.some((route) => route.includes('post-lama')), 'postingan di atas 30 hari tidak dibaca lagi');
+
+    const captions = async (query: string) =>
+      (await owner('GET', `/marketing-audience/posts?${query}`)).body.data.map((row: any) => row.content.caption);
+    assert.equal(posts.data[0].content.category.value_param, 'Promo Audiens');
+    assert.deepEqual(await captions('search=UNTUNG'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions(`search=${encodeURIComponent('20%')}`), ['Diskon 20% akhir tahun']);
+    assert.deepEqual(await captions(`category_id=${kategori}`), ['Diskon 20% akhir tahun']);
+    assert.deepEqual(await captions('category_id=none'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions('media_type=carousel'), ['Cara menghitung untung']);
+    assert.deepEqual(await captions(`media_type=carousel&category_id=${kategori}`), []);
+    assert.equal((await owner('GET', '/marketing-audience/posts?category_id=salah')).status, 400);
+
+    // dibaca lagi di hari yang sama memperbarui baris yang sama
+    await run(`UPDATE marketing_audience_snapshots SET updated_at = now() - interval '1 hour' WHERE social_account_id = :ig`, { ig });
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).status, 200);
+    const [[{ total }]] = (await run('SELECT count(*)::int AS total FROM marketing_audience_snapshots WHERE social_account_id = :ig', { ig })) as any;
+    assert.equal(total, 2);
+    await db.close();
+
+    // izin yang tercatat waktu login tidak mencakup insight
+    const izin = openDatabase();
+    await izin.query(`UPDATE marketing_social_accounts SET scopes = 'instagram_basic' WHERE id = :ig`, { replacements: { ig } });
+    await izin.query(`UPDATE marketing_audience_snapshots SET updated_at = now() - interval '1 hour' WHERE social_account_id = :ig`, { replacements: { ig } });
+    await izin.close();
+    assert.equal((await owner('POST', `/marketing-audience/${ig}/refresh`)).body.data.status, 'need_permission');
+
+    const stafB = await karyawan(await role('Staf Audiens', ['Audiens']), b);
+    assert.deepEqual(await audiens(stafB.call), []);
+    assert.equal((await stafB.call('GET', '/marketing-audience/posts')).body.meta.total, 0);
+    assert.equal((await stafB.call('POST', `/marketing-audience/${ig}/refresh`)).status, 404);
+    const tanpaMenu = await karyawan(await role('Staf Lain', ['Konten']), a);
+    assert.equal((await tanpaMenu.call('GET', '/marketing-audience')).status, 403);
+  });
+
+  it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {
+    const { owner, cabang, role, karyawan, belanja } = await setup('Cabang');
+    const [a, b, c] = [await cabang('A'), await cabang('B'), await cabang('C')];
+    const milikA = (await owner('POST', '/purchases', belanja(a))).body.data.id;
+    const milikC = (await owner('POST', '/purchases', belanja(c))).body.data.id;
+    const staf = await karyawan(await role('Staf', ['Pengeluaran']), a, [b]);
+    assert.deepEqual(staf.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'B']);
+
+    const cabangs = await staf.call('GET', '/cabangs?limit=100');
+    assert.deepEqual(cabangs.body.data.map((row: any) => row.company_name).sort(), ['A', 'B']);
+    const ids = async () => (await staf.call('GET', '/purchases')).body.data.map((row: any) => row.id);
+    assert.deepEqual(await ids(), [milikA]);
+    // filter dari client tidak bisa membuka cabang lain
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'company_id', operator: 'equal', value: c }]));
+    assert.equal((await staf.call('GET', `/purchases?filter=${filter}`)).body.meta.total, 0);
+
+    assert.equal((await staf.call('GET', `/purchases/${milikC}`)).status, 404);
+    assert.equal((await staf.call('DELETE', `/purchases/${milikC}`)).status, 404);
+    assert.equal((await staf.call('PUT', `/purchases/${milikA}`, { company_id: c })).status, 404);
+    assert.equal((await staf.call('POST', '/purchases', belanja(c))).status, 404);
+    assert.equal((await staf.call('POST', '/purchases', belanja(b))).status, 201);
+
+    // karyawan muncul di setiap cabang yang dipegangnya, bukan hanya cabang utamanya
+    const hrd = await karyawan(await role('HRD', ['Karyawan']), b);
+    const daftar = async (query = '') =>
+      (await hrd.call('GET', `/karyawan?limit=100${query}`)).body.data.map((row: any) => row.id).sort();
+    assert.deepEqual(await daftar(), [staf.id, hrd.id].sort());
+    assert.deepEqual(await daftar(`&cabangId=${a}`), [staf.id]);
+    assert.equal((await hrd.call('GET', `/karyawan/${staf.id}`)).status, 200);
+    const diC = await karyawan(await role('Lain', ['Pengeluaran']), c);
+    assert.equal((await hrd.call('GET', `/karyawan/${diC.id}`)).status, 404);
+
+    // owner mengganti izinnya: langsung berlaku tanpa login ulang, tempat kerja selalu ikut
+    const diubah = await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [c] });
+    assert.deepEqual(diubah.body.data.aksesCabang.map((row: any) => row.name).sort(), ['A', 'C']);
+    assert.deepEqual((await ids()).sort(), [milikA, milikC].sort());
+    // satu cabang yang tidak dikenal membatalkan semuanya
+    assert.equal((await owner('PUT', `/karyawan/${staf.id}`, { cabangIds: [b, crypto.randomUUID()] })).status, 404);
+    // tidak dikirim berarti tidak berubah
+    await owner('PUT', `/karyawan/${staf.id}`, { namaLengkap: 'Staf Baru' });
+    assert.equal((await ids()).length, 2);
+  });
+
+  it('karyawan tidak bisa menaikkan aksesnya sendiri atau orang lain', async () => {
+    const { owner, pusat, cabang, role, payload, karyawan } = await setup('Naik');
+    const a = await cabang('A');
+    const hrd = await role('HRD', ['Karyawan', 'Data Master']);
+    const gudang = await role('Gudang', ['Inventory']);
+    const staf = await karyawan(hrd, a);
+    const diPusat = await karyawan(hrd, pusat);
+    const orangGudang = await karyawan(gudang, a);
+
+    assert.equal((await staf.call('POST', '/karyawan', payload(hrd, a))).status, 201);
+    assert.equal((await staf.call('POST', '/karyawan', payload(hrd, a, [pusat]))).status, 403);
+    assert.equal((await staf.call('POST', '/karyawan', payload(gudang, a))).status, 403);
+    assert.equal((await staf.call('PUT', `/karyawan/${staf.id}`, { cabangIds: [pusat] })).status, 403);
+    assert.equal((await staf.call('PATCH', `/karyawan/${orangGudang.id}/reset-password`, { password: 'Rahasia999!' })).status, 403);
+    assert.equal((await staf.call('GET', `/karyawan/${diPusat.id}`)).status, 404);
+
+    const menuId = (await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100')).body.data[0].id;
+    assert.equal((await staf.call('PUT', `/role-menu-permissions/${hrd}`, { flex_param_menu_id: [menuId] })).status, 403);
+    assert.equal((await staf.call('PUT', `/flex-params/${hrd}`, { value_param: 'Bos' })).status, 403);
+    assert.equal((await staf.call('DELETE', `/companies/${a}`)).status, 403);
+    assert.equal((await staf.call('DELETE', `/cabangs/${a}`)).status, 403);
+
+    const profil = await staf.call('PUT', '/users/profile', { full_name: 'Baru', role: 'Owner', company_id: pusat });
+    assert.deepEqual([profil.status, profil.body.data.full_name, profil.body.data.role], [200, 'Baru', 'HRD']);
+    // menu Karyawan ikut memakai nama barunya
+    assert.equal((await owner('GET', `/karyawan/${staf.id}`)).body.data.namaLengkap, 'Baru');
+    assert.equal((await owner('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'owner' })).status, 400);
+  });
+
+  it('akun hanya terhubung ke usaha owner yang membuatnya', async () => {
+    const { owner, pusat, role } = await setup('Terhubung');
+    const lain = await setup('Lain');
+    await role('Kasir', ['Kasir']);
+    const { id: lainId } = (await lain.owner('GET', '/users/profile')).body.data;
+    const { id: ownerId } = (await owner('GET', '/users/profile')).body.data;
+    const akun = (name: string) => {
+      const unique = `${name}${Date.now()}`;
+      return { full_name: name, username: unique, email: `${unique}@example.com`, phone: randomPhone(), password: 'Rahasia123!', role: 'Kasir', agree: true };
+    };
+
+    const dibuat = await owner('POST', '/users', { ...akun('kasir'), company_id: pusat, header_id: lainId });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    assert.equal(dibuat.body.data.header_id, ownerId);
+    assert.equal((await owner('GET', `/users/${dibuat.body.data.id}`)).status, 200);
+    assert.equal((await lain.owner('GET', `/users/${dibuat.body.data.id}`)).status, 403);
+
+    const lepas = (await (await post('/api/users/register', akun('lepas'))).json()) as any;
+    assert.equal((await api(lepas.data.access_token)('GET', '/payment-methods')).status, 403);
+  });
+
+  it('pengelola cabang hanya memegang cabangnya', async () => {
+    const { owner, cabang, role, belanja } = await setup('Kelola');
+    await role('Pengelola', ['Pengeluaran']);
+    const lain = await cabang('Lain');
+    const unique = `m${Date.now()}`;
+    const manager = { username: unique, full_name: 'Mira', email: `${unique}@example.com`, password: 'Rahasia123!', role: 'Pengelola', phone: `08${Date.now()}` };
+    const res = await owner('POST', '/cabangs', { company_name: 'Sendiri', address: 'x', phone: '081', open_time: '08:00', close_time: '20:00', manager });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const login = await post('/api/users/login', { email: manager.email, password: manager.password });
+    const call = api(((await login.json()) as any).data.access_token);
+
+    assert.equal((await call('POST', '/purchases', belanja(res.body.data.id))).status, 201);
+    assert.equal((await call('POST', '/purchases', belanja(lain))).status, 404);
+  });
+});
+
+describe('Chat AI', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+  const ask = async (token: string, input: Record<string, unknown>, files: [name: string, content: Buffer][] = []) => {
+    const form = new FormData();
+    Object.entries(input).forEach(([key, value]) => form.append(key, typeof value === 'string' ? value : JSON.stringify(value)));
+    files.forEach(([name, content]) => form.append('files', new Blob([new Uint8Array(content)]), name));
+    const res = await fetch(`${URL}/api/ai-analyst/chat`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+    const body = (await res.json()) as any;
+    return res.status === 202 ? answerOf(token, body.data.answer_id) : { status: res.status, body };
+  };
+  /** Menanyakan jawabannya berkala seperti layar */
+  const answerOf = async (token: string, id: string): Promise<{ status: number; body: any }> => {
+    for (;;) {
+      const answer = await api(token)('GET', `/ai-analyst/answers/${id}`);
+      if (answer.body.data?.status !== 'processing') return answer;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  it('jawaban diambil terpisah, hanya oleh user yang bertanya', async () => {
+    const { token } = await register('ChatTunggu');
+    const call = api(token);
+    const asked = await call('POST', '/ai-analyst/chat', { content: 'Omzet?' });
+    assert.equal(asked.status, 202, JSON.stringify(asked.body));
+    const { answer_id } = asked.body.data;
+    assert.equal((await api((await register('ChatIntip')).token)('GET', `/ai-analyst/answers/${answer_id}`)).status, 404);
+    const done = await answerOf(token, answer_id);
+    assert.deepEqual([done.status, done.body.data.status, done.body.data.message.answer], [200, 'done', 'Jawaban AI']);
+    assert.equal((await call('POST', '/ai-analyst/chat', { content: '' })).status, 400);
+
+    aiAnswer = '';
+    const failed = await ask(token, { content: 'Lagi' }).finally(() => (aiAnswer = 'Jawaban AI'));
+    assert.deepEqual([failed.status, failed.body.message], [503, 'AI tidak mengembalikan jawaban']);
+  });
+
+  it('AI yang limit atau gangguan dijelaskan tanpa pesan teknis penyedianya', async () => {
+    const { token } = await register('ChatLimit');
+    const cases = [
+      { status: 400, message: '[429]: You exceeded your current quota', expected: [429, 'ai_limit', 'Batas pemakaian AI sedang habis. Silakan coba beberapa saat lagi.'] },
+      { status: 503, message: 'overloaded', expected: [503, 'ai_unavailable', 'AI sedang tidak bisa dipakai. Silakan coba beberapa saat lagi.'] },
+      { status: 400, message: 'maximum context length', expected: [400, undefined, 'AI: maximum context length'] },
+    ];
+    try {
+      for (const { expected, ...failure } of cases) {
+        aiFailure = failure;
+        const { status, body } = await ask(token, { content: 'Omzet?' });
+        assert.deepEqual([status, body.code, body.message], expected);
+      }
+    } finally {
+      aiFailure = null;
+    }
+    assert.equal((await api(token)('GET', '/ai-analyst/chats')).body.meta.total, 0, 'yang gagal tidak masuk riwayat');
+  });
+
+  it('9Router bawaan hanya menjawab selama jatah coba, akun AI milik usaha tidak dihitung', async () => {
+    const { token } = await register('ChatJatah');
+    const tanya = () => ask(token, { content: 'Omzet?' });
+    try {
+      hasAIAccount = true;
+      assert.equal((await tanya()).status, 200);
+      hasAIAccount = false;
+      aiFailure = { status: 503, message: 'overloaded' };
+      assert.equal((await tanya()).status, 503);
+      aiFailure = null;
+      // jawaban akun sendiri dan yang gagal tidak mengurangi jatah
+      for (let i = 0; i < 20; i += 1) assert.equal((await tanya()).status, 200, `jatah ke-${i + 1}`);
+      assert.equal(lastChat.source, 'account-first');
+
+      const habis = await tanya();
+      assert.deepEqual([habis.status, habis.body.code, lastChat.source], [402, 'ai_trial_used', 'account-only']);
+      assert.match(habis.body.message, /Jatah coba AI gratis sudah habis/);
+
+      hasAIAccount = true;
+      assert.equal((await tanya()).status, 200, 'akun sendiri tetap bisa dipakai');
+    } finally {
+      aiFailure = null;
+      hasAIAccount = false;
+    }
+  });
+
+  it('melanjutkan obrolan dari server, dengan lampiran lama yang dikirim ulang', async () => {
+    const { token } = await register('Chat');
+    const files: [string, Buffer][] = [['nota.png', PNG], ['Daftar harga é.md', Buffer.from('# Kopi')]];
+    const first = await ask(token, { content: 'Baca ini' }, files);
+    assert.deepEqual([first.status, first.body.data?.message.answer], [200, 'Jawaban AI'], JSON.stringify(first.body));
+    assert.deepEqual(first.body.data.message.attachments, ['nota.png', 'Daftar harga é.md']);
+    const sent = [
+      { type: 'text', text: 'Baca ini' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } },
+      { type: 'file', file: { filename: 'Daftar harga é.md', file_data: `data:text/markdown;base64,${Buffer.from('# Kopi').toString('base64')}` } },
+    ];
+    assert.deepEqual(lastChat.messages[1].content, sent);
+
+    const { chat_id, message } = first.body.data;
+    const next = await ask(token, { chat_id, content: '', file_message_ids: [message.id, message.id, ''] }, [...files, ['stok.csv', Buffer.from('a,b')]]);
+    assert.equal(next.body.data.chat_id, chat_id);
+    const [, question, answer, last] = lastChat.messages;
+    assert.deepEqual([question.content, answer.content], [sent, 'Jawaban AI']);
+    assert.deepEqual([last.content[0].type, last.content[1].file.filename], ['text', 'stok.csv']);
+
+    // dibuka lagi nanti: isi lampirannya sudah tidak ada, AI hanya tahu namanya
+    await ask(token, { chat_id, content: 'Lanjut' });
+    assert.match(lastChat.messages[1].content, /^Baca ini\n\(Lampiran: nota.png, Daftar harga é.md\. Isinya/);
+    assert.equal(lastChat.messages.at(-1).content, 'Lanjut');
+  });
+
+  it('menyimpan riwayat milik user sendiri: daftar, cari, buka, hapus', async () => {
+    const { token } = await register('ChatRiwayat');
+    const call = api(token);
+    const orangLain = api((await register('ChatLain')).token);
+    const res = await fetch(`${URL}/api/ai-analyst/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ content: 'Halo' }),
+    });
+    const { chat_id } = (await answerOf(token, ((await res.json()) as any).data.answer_id)).body.data;
+    assert.equal(lastChat.messages[1].content, 'Halo');
+    await ask(token, { content: `Laporan 100% ${'panjang '.repeat(20)}` });
+    await ask(token, { chat_id, content: 'Lagi' });
+
+    const list = await call('GET', '/ai-analyst/chats');
+    assert.deepEqual([list.body.meta.total, list.body.data[0].title, list.body.data[1].title.length], [2, 'Halo', 60]);
+    assert.equal((await call('GET', `/ai-analyst/chats?search=${encodeURIComponent('100%')}`)).body.meta.total, 1);
+
+    const detail = (await call('GET', `/ai-analyst/chats/${chat_id}`)).body.data;
+    assert.deepEqual([detail.messages.map((m: any) => m.question), detail.has_more], [['Halo', 'Lagi'], false]);
+    const older = await call('GET', `/ai-analyst/chats/${chat_id}?before=${detail.messages[1].created_at}`);
+    assert.deepEqual(older.body.data.messages.map((m: any) => m.question), ['Halo']);
+
+    assert.equal((await orangLain('GET', '/ai-analyst/chats')).body.meta.total, 0);
+    assert.equal((await orangLain('GET', `/ai-analyst/chats/${chat_id}`)).status, 404);
+    assert.equal((await orangLain('DELETE', `/ai-analyst/chats/${chat_id}`)).status, 404);
+
+    assert.equal((await call('DELETE', `/ai-analyst/chats/${chat_id}`)).status, 200);
+    assert.equal((await call('GET', `/ai-analyst/chats/${chat_id}`)).status, 404);
+    assert.equal((await ask(token, { chat_id, content: 'Lagi' })).status, 404);
+    assert.equal((await call('GET', '/ai-analyst/chats')).body.meta.total, 1);
+  });
+
+  it('meringkas bagian lama obrolan panjang dan mengirimnya sebagai ingatan', async () => {
+    const { token } = await register('ChatPanjang');
+    aiAnswer = 'x'.repeat(14000);
+    let chat_id: string | undefined;
+    try {
+      for (const content of ['satu', 'dua', 'tiga']) {
+        chat_id = (await ask(token, { ...(chat_id && { chat_id }), content })).body.data.chat_id;
+      }
+    } finally {
+      aiAnswer = 'Jawaban AI';
+    }
+    for (let i = 0; i < 50 && !chats.some(isSummary); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    const summary = chats.find(isSummary);
+    assert.equal(summary.tool_choice, 'none');
+    assert.match(summary.messages[1].content, /User: satu[\s\S]*User: dua/);
+    assert.doesNotMatch(summary.messages[1].content, /User: tiga/);
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await ask(token, { chat_id: chat_id!, content: 'empat' });
+    const [system, ...rest] = lastChat.messages;
+    assert.match(system.content, /RINGKASAN$/);
+    assert.deepEqual(rest.filter((m: any) => m.role === 'user').map((m: any) => m.content), ['tiga', 'empat']);
+    assert.equal((await api(token)('GET', `/ai-analyst/chats/${chat_id}`)).body.data.messages.length, 4);
+  });
+
+  it('memisahkan file yang ditulis AI dari jawabannya dan mengubahnya menjadi file asli', async () => {
+    const { token } = await register('ChatFile');
+    const content = '# Pengeluaran\n\n| Supplier | Total |\n|---|---|\n| Sumber | Rp 1.250.000 |';
+    aiAnswer = `Ini laporannya.\n<file name="laporan.xlsx">\n${content}\n</file>`;
+    const res = await ask(token, { content: 'Buatkan laporan excel' }).finally(() => (aiAnswer = 'Jawaban AI'));
+    const { answer, files } = res.body.data.message;
+    assert.deepEqual({ answer, files }, { answer: 'Ini laporannya.', files: [{ name: 'laporan.xlsx', content }] });
+
+    const download = (name: string, text: string, auth = token) =>
+      fetch(`${URL}/api/ai-analyst/files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth}` },
+        body: JSON.stringify({ name, content: text }),
+      });
+    // byte pertama tiap format: PDF, lalu zip untuk Word dan Excel
+    for (const [name, type, start] of [
+      ['laporan.pdf', 'application/pdf', '%PDF'],
+      ['laporan.docx', 'wordprocessingml', 'PK'],
+      ['laporan.xlsx', 'spreadsheetml', 'PK'],
+      ['laporan.csv', 'text/csv', '\uFEFF"Supplier","Total"\r\n"Sumber","1250000"'],
+      ['laporan.md', 'text/markdown', '# Pengeluaran'],
+    ]) {
+      const file = await download(name, content);
+      assert.equal(file.status, 200, name);
+      assert.ok(file.headers.get('content-type')!.includes(type), name);
+      assert.ok(file.headers.get('content-disposition')!.includes(name), name);
+      assert.ok(Buffer.from(await file.arrayBuffer()).subarray(0, Buffer.byteLength(start)).equals(Buffer.from(start)), name);
+    }
+    assert.equal((await download('laporan.pdf', ' ')).status, 400);
+    assert.equal((await download('laporan.pdf', content, 'salah')).status, 401);
+  });
+
+  it('menolak file yang tidak didukung, foto palsu, file terlalu besar, dan jumlah yang tidak cocok', async () => {
+    const { token } = await register('ChatTolak');
+    const one = { content: 'Baca' };
+    const rejected: [Record<string, unknown>, [string, Buffer][], RegExp][] = [
+      [one, [['program.exe', PNG]], /tidak didukung/],
+      [one, [['lama.xls', PNG]], /xlsx/],
+      [one, [['foto.png', Buffer.from('bukan foto')]], /bukan foto/],
+      [one, [['besar.pdf', Buffer.alloc(10 * 1024 * 1024 + 1)]], /maksimal 10 MB/],
+      [{ ...one, file_message_ids: [''] }, [], /tidak lengkap/],
+      [{ content: ' ' }, [], /kosong/],
+      [{ content: 'x'.repeat(12001) }, [], /Maksimal 12000/],
+    ];
+    for (const [input, files, message] of rejected) {
+      const res = await ask(token, input, files);
+      assert.equal(res.status, 400);
+      assert.match(res.body.errors[0].message, message);
+    }
+  });
+});
+
+describe('AI Connect', () => {
+  it('menyimpan dan mengganti API key ChatGPT lewat middleware, tanpa mengirimnya balik', async () => {
+    const { token } = await register('KunciAI');
+    const save = (body: object) => api(token)('PUT', '/ai-connector/api-key', body);
+    const provider_id = 'chatgpt';
+
+    for (const [body, field] of [[{ api_key: 'sk-a' }, 'provider_id'], [{ provider_id }, 'api_key'], [{ provider_id, api_key: 'x'.repeat(1001) }, 'api_key']] as const) {
+      const res = await save(body);
+      assert.deepEqual([res.status, res.body.errors[0].field], [400, field]);
+    }
+    const rejected = await save({ provider_id, api_key: 'sk-salah' });
+    assert.deepEqual([rejected.status, rejected.body.message], [400, 'API key ditolak ChatGPT']);
+
+    aiAccountCalls.length = 0;
+    const saved = await save({ provider_id, api_key: ' sk-satu ' });
+    assert.equal(saved.status, 200);
+    assert.doesNotMatch(JSON.stringify(saved.body), /sk-satu/);
+    await save({ provider_id, api_key: 'sk-dua' });
+    assert.deepEqual(aiAccountCalls, [
+      { method: 'POST', url: '/api/ai/accounts', body: { provider_id, name: 'API key', api_key: 'sk-satu' } },
+      { method: 'PATCH', url: '/api/ai/accounts/akun-1', body: { api_key: 'sk-dua', enabled: true } },
+    ]);
+  });
+});
+
+describe('Luma MCP', () => {
+  const MCP_URL = 'https://api.luma.test/mcp';
+  const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+  const toolsList = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+
+  const callMcp = (headers: Record<string, string>) =>
+    fetch(`${URL}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(toolsList) });
+  const withKeyHeader = (key: string) => fetch(`${URL}/api/products`, { headers: { 'X-Api-Key': key } });
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const userIdOf = (token: string): string => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()).user_id;
+  const contextOf = () => JSON.parse(Buffer.from((lastMcpRequest!.headers['x-luma-context'] as string).split('.')[1]!, 'base64url').toString());
+
+  const registerClient = async (redirect_uris: string[], client_name = 'Claude') => {
+    const res = await post('/oauth/register', { client_name, redirect_uris });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const token = async (params: Record<string, string>) => {
+    const res = await fetch(`${URL}/oauth/token`, { method: 'POST', body: new URLSearchParams(params) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  // dari klik Connect di aplikasi AI sampai halaman Izinkan terbuka
+  const askPermission = async (client_id: string, redirect_uri: string, extra: Record<string, string> = {}) => {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const query = new URLSearchParams({
+      client_id, redirect_uri, response_type: 'code', state: 'st&1', resource: MCP_URL,
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', ...extra,
+    });
+    const res = await fetch(`${URL}/oauth/authorize?${query}`, { redirect: 'manual' });
+    const location = res.headers.get('location');
+    return { status: res.status, location, request: location ? new globalThis.URL(location).searchParams.get('request')! : '', verifier };
+  };
+
+  it('key mengenali Owner tanpa membocorkan key backend, dan langsung mati saat diputuskan', async () => {
+    const { token: jwt, account } = await register('McpKey');
+    const call = api(jwt);
+    assert.equal((await call('POST', '/mcp-connections', { name: ' ' })).status, 400);
+    const created = (await call('POST', '/mcp-connections', { name: 'Laptop' })).body.data;
+    assert.match(created.key, /^luma_[\w-]{43}$/);
+
+    const list = await call('GET', '/mcp-connections');
+    assert.equal(list.body.data.url, MCP_URL);
+    assert.equal(list.body.data.connections[0].key_prefix, created.key.slice(0, 12));
+    assert.ok(!JSON.stringify(list.body).includes(created.key));
+    assert.ok(!JSON.stringify(list.body).includes('secret_hash'));
+
+    // header yang mengaku usaha lain tidak ikut diteruskan
+    const res = await callMcp({ 'X-Api-Key': created.key, 'X-Luma-Context': 'palsu', 'X-Owner-Id': 'orang-lain', 'Mcp-Protocol-Version': '2025-11-25' });
+    assert.equal(res.status, 200);
+    // tool backend menyusul tool luma-mcp
+    assert.deepEqual(((await res.json()) as any).result.tools.map(({ name }: any) => name), ['luma_api_endpoints', 'luma_api_read']);
+    assert.deepEqual(lastMcpRequest!.body, toolsList);
+    assert.equal(lastMcpRequest!.headers['x-api-key'], aiEnv.LUMA_MCP_API_KEY);
+    assert.equal(lastMcpRequest!.headers['x-owner-id'], undefined);
+    assert.equal(lastMcpRequest!.headers['mcp-protocol-version'], '2025-11-25');
+    const { owner_id, env, email } = contextOf();
+    assert.deepEqual({ owner_id, env, email }, { owner_id: userIdOf(jwt), env: 'dev', email: account.email });
+    assert.ok((await call('GET', '/mcp-connections')).body.data.connections[0].last_used_at);
+    assert.equal((await callMcp(bearer(created.key))).status, 200);
+
+    // key backend yang salah bukan salah user
+    lumaMcpStatus = 401;
+    assert.equal((await callMcp({ 'X-Api-Key': created.key }).finally(() => (lumaMcpStatus = 200))).status, 502);
+
+    const lain = api((await register('McpLain')).token);
+    assert.equal((await lain('GET', '/mcp-connections')).body.data.connections.length, 0);
+    assert.equal((await lain('DELETE', `/mcp-connections/${created.id}`)).status, 404);
+    assert.equal((await call('DELETE', `/mcp-connections/${created.id}`)).status, 200);
+    assert.equal((await callMcp({ 'X-Api-Key': created.key })).status, 401);
+  });
+
+  it('tanpa login memberi petunjuk halaman login, dan token Luma biasa tidak laku', async () => {
+    const { token: jwt } = await register('McpTanpa');
+    for (const headers of [{}, bearer(jwt), { 'X-Api-Key': 'luma_salah' }]) {
+      const res = await callMcp(headers as Record<string, string>);
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get('www-authenticate'), 'Bearer resource_metadata="https://api.luma.test/.well-known/oauth-protected-resource/mcp"');
+    }
+    const resource = (await (await fetch(`${URL}/.well-known/oauth-protected-resource/mcp`)).json()) as any;
+    assert.equal(resource.resource, MCP_URL);
+    const server = (await (await fetch(`${URL}/.well-known/oauth-authorization-server`)).json()) as any;
+    assert.equal(resource.authorization_servers[0], server.issuer);
+    assert.deepEqual(server.code_challenge_methods_supported, ['S256']);
+  });
+
+  it('login Luma: Izinkan, tukar kode sekali pakai, perbarui token, lalu putuskan', async () => {
+    const { token: jwt, account } = await register('McpLogin');
+    const call = api(jwt);
+    const { client_id } = (await registerClient([CALLBACK])).body;
+    const { status, location, request, verifier } = await askPermission(client_id, CALLBACK);
+    assert.equal(status, 302);
+    assert.ok(location!.startsWith('https://app.luma.test/hubungkan-ai?request='));
+    const asked = await call('GET', `/mcp-connections/authorization?request=${request}`);
+    const { modules, ...app } = asked.body.data;
+    assert.ok(modules.some((row: any) => row.key === 'marketing' && row.writable));
+    assert.deepEqual(app, { client_name: 'Claude', redirect_host: 'claude.ai', is_local: false, account_email: account.email });
+
+    const denied = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: false })).body.data.redirect_url);
+    assert.equal(denied.searchParams.get('error'), 'access_denied');
+    assert.equal((await call('GET', '/mcp-connections')).body.data.connections.length, 0);
+
+    const back = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: true, modules: { promos: 'write' } })).body.data.redirect_url);
+    assert.equal(`${back.origin}${back.pathname}`, CALLBACK);
+    assert.equal(back.searchParams.get('state'), 'st&1');
+    const code = back.searchParams.get('code')!;
+    assert.equal((await callMcp(bearer(code))).status, 401);
+
+    const exchange = { grant_type: 'authorization_code', code, client_id, redirect_uri: CALLBACK, code_verifier: verifier };
+    assert.equal((await token({ ...exchange, code_verifier: 'salah' })).body.error, 'invalid_grant');
+    const both = await Promise.all([token(exchange), token(exchange)]);
+    assert.deepEqual(both.map((res) => res.status).sort(), [200, 400]);
+    const first = both.find((res) => res.status === 200)!.body;
+    assert.equal((await callMcp(bearer(first.access_token))).status, 200);
+    assert.equal(contextOf().owner_id, userIdOf(jwt));
+    assert.equal((await callMcp(bearer(first.refresh_token))).status, 401);
+    // token untuk AI hanya laku di /mcp
+    assert.equal((await api(first.access_token)('GET', '/products')).status, 401);
+
+    const refreshWith = (refresh_token: string, id = client_id) => token({ grant_type: 'refresh_token', refresh_token, client_id: id });
+    assert.equal((await refreshWith(first.refresh_token, (await registerClient([CALLBACK])).body.client_id)).body.error, 'invalid_grant');
+    const second = await refreshWith(first.refresh_token);
+    assert.equal(second.status, 200);
+    assert.equal((await refreshWith(first.refresh_token)).body.error, 'invalid_grant');
+
+    const [connection] = (await call('GET', '/mcp-connections')).body.data.connections;
+    assert.deepEqual([connection.name, connection.type, connection.modules.promos, connection.modules.products], ['Claude', 'login', 'write', 'read']);
+    await call('DELETE', `/mcp-connections/${connection.id}`);
+    assert.equal((await callMcp(bearer(second.body.access_token))).status, 401);
+    assert.equal((await refreshWith(second.body.refresh_token)).body.error, 'invalid_grant');
+  });
+
+  describe('AI memakai API Luma', () => {
+    const rpc = async (key: string, method: string, params?: object) => {
+      const res = await fetch(`${URL}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }),
+      });
+      return ((await res.json()) as any).result;
+    };
+    const tool = async (key: string, name: string, args: object = {}) => {
+      const result = await rpc(key, 'tools/call', { name, arguments: args });
+      const [first] = result.content;
+      return { isError: Boolean(result.isError), content: result.content, data: first.type === 'text' ? JSON.parse(first.text.startsWith('[') || first.text.startsWith('{') ? first.text : JSON.stringify(first.text)) : null };
+    };
+    const toolNames = async (key: string) => (await rpc(key, 'tools/list')).tools.map(({ name }: any) => name);
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350"><rect width="1080" height="1350" fill="#4752e3"/><text x="90" y="300" font-family="Inter" font-weight="800" font-size="90" fill="#fff">Halo</text></svg>';
+
+    it('bawaannya hanya membaca; izin ubah berlaku per data dan langsung', async () => {
+      const call = api((await register('McpIzin')).token);
+      const { id, key, modules } = (await call('POST', '/mcp-connections', { name: 'Claude' })).body.data;
+      assert.deepEqual([modules.products, modules.marketing], ['read', 'read']);
+      assert.deepEqual(await toolNames(key), ['luma_api_endpoints', 'luma_api_read']);
+
+      const kategori = { method: 'POST', path: '/flex-params', body: { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' } };
+      assert.equal((await tool(key, 'luma_api_write', kategori)).isError, true);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/access`, { modules: { employees: 'write' } })).status, 400);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/access`, { modules: { master: 'write' } })).status, 200);
+      assert.ok((await toolNames(key)).includes('luma_api_write'));
+      assert.ok(!(await toolNames(key)).includes('luma_post_images'));
+
+      const dibuat = await tool(key, 'luma_api_write', kategori);
+      assert.equal(dibuat.isError, false, JSON.stringify(dibuat.data));
+      assert.equal(dibuat.data.data.created_by, 'AI: Claude');
+      const dibaca = await tool(key, 'luma_api_read', { path: '/flex-params/type/CATEGORY_OWNER', query: { limit: 5 } });
+      assert.deepEqual(dibaca.data.data.map((row: any) => row.value_param), ['Minuman']);
+      const produk = await tool(key, 'luma_api_write', { method: 'POST', path: '/products', body: {} });
+      assert.match(produk.data.message, /hanya boleh membaca Produk/);
+      const izin = (await tool(key, 'luma_api_endpoints')).data;
+      assert.equal(izin.find((row: any) => row.module === 'master').access, 'write');
+      assert.ok(izin.find((row: any) => row.module === 'products').endpoints.every((line: string) => line.startsWith('GET ')));
+
+      const lain = api((await register('McpIzinLain')).token);
+      assert.equal((await lain('PUT', `/mcp-connections/${id}/access`, { modules: { master: 'write' } })).status, 404);
+      // key MCP sendiri tetap tidak laku di /api
+      assert.equal((await withKeyHeader(key)).status, 401);
+    });
+
+    it('tidak bisa membuka alamat di luar daftar', async () => {
+      const call = api((await register('McpTutup')).token);
+      const { key } = (await call('POST', '/mcp-connections', { name: 'Claude', modules: { products: 'write' } })).body.data;
+      for (const path of ['/users/profile', '/api-keys', '/products/../payment-gateway', 'http://jahat.test/', '//jahat.test/products', '']) {
+        assert.equal((await tool(key, 'luma_api_read', { path })).isError, true, path);
+      }
+      assert.equal((await tool(key, 'luma_api_read', { path: '/api/products?limit=1' })).isError, false);
+    });
+
+    it('menggambar SVG dan menjadwalkannya sebagai slide', async () => {
+      const { token: jwt } = await register('McpGambar');
+      const call = api(jwt);
+      const { key } = (await call('POST', '/mcp-connections', { name: 'Claude', modules: { marketing: 'write' } })).body.data;
+      const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Instagram');
+      const akun = (await call('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+
+      const preview = await tool(key, 'luma_preview_images', { svgs: [SVG], placement: 'feed' });
+      assert.deepEqual([preview.content[0].type, preview.content[0].mimeType], ['image', 'image/jpeg']);
+      const luar = SVG.replace('</svg>', '<image href="https://jahat.test/a.png" width="10" height="10"/></svg>');
+      assert.match(JSON.stringify((await tool(key, 'luma_preview_images', { svgs: [luar], placement: 'feed' })).data), /bukan file di Luma/);
+
+      const post = { svgs: [SVG, SVG], placement: 'feed', account_ids: [akun.id], caption: 'Halo' };
+      assert.match(JSON.stringify((await tool(key, 'luma_post_images', post)).data), /Waktu tayang wajib/);
+      const publish_at = new Date(Date.now() + 864e5).toISOString();
+      const hasil = await tool(key, 'luma_post_images', { ...post, publish_at });
+      assert.equal(hasil.isError, false, JSON.stringify(hasil.data));
+      const [konten] = hasil.data.data;
+      assert.deepEqual([konten.media_type, konten.slides.length, konten.caption, konten.created_by], ['carousel', 2, 'Halo', 'AI: Claude']);
+    });
+
+    it('membuat konten yang diminta Luma: dipanggil, mengirim hasil, dan diambil alih bila gagal', async () => {
+      const call = api((await register('McpPembuat')).token);
+      const { id, key } = (await call('POST', '/mcp-connections', { name: 'Claude' })).body.data;
+      const callback = { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_01Tes/fire', token: 'token-rahasia' };
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, { ...callback, url: 'https://jahat.test/trig_01Tes/fire' })).status, 400);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, callback)).status, 200);
+      assert.deepEqual((await call('GET', '/marketing-contents/makers')).body.data, []);
+      await call('PUT', `/mcp-connections/${id}/access`, { modules: { marketing: 'write' } });
+      assert.deepEqual((await call('GET', '/marketing-contents/makers')).body.data, [{ id, name: 'Claude', has_callback: true }]);
+      const list = await call('GET', '/mcp-connections');
+      assert.equal(list.body.data.connections[0].has_callback, true);
+      assert.ok(!JSON.stringify(list.body).includes('callback_token'));
+
+      for (const format of ['1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+      const brief = (await call('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'], notes: 'Bahasa santai' })).body.data;
+      const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Instagram');
+      const akun = (await call('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+      const isi = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi P', mcp_connection_id: id, publish_at: new Date(Date.now() + 864e5).toISOString() };
+      const buat = async (body: object) => {
+        const res = await call('POST', '/marketing-contents/generate', { ...isi, ...body });
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+        return res.body.data[0];
+      };
+      const konten = async (contentId: string) => (await call('GET', `/marketing-contents/${contentId}`)).body.data;
+      const kerja = async () => {
+        await query("UPDATE marketing_contents SET updated_at = now() - interval '1 minute' WHERE status = 'queued' AND mcp_connection_id = :id", { id });
+        await runServices("await require('./dist/worker/marketing-contents/maker-worker').marketingContentMakerWorker.run();");
+      };
+      assert.equal((await call('POST', '/marketing-contents/generate', { ...isi, media_type: 'video' })).status, 400);
+
+      const slide = await buat({ media_type: 'carousel', slide_count: 3 });
+      const cerita = await buat({ media_type: 'story', prompt: 'Buka lebih pagi' });
+      assert.deepEqual([slide.status, slide.maker.name], ['queued', 'Claude']);
+      await kerja();
+      const calls = () => claudeCalls.filter(({ url }) => url === '/v1/claude_code/routines/trig_01Tes/fire');
+      assert.equal(calls().length, 1, JSON.stringify(calls()));
+      assert.equal(calls()[0]!.authorization, 'Bearer token-rahasia');
+      assert.match(calls()[0]!.text, /2 konten/);
+      await kerja();
+      assert.equal(calls().length, 1, JSON.stringify(calls()));
+
+      const [permintaan] = (await tool(key, 'luma_content_requests')).data;
+      assert.deepEqual([permintaan.brief.brand_name, permintaan.brief.notes], ['Luma', 'Bahasa santai']);
+      assert.deepEqual(permintaan.contents.map((row: any) => [row.media_type, row.images, row.topic]).sort(), [['carousel', 3, null], ['story', 1, 'Buka lebih pagi']]);
+
+      const kirim = (args: object) => tool(key, 'luma_submit_content', { content_id: slide.id, svgs: [SVG, SVG, SVG], caption: 'Halo #luma', topic: 'Catat stok', ...args });
+      assert.match(JSON.stringify((await kirim({ svgs: [SVG] })).data), /butuh 3 gambar/);
+      assert.match(JSON.stringify((await kirim({ caption: '' })).data), /Caption wajib/);
+      assert.match(JSON.stringify((await kirim({ topic: '' })).data), /topik/);
+      const lain = (await api((await register('McpPembuatLain')).token)('POST', '/mcp-connections', { name: 'X', modules: { marketing: 'write' } })).body.data;
+      assert.equal((await tool(lain.key, 'luma_submit_content', { content_id: slide.id, svgs: [SVG, SVG, SVG], caption: 'x', topic: 'x' })).isError, true);
+      assert.equal((await kirim({})).isError, false);
+      assert.equal((await kirim({})).isError, true);
+      const jadi = await konten(slide.id);
+      assert.deepEqual([jadi.status, jadi.slides.length, jadi.caption, jadi.prompt, jadi.image_model], ['draft', 3, 'Halo #luma', 'Catat stok', 'AI: Claude']);
+      assert.ok(jadi.result_url && jadi.slides.every((row: any) => row.url));
+
+      // dipanggil tetapi diam: AI Luma mengambil alih, dan sebabnya terlihat Owner
+      await query("UPDATE marketing_contents SET mcp_called_at = now() - interval '3 hours' WHERE id = :id", { id: cerita.id });
+      await kerja();
+      const alih = await konten(cerita.id);
+      assert.equal(alih.mcp_connection_id, null);
+      assert.match((await call('GET', '/mcp-connections')).body.data.connections[0].callback_error, /tidak mengirim hasil/);
+
+      claudeStatus = 401;
+      const ditolak = await buat({ prompt: 'Token salah' });
+      await kerja();
+      claudeStatus = 200;
+      assert.equal((await konten(ditolak.id)).mcp_connection_id, null);
+      assert.match((await call('GET', '/mcp-connections')).body.data.connections[0].callback_error, /Token panggilan ditolak/);
+
+      // tanpa alamat panggilan: menunggu disuruh Owner lewat chat
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, { url: null })).status, 200);
+      const tunggu = await buat({ prompt: 'Dikerjakan manual' });
+      const sebelum = claudeCalls.length;
+      await kerja();
+      await query("UPDATE marketing_contents SET mcp_called_at = now() - interval '3 hours' WHERE id = :id", { id: tunggu.id });
+      await kerja();
+      assert.equal(claudeCalls.length, sebelum);
+      assert.equal((await konten(tunggu.id)).mcp_connection_id, id);
+    });
+
+    it('menawarkan perintah /agent-luma-konten hanya kepada AI yang boleh membuat konten', async () => {
+      const call = api((await register('McpPerintah')).token);
+      const connect = async (modules?: object) => (await call('POST', '/mcp-connections', { name: 'Claude', modules })).body.data.key as string;
+      const baca = await connect();
+      assert.deepEqual((await rpc(baca, 'prompts/list')).prompts, []);
+      const key = await connect({ marketing: 'write' });
+      assert.deepEqual((await rpc(key, 'prompts/list')).prompts.map(({ name }: any) => name), ['agent-luma-konten']);
+      assert.match((await rpc(key, 'prompts/get', { name: 'agent-luma-konten' })).messages[0].content.text, /luma_content_requests/);
+    });
+  });
+
+  it('menolak alamat kembali yang berbahaya, dan membolehkan port lokal yang berubah', async () => {
+    for (const uri of ['http://jahat.test/cb', 'javascript:alert(1)', 'https://a.test/#x', 'bukan alamat']) {
+      assert.equal((await registerClient([uri])).body.error, 'invalid_redirect_uri', uri);
+    }
+    const { client_id } = (await registerClient(['http://localhost:1234/callback', CALLBACK], 'Claude Code')).body;
+    assert.equal((await askPermission(client_id, 'http://localhost:5678/callback')).status, 302);
+    for (const uri of ['http://localhost:5678/lain', 'https://claude.ai/lain', 'https://jahat.test/cb']) {
+      assert.equal((await askPermission(client_id, uri)).status, 400, uri);
+    }
+    assert.equal((await askPermission(client_id, CALLBACK, { code_challenge_method: 'plain' })).status, 400);
+    assert.equal((await askPermission(client_id, CALLBACK, { resource: 'https://lain.test/mcp' })).status, 400);
+    assert.equal((await askPermission('palsu', CALLBACK)).status, 400);
+  });
+});
+
+describe('data tiap usaha terpisah', () => {
+  it('master bersama hanya dibaca, data usaha lain tidak terlihat dan tidak bisa diubah', async () => {
+    const a = api((await register('PisahA')).token);
+    const b = api((await register('PisahB')).token);
+    for (const route of ['/api/companies', '/api/flex-params', '/api/flex-params/type/UNIT']) {
+      assert.equal((await fetch(`${URL}${route}`)).status, 401, route);
+    }
+
+    const company = (await a('GET', '/companies')).body.data;
+    assert.equal(company.length, 1);
+    assert.equal((await b('GET', `/companies/${company[0].id}`)).status, 404);
+    assert.equal((await b('GET', `/companies?filter=${encodeURIComponent(JSON.stringify([{ key: 'id', operator: 'equal', value: company[0].id }]))}`)).body.data.length, 0);
+
+    const kategori = (await a('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Rahasia' })).body.data;
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'owner_id', operator: 'equal', value: kategori.owner_id }]));
+    assert.equal((await a('GET', `/flex-params?filter=${filter}`)).body.data.length, 1);
+    assert.equal((await b('GET', `/flex-params?filter=${filter}`)).body.data.length, 0);
+    assert.equal((await b('GET', '/flex-params/type/CATEGORY_OWNER')).body.data.length, 0);
+    for (const [method, body] of [['GET'], ['PUT', { value_param: 'x' }], ['DELETE']] as const) {
+      assert.equal((await b(method, `/flex-params/${kategori.id}`, body)).status, 404, method);
+    }
+    const konten = await a('POST', '/marketing-content-categories', { name: 'Gaya A', value_param: 'Gaya A', description: 'Santai' });
+    assert.equal(konten.status, 201, JSON.stringify(konten.body));
+    const jumlahMilikA = async (call: typeof a) =>
+      (await call('GET', '/flex-params/type/CONTENT_CATEGORIES?limit=100')).body.data.filter((row: any) => row.owner_id === kategori.owner_id).length;
+    assert.deepEqual([await jumlahMilikA(a), await jumlahMilikA(b)], [1, 0]);
+    assert.ok((await b('GET', '/flex-params/type/UNIT')).body.data.length > 0);
+    assert.equal((await a('POST', '/flex-params', { type_param: 'MENU_APP_LUMA', value_param: 'x' })).status, 403);
+    assert.equal((await a('PUT', `/flex-params/${kategori.id}`, { type_param: 'MENU_APP_LUMA' })).status, 403);
+  });
+
+  it('dokumen hanya bisa dibuka usaha yang mengunggahnya', async () => {
+    const { token } = await register('DokA');
+    const form = new FormData();
+    form.append('file', new Blob(['isi'], { type: 'image/png' }), 'nota.png');
+    const uploaded = await fetch(`${URL}/api/documents/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+    const { id } = ((await uploaded.json()) as any).data;
+
+    const lain = api((await register('DokB')).token);
+    assert.equal((await lain('GET', `/documents/${id}`)).status, 404);
+    assert.equal((await lain('PUT', `/documents/${id}`, { ref_type: 'x' })).status, 404);
+    assert.equal((await lain('PUT', '/documents/bulk-update', { ids: [id], ref_type: 'x' })).status, 404);
+    assert.equal((await lain('DELETE', `/documents/${id}`)).status, 404);
+    const company_id = (await lain('GET', '/cabangs')).body.data[0].id;
+    const belanja = { company_id, purchase_date: '2026-12-23', attachment_id: id, items: [{ item_name: 'Beras', quantity: 1, unit: 'kg', unit_price: 1000 }] };
+    assert.equal((await lain('POST', '/purchases', belanja)).status, 404);
+    assert.equal((await api(token)('GET', `/documents/${id}`)).status, 200);
+  });
+});
+
+describe('API integrasi', () => {
+  const withKey = (key: string) => async (method: string, route: string, body?: unknown) => {
+    const res = await fetch(`${URL}/api${route}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, headers: res.headers, body: (await res.json()) as any };
+  };
+  const setup = async (name: string) => {
+    const { token } = await register(name);
+    const owner = api(token);
+    const createKey = async (modules: object, extra: object = {}) => {
+      const res = await owner('POST', '/api-keys', { name: 'Toko Online', modules, ...extra });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data as { id: string; key: string; key_prefix: string; expires_at: string | null };
+    };
+    return { owner, createKey };
+  };
+  const ALL = {
+    products: 'write', master: 'write', promos: 'write', transactions: 'write', payment_methods: 'read',
+    inventory: 'write', purchases: 'write', branches: 'read', employees: 'read', marketing: 'write',
+  };
+
+  it('key membuka data sesuai izinnya, dan langsung mati saat dicabut', async () => {
+    const { owner, createKey } = await setup('ApiIzin');
+    const created = await createKey({ products: 'read', master: 'write' });
+    assert.match(created.key, /^luma_api_[\w-]{43}$/);
+    assert.equal(created.expires_at, null);
+    const luar = withKey(created.key);
+
+    const kategori = await luar('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' });
+    assert.equal(kategori.status, 201, JSON.stringify(kategori.body));
+    assert.equal(kategori.body.data.created_by, 'API: Toko Online');
+    assert.equal((await luar('POST', '/flex-params', { type_param: 'ROLE_OWNER', value_param: 'Bos' })).status, 403);
+
+    const produk = { name: 'Es Teh', category: 'Minuman', category_id: kategori.body.data.id, unit: 'gelas', cost_price: 1, sell_price: 5000, stock: 9 };
+    assert.equal((await owner('POST', '/products', produk)).status, 201);
+    assert.deepEqual((await luar('GET', '/products')).body.data.map((row: any) => row.name), ['Es Teh']);
+    assert.match((await luar('POST', '/products', produk)).body.message, /hanya boleh membaca Produk/);
+    assert.match((await luar('GET', '/transactions')).body.message, /tidak punya izin membuka Transaksi/);
+
+    const list = await owner('GET', '/api-keys');
+    assert.ok(list.body.data.keys[0].last_used_at);
+    assert.ok(!JSON.stringify(list.body).includes(created.key));
+    assert.ok(!JSON.stringify(list.body).includes('secret_hash'));
+
+    const lain = await setup('ApiLain');
+    assert.equal((await lain.owner('GET', '/api-keys')).body.data.keys.length, 0);
+    assert.equal((await lain.owner('DELETE', `/api-keys/${created.id}`)).status, 404);
+    assert.equal((await withKey((await lain.createKey(ALL)).key)('GET', '/products')).body.data.length, 0);
+
+    assert.equal((await owner('DELETE', `/api-keys/${created.id}`)).status, 200);
+    assert.equal((await luar('GET', '/products')).status, 401);
+  });
+
+  it('key dengan semua izin tetap tidak bisa membuka akun, role, kunci, dan pengaturan', async () => {
+    const { createKey } = await setup('ApiTutup');
+    const luar = withKey((await createKey(ALL)).key);
+    for (const route of [
+      '/products', '/flex-params/type/UNIT', '/promos', '/transactions', '/payment-methods', '/inventories/batches', '/purchases',
+      '/cabangs', '/cabangs/today-totals', '/dashboard', '/karyawan', '/marketing-briefs', '/marketing-contents', '/marketing-schedules',
+      '/marketing-social-accounts',
+    ]) {
+      const res = await luar('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+    }
+    assert.equal((await luar('GET', '/cabangs')).body.data.length, 1);
+    for (const route of [
+      '/users/profile', '/api-keys', '/mcp-connections', '/payment-gateway', '/role-menu-permissions', '/ai-connector', '/ai-analyst/chats',
+      '/companies', '/notifications', '/feedbacks', '/documents/00000000-0000-4000-8000-000000000000', `/marketing-social-accounts/oauth/x/start`,
+    ]) {
+      assert.equal((await luar('GET', route)).status, 403, route);
+    }
+    for (const route of ['/karyawan', '/cabangs', '/payment-methods', '/marketing-social-accounts', '/api-keys', '/documents/upload']) {
+      assert.equal((await luar('POST', route, {})).status, 403, route);
+    }
+  });
+
+  it('key hanya membuka cabang yang dipilih', async () => {
+    const { owner, createKey } = await setup('ApiCabang');
+    const pusat = (await owner('GET', '/cabangs')).body.data[0].id;
+    const b = (await owner('POST', '/cabangs', { company_name: 'B', address: 'Jl. B', phone: '081', open_time: '08:00', close_time: '20:00' })).body.data.id;
+    const produk = async (company_id: string) => {
+      const category_id = (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id })).body.data.id;
+      const res = await owner('POST', '/products', { name: 'Nasi', category: 'Makanan', category_id, unit: 'porsi', cost_price: 1, sell_price: 2, stock: 1, company_id });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.id as string;
+    };
+    const [diPusat, diB] = [await produk(pusat), await produk(b)];
+
+    const luar = withKey((await createKey(ALL, { branch_ids: [b] })).key);
+    assert.deepEqual((await luar('GET', '/cabangs')).body.data.map((row: any) => row.id), [b]);
+    assert.deepEqual((await luar('GET', '/products')).body.data.map((row: any) => row.id), [diB]);
+    assert.equal((await luar('GET', '/flex-params/type/CATEGORY_OWNER')).body.data.length, 1);
+    assert.equal((await luar('GET', `/products/${diPusat}`)).status, 404);
+    assert.equal((await luar('DELETE', `/products/${diPusat}`)).status, 404);
+  });
+
+  it('key MCP dan key API tidak bisa ditukar, dan daftarnya terpisah', async () => {
+    const { owner, createKey } = await setup('ApiTukar');
+    const mcp = (await owner('POST', '/mcp-connections', { name: 'Laptop' })).body.data;
+    const integrasi = await createKey({ products: 'read' });
+    assert.equal((await withKey(mcp.key)('GET', '/products')).status, 401);
+    const asMcp = await fetch(`${URL}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Key': integrasi.key }, body: '{}' });
+    assert.equal(asMcp.status, 401);
+    assert.deepEqual((await owner('GET', '/mcp-connections')).body.data.connections.map((row: any) => row.id), [mcp.id]);
+    assert.deepEqual((await owner('GET', '/api-keys')).body.data.keys.map((row: any) => row.id), [integrasi.id]);
+    assert.equal((await owner('DELETE', `/mcp-connections/${integrasi.id}`)).status, 404);
+    assert.equal((await owner('DELETE', `/api-keys/${mcp.id}`)).status, 404);
+  });
+
+  it('isian yang salah ditolak, key kedaluwarsa tidak berlaku, dan permintaan dibatasi', async () => {
+    const { owner, createKey } = await setup('ApiBatas');
+    const lain = (await api((await register('ApiBatasLain')).token)('GET', '/cabangs')).body.data[0].id;
+    for (const input of [
+      { modules: {} }, { modules: { users: 'read' } }, { modules: { toString: 'read' } }, { modules: { products: 'admin' } }, { modules: { employees: 'write' } },
+      { modules: { products: 'read' }, branch_ids: [] }, { modules: { products: 'read' }, branch_ids: [lain] },
+      { modules: { products: 'read' }, expires_in_days: 0 }, { modules: { products: 'read' }, name: ' ' },
+    ]) {
+      assert.equal((await owner('POST', '/api-keys', { name: 'x', ...input })).status, 400, JSON.stringify(input));
+    }
+
+    const lama = await createKey({ products: 'read' }, { expires_in_days: 30 });
+    const db = openDatabase();
+    await db.query(`UPDATE mcp_connections SET expires_at = now() - interval '1 minute' WHERE id = :id`, { replacements: { id: lama.id } });
+    await db.close();
+    assert.equal((await withKey(lama.key)('GET', '/products')).status, 401);
+    // tetap terlihat, supaya Owner tahu kenapa aplikasinya berhenti
+    assert.equal((await owner('GET', '/api-keys')).body.data.keys.length, 1);
+
+    const luar = withKey((await createKey({ products: 'read' })).key);
+    const statuses = (await Promise.all(Array.from({ length: 121 }, () => luar('GET', '/products')))).map((res) => res.status);
+    assert.deepEqual([statuses.filter((status) => status === 200).length, statuses.filter((status) => status === 429).length], [120, 1]);
+    assert.ok(Number((await luar('GET', '/products')).headers.get('retry-after')) > 0);
+  });
+
+  it('key uji coba hanya membuka usaha contoh, pembayarannya simulasi, dan datanya bisa disalin ulang', async () => {
+    const { owner, createKey } = await setup('ApiSandbox');
+    // master ini bisa sudah dibuat tes lain; yang belum ada tidak membuat usaha contoh gagal
+    for (const name of ['TUNAI', 'QRIS', 'VA', 'E-WALLET']) await createMaster('PAYMENT_METHODS', name);
+
+    // usaha ini belum punya produk, jadi isinya data karangan
+    const [created, kedua] = await Promise.all([createKey(ALL, { test: true }), createKey(ALL, { test: true })]);
+    assert.match(created.key, /^luma_test_[\w-]{43}$/);
+    assert.equal((await owner('GET', '/api-keys')).body.data.keys[0].access.test, true);
+    const uji = withKey(created.key);
+
+    // satu usaha contoh untuk dua key yang dibuat bersamaan
+    const cabang = (await uji('GET', '/cabangs')).body.data;
+    assert.equal(cabang.length, 2);
+    assert.deepEqual((await withKey(kedua.key)('GET', '/cabangs')).body.data.map((row: any) => row.id), cabang.map((row: any) => row.id));
+    for (const route of ['/products', '/flex-params/type/CATEGORY_OWNER', '/promos', '/transactions', '/payment-methods', '/inventories/batches', '/purchases', '/karyawan']) {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      assert.ok(res.body.data.length > 0, route);
+    }
+    const produk = (await uji('GET', '/products?limit=100')).body.data;
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
+    assert.equal((await owner('GET', '/transactions')).body.data.length, 0);
+    assert.ok((await uji('GET', '/dashboard')).body.data.totals.sales.value > 0);
+
+    const teh = produk.find((row: any) => row.name === 'Es Teh Lemon');
+    const pesan = (extra: object) =>
+      uji('POST', '/transactions', { company_id: teh.company_id, total: 24000, items: [{ product_id: teh.id, quantity: 2 }], ...extra });
+    for (const extra of [
+      { payment_method: 'QRIS' }, { payment_method: 'VA', bank: 'bca' }, { payment_method: 'VA', bank: 'mandiri' }, { payment_method: 'VA', bank: 'permata' },
+      { payment_method: 'E-WALLET', ewallet: 'gopay' }, { payment_method: 'E-WALLET', ewallet: 'ovo', phone: '081234567890' },
+    ]) {
+      const res = await pesan(extra);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const { id, transaction_no } = res.body.data.transaction;
+      assert.equal(res.body.data.transaction.status, 'pending');
+      assert.equal(qrisOrders.has(transaction_no), false, 'tidak boleh sampai ke Midtrans');
+      const cek = await uji('POST', `/transactions/${id}/check-payment`);
+      assert.equal(cek.body.data.status, 'paid', JSON.stringify(cek.body));
+    }
+    const batal = (await pesan({ payment_method: 'QRIS' })).body.data.transaction.id;
+    assert.equal((await uji('POST', `/transactions/${batal}/cancel-payment`)).body.data.status, 'cancelled');
+    assert.equal((await pesan({ payment_method: 'TUNAI' })).body.data.transaction.status, 'paid');
+    assert.equal((await uji('GET', `/products/${teh.id}`)).body.data.stock, teh.stock - 14);
+
+    // AI dan posting sosmed tidak punya sambungan di usaha contoh
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'processing');
+    assert.equal((await uji('GET', '/dashboard/insight')).body.data.status, 'failed');
+    assert.equal((await uji('GET', '/marketing-social-accounts')).body.data.length, 0);
+
+    assert.equal((await uji('POST', '/api-keys/sandbox/reset')).status, 403);
+    const reset = await owner('POST', '/api-keys/sandbox/reset');
+    assert.equal(reset.status, 200, JSON.stringify(reset.body));
+    assert.equal((await uji('GET', '/transactions')).body.meta.total, 60);
+    assert.equal((await uji('GET', '/products?limit=100')).body.data.find((row: any) => row.name === 'Es Teh Lemon').stock, teh.stock);
+    assert.equal((await owner('GET', '/products')).body.data.length, 0);
+
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: 'ya' })).status, 400);
+    assert.equal((await owner('POST', '/api-keys', { name: 'x', modules: ALL, test: true, branch_ids: [cabang[0].id] })).status, 400);
+    assert.equal((await withKey(kedua.key)('GET', '/companies')).status, 403);
+  });
+
+  it('usaha contoh menyalin sebagian usaha asli tanpa data rahasianya', async () => {
+    const { owner, createKey } = await setup('ApiSalinan');
+    const pusat = (await owner('GET', '/cabangs')).body.data[0].id;
+    const kategori = async (value_param: string) => (await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param })).body.data.id;
+    const [makanan, minuman, kosong] = [await kategori('Makanan'), await kategori('Minuman'), await kategori('Tidak Dipakai')];
+    const produk = async (name: string, category_id: string, extra: object = {}): Promise<any> => {
+      const res = await owner('POST', '/products', { name, category: 'x', category_id, unit: 'porsi', cost_price: 7777, sell_price: 20000, stock: 50, ...extra });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const menu: any[] = [];
+    for (let nomor = 1; nomor <= 25; nomor++) menu.push(await produk(`Menu ${nomor}`, makanan));
+    await produk('Es Jeruk', minuman);
+    await produk('Hampir Habis', makanan, { stock: 2 });
+    const berbahan = await produk('Nasi Rahasia', makanan);
+
+    const promo = await owner('POST', '/promos', {
+      name: 'Promo Akhir Tahun', discount_type: 'percentage', discount_value: 10, start_date: wibDate(new Date()), end_date: '2099-12-31', status: 'Aktif', company_id: pusat, products: [{ id: berbahan.id }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+    const gram = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'gram').id;
+    const stok = await owner('POST', '/inventories/batches', { company_id: pusat, name: 'Beras', unit_id: gram, stock: 900, notes: 'dari Bu Sari', items: [{ product_id: berbahan.id, quantity: 150, unit_id: gram }] });
+    assert.equal(stok.status, 201, JSON.stringify(stok.body));
+    for (const kunci of [
+      { environment: 'production', merchant_id: 'M-ASLI', client_key: 'C-ASLI', server_key: 'SERVER-KEY-TES' },
+      { environment: 'sandbox', merchant_id: 'M-TES', client_key: 'C-TES', server_key: 'SERVER-KEY-SANDBOX' },
+    ]) assert.equal((await owner('POST', '/payment-gateway', kunci)).status, 201);
+    const db = openDatabase();
+    const fotoId = crypto.randomUUID();
+    await db.query(`UPDATE products SET photo_id = :fotoId, photo_url = 'https://contoh.test/nasi.png' WHERE id = :id`, { replacements: { fotoId, id: berbahan.id } });
+    await db.query(
+      `INSERT INTO karyawans (id, owner_id, name, email, phone, employee_id, role, active, branch_id, created_by, updated_by, created_at, updated_at)
+       SELECT gen_random_uuid(), owner_id, 'Sari Asli', 'sari.asli@example.com', '081299998888', 'EMP-ASLI', 'Barista', true, id, 'tes', 'tes', now(), now() FROM companies WHERE id = :pusat`,
+      { replacements: { pusat } }
+    );
+
+    // Menu 25 paling banyak terjual, tetapi hanya lewat pembayaran tes
+    const tunai = await owner('POST', '/payment-methods', { key_payment_param_id: await createMaster('PAYMENT_METHODS', 'TUNAI'), active: true });
+    assert.equal(tunai.status, 201, JSON.stringify(tunai.body));
+    const jual = async (items: { product_id: string; quantity: number }[]): Promise<string> => {
+      const total = items.reduce((sum, item) => sum + item.quantity * 20000, 0);
+      const res = await owner('POST', '/transactions', { company_id: pusat, payment_method: 'TUNAI', total, items });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data.transaction.id;
+    };
+    await jual(menu.slice(0, 24).map(({ id }) => ({ product_id: id, quantity: 1 })));
+    const tes = await jual([{ product_id: menu[24].id, quantity: 9 }]);
+    await db.query('UPDATE transactions SET is_test = true WHERE id = :tes', { replacements: { tes } });
+
+    assert.equal((await owner('PUT', `/cabangs/${pusat}`, { tax_rate: 11 })).status, 200);
+
+    const { key } = await createKey(ALL, { test: true });
+    const uji = withKey(key);
+    const ambil = async (route: string) => {
+      const res = await uji('GET', route);
+      assert.equal(res.status, 200, `${route}: ${JSON.stringify(res.body)}`);
+      return res.body.data;
+    };
+    assert.equal((await ambil('/cabangs'))[0].tax_rate, '11.00');
+    const salinan: any[] = await ambil('/products?limit=100');
+    const nasi = salinan.find((row) => row.name === 'Nasi Rahasia');
+
+    // sebagian saja, tetapi tiap kasusnya terwakili
+    assert.equal(salinan.length, 20);
+    for (const name of ['Es Jeruk', 'Hampir Habis', 'Nasi Rahasia']) assert.ok(salinan.some((row) => row.name === name), name);
+    assert.ok(!salinan.some((row) => row.name === 'Menu 25'));
+    assert.deepEqual((await ambil('/flex-params/type/CATEGORY_OWNER')).map((row: any) => row.value_param).sort(), ['Makanan', 'Minuman']);
+    assert.deepEqual((await ambil('/promos')).map((row: any) => row.name), ['Promo Akhir Tahun']);
+    const [bahan] = await ambil('/inventories/batches');
+    assert.deepEqual([bahan.name, Number(bahan.stock), bahan.items[0].product.id], ['Beras', 900, nasi.id]);
+
+    // id baru, dan semua yang rahasia tidak ikut
+    assert.notEqual(nasi.id, berbahan.id);
+    assert.ok(salinan.every((row) => Number(row.cost_price) === 12000));
+    const isi = JSON.stringify([salinan, await ambil('/karyawan'), await ambil('/payment-methods'), await ambil('/inventories/batches'), await ambil('/purchases')]);
+    for (const rahasia of ['Sari Asli', 'sari.asli', '081299998888', 'EMP-ASLI', 'M-ASLI', 'C-ASLI', 'M-TES', 'C-TES', 'Bu Sari', fotoId, pusat, kosong]) assert.ok(!isi.includes(rahasia), rahasia);
+    assert.deepEqual((await ambil('/karyawan')).map((row: any) => row.role), ['Barista']);
+    // tidak satu pun kunci Midtrans ikut, baik Sandbox maupun Production
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const [gateways] = await db.query(
+      `SELECT environment, is_active, merchant_id, client_key, server_key FROM payment_gateways WHERE owner_id = (SELECT owner_id FROM companies WHERE id = :id)`,
+      { replacements: { id: nasi.company_id } }
+    );
+    assert.deepEqual(
+      (gateways as any[]).map((row) => ({ ...row, server_key: decrypt(row.server_key) })),
+      [{ environment: 'production', is_active: true, merchant_id: 'SANDBOX', client_key: 'SANDBOX', server_key: 'LUMA-SANDBOX' }]
+    );
+
+    // mengubah dan menghapus salinan tidak menyentuh usaha aslinya
+    assert.equal(nasi.photo_url, 'https://contoh.test/nasi.png');
+    assert.equal((await uji('DELETE', `/products/${nasi.id}`)).status, 200);
+    const asli = (await owner('GET', `/products/${berbahan.id}`)).body.data;
+    assert.deepEqual([asli.name, asli.stock, asli.photo_url], ['Nasi Rahasia', 50, 'https://contoh.test/nasi.png']);
+
+    // salin ulang mengambil keadaan terbaru
+    await db.query(`UPDATE products SET name = 'Nasi Baru' WHERE id = :id`, { replacements: { id: berbahan.id } });
+    await db.close();
+    assert.equal((await owner('POST', '/api-keys/sandbox/reset')).status, 200);
+    const terbaru: string[] = (await ambil('/products?limit=100')).map((row: any) => row.name);
+    assert.ok(terbaru.includes('Nasi Baru') && !terbaru.includes('Nasi Rahasia'));
+    assert.equal((await owner('GET', '/products')).body.meta.total, 28);
+  });
+});

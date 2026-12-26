@@ -11,6 +11,8 @@ export class AppError extends Error {
   public statusCode: number;
   public status: string;
   public errors?: FieldError[];
+  /** Penanda untuk layar yang menampilkan error ini secara khusus, mis. `ai_limit` */
+  public code?: string;
 
   constructor(message: string, statusCode: number, errors?: FieldError[]) {
     super(message);
@@ -26,6 +28,10 @@ export class BadRequestError extends AppError {
     super(message, 400, errors);
   }
 }
+
+/** Error untuk satu isian yang salah, mis. `throw invalid('name', 'Nama wajib diisi')` */
+export const invalid = (field: string, message: string): BadRequestError =>
+  new BadRequestError('Validasi gagal', [{ field, message }]);
 
 export class UnauthorizedError extends AppError {
   constructor(message = 'Tidak terautentikasi', errors?: FieldError[]) {
@@ -48,6 +54,12 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message = 'Data sudah ada', errors?: FieldError[]) {
     super(message, 409, errors);
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor(message: string, public retryAfterSeconds: number) {
+    super(message, 429);
   }
 }
 
@@ -91,6 +103,8 @@ export const handleError = (err: unknown, res: Response): Response => {
       message: err.message,
     };
     if (err.errors) body['errors'] = err.errors;
+    if (err.code) body['code'] = err.code;
+    if (err instanceof TooManyRequestsError) res.set('Retry-After', String(err.retryAfterSeconds));
     return res.status(err.statusCode).json(body);
   }
 

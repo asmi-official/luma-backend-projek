@@ -18,6 +18,7 @@ export interface UserAttributes {
   email: string;
   phone: string;
   password: string;
+  password_changed_at?: Date | null;
   role: string; // FK ke flex_params
   type_user: TypeUser;
   full_name: string;
@@ -43,6 +44,7 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   declare email: string;
   declare phone: string;
   declare password: string;
+  declare password_changed_at: Date | null;
   declare role: string;
   declare type_user: TypeUser;
   declare full_name: string;
@@ -103,6 +105,7 @@ User.init(
         len: { args: [8, 255], msg: 'Password minimal 8 karakter' },
       },
     },
+    password_changed_at: { type: DataTypes.DATE, allowNull: true },
     role: {
       type: DataTypes.STRING,
       allowNull: false,

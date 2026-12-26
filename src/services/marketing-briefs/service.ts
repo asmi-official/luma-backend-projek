@@ -21,8 +21,9 @@ import type MarketingBriefAsset from '../marketing-brief-assets/model';
 import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
 import { findDocumentById } from '../documents/repository';
 import { findProductById } from '../products/repository';
-import { resolveOwnerId } from '../products/service';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
+import type MarketingBrief from './model';
 import type { MarketingBriefCreationAttributes } from './model';
 import {
   CreateBriefInput,
@@ -45,8 +46,6 @@ const stableJson = (value: unknown): string =>
       ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
       : item
   );
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 // multipart/form-data mengirim boolean sebagai string: "false" / "0" harus jadi false
 const toBoolean = (value: unknown): boolean => {
@@ -106,25 +105,43 @@ const parseBriefFields = (input: CreateBriefInput): Partial<MarketingBriefCreati
   return fields;
 };
 
-const assertUniqueBrandName = async (brand_name: string, owner_id: string, t: Transaction, excludeId?: string) => {
-  const duplicate = await findBriefByName(brand_name, owner_id, t, excludeId);
+const assertUniqueBrandName = async (brand_name: string, company_id: string | null, t: Transaction, excludeId?: string) => {
+  const duplicate = await findBriefByName(brand_name, company_id, t, excludeId);
   if (duplicate) {
     throw new ConflictError('Nama brand sudah dipakai', [{ field: 'brand_name', message: 'Nama brand sudah dipakai brief lain' }]);
   }
 };
 
-const getOwnedBrief = async (id: string, owner_id: string, t: Transaction) => {
+const getOwnedBrief = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
+  const owner_id = await resolveOwnerId(requester, t);
   const brief = await findBriefById(id, t);
   if (!brief || brief.owner_id !== owner_id) throw new NotFoundError('Brief tidak ditemukan');
+  await assertBranchAccess(requester, brief.company_id, t, 'Brief tidak ditemukan');
+  return brief;
+};
+
+/** Brief untuk membuat konten atau jadwal: aktif dan warna brand-nya sudah diisi */
+export const resolveUsableBrief = async (id: unknown, requester: Requester, t: Transaction) => {
+  if (typeof id !== 'string' || !id.trim()) throw invalid('brief_id', 'Brief wajib dipilih');
+  const owner_id = await resolveOwnerId(requester, t);
+  const brief = await findBriefById(id.trim(), t);
+  if (!brief || brief.owner_id !== owner_id) throw invalid('brief_id', 'Brief tidak ditemukan');
+  await assertBranchAccess(requester, brief.company_id, t, 'Brief tidak ditemukan');
+  if (!brief.is_active) throw invalid('brief_id', `Brief ${brief.brand_name} sedang nonaktif`);
+  // tanpa warna brand, AI cenderung meniru warna gambar referensi
+  if (brief.brand_colors.length === 0) {
+    throw invalid('brief_id', `Isi Warna Brand di brief ${brief.brand_name} dulu: gambar AI memakai warna itu`);
+  }
   return brief;
 };
 
 // ---------- Brief ----------
 
 export const createBriefService = async (input: CreateBriefInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const fields = parseBriefFields({ ...input, brand_name: input.brand_name ?? '' });
-  await assertUniqueBrandName(fields.brand_name!, owner_id, t);
+  await assertUniqueBrandName(fields.brand_name!, company_id, t);
 
   const created = await createBrief(
     {
@@ -133,6 +150,7 @@ export const createBriefService = async (input: CreateBriefInput, requester: Req
       version: 1,
       user_id: requester.user_id,
       owner_id,
+      company_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -149,36 +167,37 @@ export const getAllBriefsService = async (
   page: number,
   limit: number,
   t: Transaction,
-  search?: string
+  search?: string,
+  company_id?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
+  const scope = await branchScope(requester, owner_id, company_id, t);
   const keyword = search?.trim();
   const effectiveWhere = {
     ...where,
-    owner_id,
+    ...scope,
     ...(keyword && { brand_name: { [Op.iLike]: '%' + keyword + '%' } }),
   };
 
   const { rows, count } = await findAllBriefs(effectiveWhere, order, page, limit, t);
-  // ringkasan untuk seluruh brief bisnis, tidak ikut filter
-  const summary = await countBriefSummary(owner_id, t);
+  // ringkasan untuk seluruh brief cabang itu, tidak ikut filter
+  const summary = await countBriefSummary(scope, t);
 
   return { rows, count, summary };
 };
 
 export const getBriefByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  return getOwnedBrief(id, owner_id, t);
+  return getOwnedBrief(id, requester, t);
 };
 
 export const updateBriefService = async (id: string, input: UpdateBriefInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const brief = await getOwnedBrief(id, owner_id, t);
+  const brief = await getOwnedBrief(id, requester, t);
+  assertSameBranch(brief.company_id, input.company_id);
 
   const fields = parseBriefFields(input);
   if (fields.brand_name && fields.brand_name.toLowerCase() !== brief.brand_name.toLowerCase()) {
-    await assertUniqueBrandName(fields.brand_name, owner_id, t, id);
+    await assertUniqueBrandName(fields.brand_name, brief.company_id, t, id);
   }
 
   // versi baru hanya bila isinya benar-benar berbeda; form mengirim semua field setiap kali disimpan,
@@ -201,8 +220,7 @@ export const updateBriefService = async (id: string, input: UpdateBriefInput, re
 };
 
 export const deleteBriefService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedBrief(id, owner_id, t);
+  await getOwnedBrief(id, requester, t);
 
   for (const asset of await findAssetsByBriefId(id, t)) {
     await removeAssetFile(asset, requester.email, t);
@@ -221,10 +239,10 @@ const parseKind = (value: unknown, fallback?: BriefAssetKind): BriefAssetKind =>
   return value as BriefAssetKind;
 };
 
-// produk milik bisnis ini yang sudah punya foto
-const resolveProductPhoto = async (product_id: string, owner_id: string, t: Transaction) => {
+// produk cabang pemilik brief yang sudah punya foto
+const resolveProductPhoto = async (product_id: string, brief: MarketingBrief, t: Transaction) => {
   const product = await findProductById(product_id.trim(), t);
-  if (!product || product.owner_id !== owner_id) throw invalid('product_id', 'Produk tidak ditemukan');
+  if (!product || product.owner_id !== brief.owner_id || product.company_id !== brief.company_id) throw invalid('product_id', 'Produk tidak ditemukan');
   if (!product.photo_url) throw invalid('product_id', `Produk ${product.name} belum punya foto`);
   return { product_id: product.id, file_id: product.photo_id ?? null, file_url: product.photo_url, name: product.name };
 };
@@ -240,9 +258,10 @@ const removeAssetFile = async (asset: MarketingBriefAsset, deleted_by: string, t
   if (await ownsFile(asset, t)) await deleteDocumentService(asset.file_id!, deleted_by, t);
 };
 
-const getOwnedAsset = async (briefId: string, assetId: string, owner_id: string, t: Transaction) => {
+// brief-nya sudah dipastikan milik peminta lebih dulu
+const getOwnedAsset = async (briefId: string, assetId: string, t: Transaction) => {
   const asset = await findBriefAssetById(assetId, t);
-  if (!asset || asset.brief_id !== briefId || asset.owner_id !== owner_id) throw new NotFoundError('Aset tidak ditemukan');
+  if (!asset || asset.brief_id !== briefId) throw new NotFoundError('Aset tidak ditemukan');
   return asset;
 };
 
@@ -253,8 +272,7 @@ export const createBriefAssetService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedBrief(briefId, owner_id, t);
+  const brief = await getOwnedBrief(briefId, requester, t);
 
   const kind = parseKind(input.kind);
   const name = optionalText(input.name, 'name', 150);
@@ -277,10 +295,10 @@ export const createBriefAssetService = async (
       t
     );
     // produk boleh tetap ditautkan walau gambarnya diunggah sendiri (mis. foto produk versi lain)
-    const product = input.product_id?.trim() ? await resolveProductPhoto(input.product_id, owner_id, t) : null;
+    const product = input.product_id?.trim() ? await resolveProductPhoto(input.product_id, brief, t) : null;
     source = { product_id: product?.product_id ?? null, file_id: document.id, file_url: document.file_url, name: null };
   } else {
-    source = await resolveProductPhoto(input.product_id!, owner_id, t);
+    source = await resolveProductPhoto(input.product_id!, brief, t);
   }
 
   await createBriefAsset(
@@ -294,7 +312,7 @@ export const createBriefAssetService = async (
       file_url: source.file_url,
       position: await findNextAssetPosition(briefId, t),
       user_id: requester.user_id,
-      owner_id,
+      owner_id: brief.owner_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -312,9 +330,8 @@ export const updateBriefAssetService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedBrief(briefId, owner_id, t);
-  const asset = await getOwnedAsset(briefId, assetId, owner_id, t);
+  const brief = await getOwnedBrief(briefId, requester, t);
+  const asset = await getOwnedAsset(briefId, assetId, t);
 
   const changes: Partial<MarketingBriefAsset> = {};
   if (input.kind !== undefined) changes.kind = parseKind(input.kind, asset.kind);
@@ -359,7 +376,7 @@ export const updateBriefAssetService = async (
       if (!file && !(await ownsFile(asset, t))) throw invalid('file', 'Unggah gambar pengganti sebelum melepas produk');
       changes.product_id = null;
     } else {
-      const product = await resolveProductPhoto(input.product_id, owner_id, t);
+      const product = await resolveProductPhoto(input.product_id, brief, t);
       changes.product_id = product.product_id;
       // tanpa file baru: gambar mengikuti foto produk yang dipilih (file sendiri yang lama dihapus)
       if (!file) {
@@ -375,9 +392,8 @@ export const updateBriefAssetService = async (
 };
 
 export const deleteBriefAssetService = async (briefId: string, assetId: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedBrief(briefId, owner_id, t);
-  const asset = await getOwnedAsset(briefId, assetId, owner_id, t);
+  await getOwnedBrief(briefId, requester, t);
+  const asset = await getOwnedAsset(briefId, assetId, t);
 
   await removeAssetFile(asset, requester.email, t);
   await deleteBriefAsset(assetId, requester.email, t);

@@ -5,11 +5,11 @@ import {
   findCompanyByCode,
   findPusatByOwner,
   findAllCabangs,
+  findAllCompanies,
   updateCompany,
   deleteCompany,
 } from './repository';
 import {
-  findUserById,
   findUserByEmail,
   findUserByUsername,
   findUserByPhone,
@@ -18,6 +18,7 @@ import {
   updateUser,
 } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
+import { assertBranchAccess, assertNotOwnerRole, branchCondition, findOwnerId, resolveOwnerId, type Requester } from '../access/service';
 import type { UserCreationAttributes } from '../users/model';
 import { hashPassword } from '../../utils/bcrypt';
 import {
@@ -27,6 +28,9 @@ import {
   BadRequestError,
   InternalServerError,
 } from '../../utils/app-error';
+import { assertUuid } from '../../utils/quantity';
+import { normalizeTime } from '../../utils/time';
+import { parseTaxRate } from './tax';
 import { CompanyCreationAttributes } from './model';
 import {
   CreateCompanyInput,
@@ -62,28 +66,34 @@ const generateCompanyCode = async (t: Transaction): Promise<string> => {
   throw new InternalServerError('Gagal membuat kode perusahaan, silakan coba lagi');
 };
 
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string | null> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  return requesterUser?.header_id ?? null;
-};
-
 export const createCompanyService = async (
   input: CreateCompanyInput,
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const company_code = await generateCompanyCode(t);
 
-  return createCompany({ ...input, owner_id, company_code } as CompanyCreationAttributes, t);
+  const tax_rate = parseTaxRate(input.tax_rate ?? 0);
+  return createCompany({ ...input, tax_rate, owner_id, company_code } as CompanyCreationAttributes, t);
+};
+
+export const getAllCompaniesService = async (
+  where: WhereOptions,
+  order: OrderItem[],
+  requester: Requester,
+  t: Transaction
+) => {
+  const scope = [{ owner_id: await resolveOwnerId(requester, t) }, await branchCondition(requester, 'id', t)];
+  return findAllCompanies({ [Op.and]: [where, ...scope] }, order, t);
+};
+
+export const getCompanyByIdService = async (id: string, requester: Requester, t: Transaction) => {
+  const owner_id = await resolveOwnerId(requester, t);
+  const company = await findCompanyById(assertUuid(id, 'id', 'ID company'), t);
+  if (!company || company.owner_id !== owner_id) throw new NotFoundError('Company tidak ditemukan');
+  await assertBranchAccess(requester, id, t, 'Company tidak ditemukan');
+  return company;
 };
 
 export const updateCompanyService = async (
@@ -115,9 +125,18 @@ export const updateCompanyService = async (
   return findCompanyById(id, t);
 };
 
-export const deleteCompanyService = async (id: string, deleted_by: string, t: Transaction) => {
+export const deleteCompanyService = async (
+  id: string,
+  deleted_by: string,
+  requester: { user_id: string; role: string },
+  t: Transaction
+) => {
   const company = await findCompanyById(id, t);
   if (!company) throw new NotFoundError('Company tidak ditemukan');
+
+  if (requester.role !== OWNER_ROLE || company.user_id !== requester.user_id) {
+    throw new ForbiddenError('Hanya owner pemilik company yang dapat menghapus data ini');
+  }
 
   await updateCompany(id, { deleted_by }, t);
   await deleteCompany(id, t);
@@ -129,20 +148,6 @@ export const deleteCompanyService = async (id: string, deleted_by: string, t: Tr
 // header_id menunjuk ke company pusat milik owner.
 // tidak ada tabel terpisah supaya tidak ada dua sumber kebenaran.
 // ============================================================
-
-// terima 'HH:mm' maupun 'HH:mm:ss', selalu disimpan sebagai 'HH:mm:ss'
-const normalizeTime = (value: string | null | undefined, field: string): string | null => {
-  const time = value?.trim();
-  if (!time) return null;
-
-  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(time)) {
-    throw new BadRequestError('Validasi gagal', [
-      { field, message: 'Format jam harus HH:mm atau HH:mm:ss' },
-    ]);
-  }
-
-  return time.length === 5 ? time + ':00' : time;
-};
 
 // hanya Owner yang boleh mengelola cabang
 const resolveCabangOwner = (requester: { user_id: string; role: string }): string => {
@@ -170,6 +175,7 @@ const createCabangManager = async (
   if (!manager.phone?.trim()) errors.push({ field: 'manager.phone', message: 'Nomor telepon pengelola wajib diisi' });
 
   if (errors.length > 0) throw new BadRequestError('Validasi gagal', errors);
+  assertNotOwnerRole(manager.role, 'manager.role');
 
   const existingEmail = await findUserByEmail(manager.email, t);
   if (existingEmail) {
@@ -247,6 +253,7 @@ export const createCabangService = async (
       phone: input.phone.trim(),
       open_time: normalizeTime(input.open_time, 'open_time'),
       close_time: normalizeTime(input.close_time, 'close_time'),
+      tax_rate: parseTaxRate(input.tax_rate ?? 0),
       user_id: requester.user_id,
       owner_id,
       header_id: pusat.id,
@@ -265,7 +272,7 @@ export const createCabangService = async (
 };
 
 export const getAllCabangsService = async (
-  requester: { user_id: string; role: string },
+  requester: Requester,
   where: WhereOptions,
   order: OrderItem[],
   page: number,
@@ -273,7 +280,9 @@ export const getAllCabangsService = async (
   t: Transaction,
   search?: string
 ) => {
-  const owner_id = resolveCabangOwner(requester);
+  // karyawan hanya melihat cabang yang diizinkan owner untuknya
+  const owner_id = await findOwnerId(requester, t);
+  const branches = await branchCondition(requester, 'id', t);
 
   // semua company milik owner ikut (pusat + cabang).
   // kalau frontend hanya mau cabang, kirim filter company_cabang = true
@@ -281,16 +290,17 @@ export const getAllCabangsService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [
+    [Op.and]: [
+      branches,
+      ...(keyword ? [
         {
           [Op.or]: [
             { company_name: { [Op.iLike]: '%' + keyword + '%' } },
             { company_code: { [Op.iLike]: '%' + keyword + '%' } },
           ],
         },
-      ],
-    }),
+      ] : []),
+    ],
   };
 
   return findAllCabangs(effectiveWhere, order, page, limit, t);
@@ -298,16 +308,17 @@ export const getAllCabangsService = async (
 
 export const getCabangByIdService = async (
   id: string,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction
 ) => {
-  const owner_id = resolveCabangOwner(requester);
+  const owner_id = await findOwnerId(requester, t);
   const cabang = await findCompanyById(id, t);
 
   // pusat maupun cabang sama-sama bisa dibuka, asal milik owner yang sama
   if (!cabang || cabang.owner_id !== owner_id) {
     throw new NotFoundError('Cabang tidak ditemukan');
   }
+  await assertBranchAccess(requester, id, t);
 
   // akun pengelola ikut dikembalikan supaya halaman Ubah Cabang bisa
   // menampilkan username/nama/email yang sedang terpasang.
@@ -337,6 +348,8 @@ const upsertCabangManager = async (
   if (!existing) {
     return createCabangManager(input as CabangManagerInput, company_id, owner_id, t);
   }
+
+  assertNotOwnerRole(input.role, 'manager.role');
 
   // email/username/phone unik, jadi bentrok dicek dulu supaya pesannya jelas
   const email = input.email?.trim();
@@ -418,6 +431,7 @@ export const updateCabangService = async (
       ...(input.phone !== undefined && { phone: input.phone }),
       ...(input.open_time !== undefined && { open_time: normalizeTime(input.open_time, 'open_time') }),
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
+      ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
       updated_by: requester.email,
     },
     t
@@ -436,6 +450,7 @@ export const deleteCabangService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction
 ) => {
+  resolveCabangOwner(requester);
   await getCabangByIdService(id, requester, t);
 
   await updateCompany(id, { deleted_by: requester.email }, t);

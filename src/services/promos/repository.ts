@@ -1,6 +1,7 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from 'sequelize';
 import Promo, { PromoCreationAttributes, PromoStatus } from './model';
 import Product from '../products/model';
+import { wibDate } from '../../utils/time';
 
 // kolom produk yang ikut di response promo — secukupnya untuk ditampilkan di list
 const PRODUCT_ATTRIBUTES = [
@@ -45,7 +46,7 @@ export const findAllPromos = async (
 ) => {
   return Promo.findAndCountAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     include: [includeProducts],
@@ -105,14 +106,14 @@ export const findPromoById = async (id: string, t?: Transaction) => {
 
 export const findPromoByName = async (
   name: string,
-  owner_id: string,
+  company_id: string | null,
   t?: Transaction,
   excludeId?: string,
 ) => {
   return Promo.findOne({
     where: {
       name: { [Op.iLike]: name },
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
     },
     transaction: t,
@@ -169,7 +170,7 @@ export const findPromosInPeriod = async (
   return Promo.findAll({
     where: {
       ...(owner_id && { owner_id }),
-      status: { [Op.ne]: 'Nonaktif' },
+      status: ['Aktif', 'Terjadwal'],
       start_date: { [Op.lte]: date },
       end_date: { [Op.gte]: date },
       ...(timeConditions.length > 0 && { [Op.and]: timeConditions }),
@@ -179,41 +180,25 @@ export const findPromosInPeriod = async (
   });
 };
 
-/**
- * Kebalikannya: promo yang SUDAH TIDAK berjalan pada tanggal tertentu —
- * entah karena belum mulai (start_date > date) atau sudah lewat (end_date < date).
- * Dipakai worker untuk menandai promo jadi `Terjadwal` / `Selesai`.
- *
- * `Nonaktif` juga dikecualikan, dengan alasan yang sama.
- */
-export const findPromosOutsidePeriod = async (
-  params: { date: string; owner_id?: string },
-  t?: Transaction,
-) => {
-  const { date, owner_id } = params;
-
-  return Promo.findAll({
-    where: {
-      ...(owner_id && { owner_id }),
-      status: { [Op.ne]: 'Nonaktif' },
-      [Op.or]: [
-        { start_date: { [Op.gt]: date } },
-        { end_date: { [Op.lt]: date } },
-      ],
-    },
-    order: [['start_date', 'ASC']],
+// id promo yang masih `Aktif` padahal end_date-nya sudah lewat, untuk ditandai `Selesai` oleh worker.
+// disaring di database, supaya riwayat promo semua usaha tidak ikut dimuat setiap worker berjalan
+export const findExpiredActivePromoIds = async (date: string, t?: Transaction): Promise<string[]> => {
+  const rows = await Promo.findAll({
+    where: { status: 'Aktif', end_date: { [Op.lt]: date } },
+    attributes: ['id'],
     transaction: t,
   });
+  return rows.map((row) => row.id);
 };
 
 export const findActivePromos = async (
-  owner_id: string,
+  where: WhereOptions,
   t?: Transaction,
 ) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = wibDate(new Date());
   return Promo.findAll({
     where: {
-      owner_id,
+      ...where,
       status: 'Aktif',
       start_date: { [Op.lte]: today },
       end_date: { [Op.gte]: today },

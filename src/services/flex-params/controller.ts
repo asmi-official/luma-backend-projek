@@ -1,7 +1,10 @@
 import type { Request, Response } from 'express';
+import { Op, type Transaction } from 'sequelize';
 import sequelize from '../../databases';
-import { createFlexParamService, bulkCreateFlexParamService, updateFlexParamService, deleteFlexParamService } from './service';
-import { findAllFlexParams, findFlexParamById, findFlexParamsByType, findFlexParamsByHeaderId } from './repository';
+import { createFlexParamService, bulkCreateFlexParamService, updateFlexParamService, deleteFlexParamService, visibleFlexParams } from './service';
+import { startCategoryCopyService } from './copy-categories';
+import { sendStartedCopy } from '../copy-jobs/controller';
+import { findAllFlexParams, findVisibleFlexParam, findFlexParamsByType, findFlexParamsByHeaderId } from './repository';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { handleError, NotFoundError, BadRequestError } from '../../utils/app-error';
 import { CreateFlexParamInput } from './types';
@@ -14,6 +17,7 @@ const FLEX_PARAM_FILTERABLE_KEYS = [
   'description',
   'user_id',
   'owner_id',
+  'company_id',
   'photo_id',
   'photo_url',
   'header_id',
@@ -34,13 +38,13 @@ const FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS = FLEX_PARAM_FILTERABLE_KEYS.filter((ke
 // header_id sudah fixed dari path param, tidak perlu (dan tidak boleh) difilter lagi lewat query
 const FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS = FLEX_PARAM_FILTERABLE_KEYS.filter((key) => key !== 'header_id');
 
-const buildFlexParamQueryOptions = (req: Request, allowedKeys: readonly string[]) => {
+const buildFlexParamQueryOptions = async (req: Request, allowedKeys: readonly string[], t: Transaction) => {
   const { filter, sort, order: orderDirection } = req.query as { filter?: string; sort?: string; order?: string };
   const filters = parseFilterQuery(filter);
   const sortCondition = parseSortQuery(sort, orderDirection);
 
   return {
-    where: buildWhereFromFilters(filters, allowedKeys),
+    where: { [Op.and]: [buildWhereFromFilters(filters, allowedKeys), await visibleFlexParams(req.user!, t)] },
     order: buildOrderFromSort(sortCondition, allowedKeys),
   };
 };
@@ -48,14 +52,14 @@ const buildFlexParamQueryOptions = (req: Request, allowedKeys: readonly string[]
 export const createFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email, user_id } = req.user!;
 
     const result = await createFlexParamService({
       ...req.body,
       user_id,
       created_by: email,
       updated_by: email,
-    }, { user_id, role }, t, req.file);
+    }, req.user!, t, req.file);
 
     await t.commit();
     sendCreated(res, result, 'Flex param berhasil dibuat');
@@ -68,7 +72,7 @@ export const createFlexParam = async (req: Request, res: Response): Promise<void
 export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
+    const { email, user_id } = req.user!;
     const files = (req.files as Express.Multer.File[]) ?? [];
 
     let items: Array<Partial<CreateFlexParamInput>>;
@@ -93,7 +97,7 @@ export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<
       updated_by: email,
     })) as CreateFlexParamInput[];
 
-    const result = await bulkCreateFlexParamService(inputs, { user_id, role }, t, files);
+    const result = await bulkCreateFlexParamService(inputs, req.user!, t, files);
 
     await t.commit();
     sendCreated(res, result, `${result.length} flex param berhasil dibuat`);
@@ -103,10 +107,13 @@ export const bulkCreateFlexParam = async (req: Request, res: Response): Promise<
   }
 };
 
+export const copyCategories = (req: Request, res: Response): Promise<void> =>
+  sendStartedCopy(res, 'Kategori', (t) => startCategoryCopyService(req.body, req.user!, t));
+
 export const getAllFlexParams = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findAllFlexParams(where, order, page, limit, t);
     await t.commit();
@@ -120,7 +127,7 @@ export const getAllFlexParams = async (req: Request, res: Response): Promise<voi
 export const getFlexParamById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const result = await findFlexParamById(req.params['id'] as string, t);
+    const result = await findVisibleFlexParam(req.params['id'] as string, await visibleFlexParams(req.user!, t), t);
     if (!result) throw new NotFoundError('Flex param tidak ditemukan');
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil flex param');
@@ -133,7 +140,7 @@ export const getFlexParamById = async (req: Request, res: Response): Promise<voi
 export const getFlexParamsByType = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_BY_TYPE_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findFlexParamsByType(req.params['type_param'] as string, where, order, page, limit, t);
     await t.commit();
@@ -147,7 +154,7 @@ export const getFlexParamsByType = async (req: Request, res: Response): Promise<
 export const getFlexParamsByHeaderId = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { where, order } = buildFlexParamQueryOptions(req, FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS);
+    const { where, order } = await buildFlexParamQueryOptions(req, FLEX_PARAM_BY_HEADER_FILTERABLE_KEYS, t);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { rows, count } = await findFlexParamsByHeaderId(req.params['header_id'] as string, where, order, page, limit, t);
     await t.commit();
@@ -166,6 +173,7 @@ export const updateFlexParam = async (req: Request, res: Response): Promise<void
     const result = await updateFlexParamService(
       req.params['id'] as string,
       { ...req.body, updated_by: email },
+      req.user!,
       t,
       req.file
     );
@@ -183,7 +191,7 @@ export const deleteFlexParam = async (req: Request, res: Response): Promise<void
   try {
     const { email } = req.user!;
 
-    await deleteFlexParamService(req.params['id'] as string, email, t);
+    await deleteFlexParamService(req.params['id'] as string, email, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Flex param berhasil dihapus');

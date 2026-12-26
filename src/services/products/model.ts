@@ -1,6 +1,9 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
+/** Stok segini ke bawah dianggap menipis, sama dengan batas warna merah di halaman Produk */
+export const LOW_STOCK_LIMIT = 10;
+
 export interface ProductAttributes {
   id: string;
   sku: string;
@@ -20,6 +23,7 @@ export interface ProductAttributes {
   user_id: string;
   owner_id: string;
   company_id?: string | null;
+  source_product_id?: string | null;   // khusus hasil salin ke cabang lain: produk paling awal
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -40,6 +44,7 @@ export interface ProductCreationAttributes
     | 'photo_id'
     | 'photo_url'
     | 'company_id'
+    | 'source_product_id'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -63,6 +68,7 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare user_id: string;
   declare owner_id: string;
   declare company_id: string | null;
+  declare source_product_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -204,6 +210,11 @@ Product.init(
       },
     },
     company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    source_product_id: {
       type: DataTypes.UUID,
       allowNull: true,
       defaultValue: null,

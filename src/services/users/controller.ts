@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
-import { registerService, loginService, createEmployeeService, getEmployeeByIdService, deleteEmployeeService, updateProfileService } from './service';
+import { registerService, loginService, createEmployeeService, getEmployeeByIdService, deleteEmployeeService, updateProfileService, refreshTokenService } from './service';
 import { findUserById } from './repository';
-import { refreshAccessToken } from '../../utils/jwt';
+import { getAllowedMenus } from '../access/service';
 import { sendCreated, sendSuccess, sendUnauthorized } from '../../utils/api-response';
 import { handleError, NotFoundError } from '../../utils/app-error';
 import sequelize from '../../databases';
@@ -56,7 +56,10 @@ export const getProfile = async (req: Request, res: Response): Promise<void> => 
     const user = await findUserById(user_id);
     if (!user) throw new NotFoundError('User tidak ditemukan');
 
-    sendSuccess(res, user, 'Berhasil mengambil profil');
+    // null = semua (Owner). dipakai frontend untuk menampilkan menu yang boleh dibuka
+    const menus = await getAllowedMenus({ user_id, role: req.user!.role });
+
+    sendSuccess(res, { ...user.toJSON(), menus }, 'Berhasil mengambil profil');
   } catch (err) {
     handleError(err, res);
   }
@@ -123,7 +126,7 @@ export const refreshToken = async (req: Request, res: Response): Promise<void> =
       return;
     }
 
-    const result = refreshAccessToken(refresh_token);
+    const result = await refreshTokenService(refresh_token);
     sendSuccess(res, result, 'Access token berhasil diperbarui');
   } catch (err) {
     handleError(err, res);

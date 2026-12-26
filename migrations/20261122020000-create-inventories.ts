@@ -29,6 +29,13 @@ export const up: Migration = async ({ context }) => {
       deleted_at          TIMESTAMPTZ
     );
 
+    -- database baru dibentuk sync() dari model terbaru, yang tidak lagi punya kolom penyesuaian stok.
+    -- Kolomnya dibutuhkan migration sesudah ini, lalu dihapus di drop-stock-adjustments
+    ALTER TABLE inventories
+      ADD COLUMN IF NOT EXISTS product_id UUID,
+      ADD COLUMN IF NOT EXISTS type_of_adjustment VARCHAR(20),
+      ADD COLUMN IF NOT EXISTS reason VARCHAR(255);
+
     CREATE INDEX IF NOT EXISTS inventories_owner_product_idx
       ON inventories (owner_id, product_id);
 

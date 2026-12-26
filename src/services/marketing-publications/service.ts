@@ -3,16 +3,14 @@ import { findPublicationById, findPublications, updatePublication } from './repo
 import MarketingPublication, { PUBLICATION_STATUSES, type PublicationStatus } from './model';
 import MarketingSocialAccount from '../marketing-social-accounts/model';
 import FlexParam from '../flex-params/model';
-import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, branchCondition, branchScope, resolveOwnerId } from '../access/service';
 import { postsAutomatically, type ChannelAccount } from './channels';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import type { MarkPublishedInput, PublicationListQuery, Requester } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ACCOUNTS = 20; // akun tujuan per jadwal / per Buat Konten
 const MAX_RANGE_DAYS = 62; // satu permintaan kalender maksimal ~2 bulan
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parseInstant = (value: string | undefined, field: string, fallback: Date): Date => {
   if (!value) return fallback;
@@ -22,17 +20,17 @@ const parseInstant = (value: string | undefined, field: string, fallback: Date):
 };
 
 /**
- * Akun sosial media yang BOLEH menayangkan (dipilih di jadwal atau di Buat Konten): milik bisnis ini & aktif,
+ * Akun sosial media yang BOLEH menayangkan (dipilih di jadwal atau di Buat Konten): milik cabang yang sama & aktif,
  * beserta platformnya. Yang tokennya bermasalah tetap boleh: tayangnya gagal & bisa dicoba ulang.
  */
-export const resolvePostingAccounts = async (value: unknown, owner_id: string, t: Transaction) => {
+export const resolvePostingAccounts = async (value: unknown, company_id: string | null, t: Transaction) => {
   if (!Array.isArray(value) || value.length === 0 || value.some((id) => typeof id !== 'string')) {
     throw invalid('account_ids', 'Pilih minimal satu akun sosial media yang boleh menayangkan konten ini');
   }
   const ids = [...new Set((value as string[]).map((id) => id.trim()).filter(Boolean))];
   if (ids.length > MAX_ACCOUNTS) throw invalid('account_ids', `Maksimal ${MAX_ACCOUNTS} akun`);
   const accounts = await MarketingSocialAccount.findAll({
-    where: { id: { [Op.in]: ids }, owner_id },
+    where: { id: { [Op.in]: ids }, company_id },
     include: [{ model: FlexParam, as: 'platform', attributes: ['id', 'value_param'], required: false }],
     transaction: t,
   });
@@ -42,21 +40,23 @@ export const resolvePostingAccounts = async (value: unknown, owner_id: string, t
   return ids.map((id) => accounts.find((account) => account.id === id)!);
 };
 
-const getOwnedPublication = async (id: string, owner_id: string, t: Transaction) => {
+const getOwnedPublication = async (id: string, requester: Requester, t: Transaction) => {
+  const owner_id = await resolveOwnerId(requester, t);
   const publication = await findPublicationById(id, t);
   if (!publication || publication.owner_id !== owner_id) throw new NotFoundError('Jadwal tayang tidak ditemukan');
+  await assertBranchAccess(requester, publication.company_id, t, 'Jadwal tayang tidak ditemukan');
   return publication;
 };
 
 export const getPublicationsService = async (requester: { user_id: string; role: string }, query: PublicationListQuery, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const now = Date.now();
   const from = parseInstant(query.from, 'from', new Date(now - DAY_MS));
   const to = parseInstant(query.to, 'to', new Date(now + 7 * DAY_MS));
   if (to <= from) throw invalid('to', 'Tanggal akhir harus setelah tanggal awal');
   if (to.getTime() - from.getTime() > MAX_RANGE_DAYS * DAY_MS) throw invalid('to', `Rentang maksimal ${MAX_RANGE_DAYS} hari`);
 
-  const where: WhereOptions = { owner_id, scheduled_at: { [Op.gte]: from, [Op.lte]: to } };
+  const where: WhereOptions = { ...(await branchScope(requester, owner_id, query.company_id, t)), scheduled_at: { [Op.gte]: from, [Op.lte]: to } };
   if (query.schedule_id) Object.assign(where, { schedule_id: query.schedule_id });
   if (query.status) {
     const statuses = query.status.split(',').map((status) => status.trim());
@@ -69,8 +69,7 @@ export const getPublicationsService = async (requester: { user_id: string; role:
 
 // tayang yang gagal / dilewati diposting lagi: segera bila jam tayangnya sudah lewat
 export const retryPublicationService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const publication = await getOwnedPublication(id, owner_id, t);
+  const publication = await getOwnedPublication(id, requester, t);
   if (!['failed', 'skipped'].includes(publication.status)) {
     throw new ConflictError('Tayang ini tidak bisa dicoba ulang', [{ field: 'status', message: 'Hanya tayang yang gagal atau dilewati yang bisa dicoba ulang' }]);
   }
@@ -98,8 +97,7 @@ export const retryPublicationService = async (id: string, requester: Requester, 
 };
 
 export const cancelPublicationService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const publication = await getOwnedPublication(id, owner_id, t);
+  const publication = await getOwnedPublication(id, requester, t);
   if (!['pending', 'failed', 'manual'].includes(publication.status)) {
     throw new ConflictError('Tayang ini tidak bisa dibatalkan', [{ field: 'status', message: 'Tayang yang sudah tayang atau sedang diposting tidak bisa dibatalkan' }]);
   }
@@ -109,8 +107,7 @@ export const cancelPublicationService = async (id: string, requester: Requester,
 
 // pemilik sudah mengunggah sendiri (akun manual, TikTok, atau posting otomatis yang gagal)
 export const markPublishedService = async (id: string, input: MarkPublishedInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const publication = await getOwnedPublication(id, owner_id, t);
+  const publication = await getOwnedPublication(id, requester, t);
   if (!['manual', 'failed', 'skipped'].includes(publication.status)) {
     throw new ConflictError('Tayang ini tidak bisa ditandai', [{ field: 'status', message: 'Hanya tayang manual, gagal, atau dilewati yang bisa ditandai sudah tayang' }]);
   }
@@ -157,8 +154,12 @@ export const deletePublicationsService = async (ids: unknown, requester: Request
   const unique = [...new Set(ids as string[])];
   if (unique.length > MAX_DELETE) throw invalid('ids', `Maksimal ${MAX_DELETE} tayang sekali hapus`);
 
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const rows = await MarketingPublication.findAll({ where: { id: { [Op.in]: unique }, owner_id }, attributes: ['id', 'status'], transaction: t });
+  const owner_id = await resolveOwnerId(requester, t);
+  const rows = await MarketingPublication.findAll({
+    where: { id: { [Op.in]: unique }, owner_id, ...(await branchCondition(requester, 'company_id', t)) },
+    attributes: ['id', 'status'],
+    transaction: t,
+  });
   if (rows.length !== unique.length) throw new NotFoundError('Sebagian tayang tidak ditemukan');
   const running = rows.find((row) => !DELETABLE_STATUSES.includes(row.status));
   if (running) {

@@ -33,6 +33,7 @@ export interface PromoAttributes {
   status: PromoStatus;
   user_id: string;
   owner_id: string;
+  company_id?: string | null;
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -51,6 +52,7 @@ export interface PromoCreationAttributes
     | 'start_time'
     | 'end_time'
     | 'status'
+    | 'company_id'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -70,6 +72,7 @@ class Promo extends Model<PromoAttributes, PromoCreationAttributes> implements P
   declare status: PromoStatus;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -204,6 +207,11 @@ Promo.init(
         notNull: { msg: 'Owner ID wajib diisi' },
         isUUID: { args: 4, msg: 'Owner ID harus berupa UUID valid' },
       },
+    },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
     },
     created_by: {
       type: DataTypes.STRING(255),

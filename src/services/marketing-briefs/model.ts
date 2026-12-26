@@ -13,6 +13,7 @@ export interface MarketingBriefAttributes {
   is_active: boolean; // false = tidak dipakai AI, tapi tetap tersimpan
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -51,6 +52,7 @@ class MarketingBrief
   declare is_active: boolean;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -132,6 +134,10 @@ MarketingBrief.init(
       validate: {
         notNull: { msg: 'Owner ID wajib diisi' },
       },
+    },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
     },
     created_by: {
       type: DataTypes.STRING(255),

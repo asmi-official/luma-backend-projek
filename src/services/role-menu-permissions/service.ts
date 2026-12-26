@@ -16,8 +16,8 @@ import {
 } from '../flex-params/repository';
 import type FlexParam from '../flex-params/model';
 import { createFlexParamService, updateFlexParamService, deleteFlexParamService } from '../flex-params/service';
-import { findUserById } from '../users/repository';
 import { OWNER_ROLE } from '../users/model';
+import { getAllowedMenus, resolveOwnerId } from '../access/service';
 import { NotFoundError, BadRequestError, ForbiddenError } from '../../utils/app-error';
 import { RoleMenuPermissionCreationAttributes } from './model';
 import { CreateRoleMenuPermissionInput, UpdateRoleMenuPermissionInput } from './types';
@@ -25,23 +25,9 @@ import { CreateRoleMenuPermissionInput, UpdateRoleMenuPermissionInput } from './
 const MENU_TYPE_PARAM = 'MENU_APP_LUMA';
 const ROLE_TYPE_PARAM = 'ROLE_OWNER'; // type_param untuk role, value_param-nya (nama role) harus unik per owner_id
 
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError('User tidak ditemukan');
-
-  if (!requesterUser.header_id) {
-    throw new ForbiddenError('Anda tidak memiliki header_id, tidak dapat membuat akses menu untuk role');
-  }
-
-  return requesterUser.header_id;
+// siapa boleh membuka menu apa hanya ditentukan owner; karyawan dengan menu Role Pengguna cukup melihat
+const assertOwner = (requester: { role: string }): void => {
+  if (requester.role !== OWNER_ROLE) throw new ForbiddenError('Hanya Owner yang dapat mengatur role dan akses menunya');
 };
 
 // role_name di-resolve jadi flex_param_role_id:
@@ -128,6 +114,7 @@ export const createRoleMenuPermissionService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
+  assertOwner(requester);
   if (!Array.isArray(input.flex_param_menu_id) || input.flex_param_menu_id.length === 0) {
     throw new BadRequestError('Validasi gagal', [
       { field: 'flex_param_menu_id', message: 'flex_param_menu_id wajib diisi minimal 1 id' },
@@ -149,6 +136,7 @@ export const updateRoleMenuPermissionService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
+  assertOwner(requester);
   if (!Array.isArray(input.flex_param_menu_id) || input.flex_param_menu_id.length === 0) {
     throw new BadRequestError('Validasi gagal', [
       { field: 'flex_param_menu_id', message: 'flex_param_menu_id wajib diisi minimal 1 id' },
@@ -179,7 +167,7 @@ export const updateRoleMenuPermissionService = async (
       color_bg_icon: input.color_bg_icon,
       active: input.active,
       updated_by: input.updated_by,
-    }, t);
+    }, requester, t);
   }
 
   const existingRows = await findRoleMenuPermissionsByRoleId(owner_id, input.flex_param_role_id, t);
@@ -281,6 +269,7 @@ export const deleteRoleMenuPermissionService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
+  assertOwner(requester);
   if (!flex_param_role_id) {
     throw new BadRequestError('Validasi gagal', [
       { field: 'flex_param_role_id', message: 'flex_param_role_id wajib diisi' },
@@ -295,7 +284,7 @@ export const deleteRoleMenuPermissionService = async (
   }
 
   await deleteRoleMenuPermissionsByRoleId(owner_id, flex_param_role_id, deletedBy, t);
-  await deleteFlexParamService(flex_param_role_id, deletedBy, t);
+  await deleteFlexParamService(flex_param_role_id, deletedBy, requester, t);
 };
 
 /**
@@ -305,18 +294,9 @@ export const deleteRoleMenuPermissionService = async (
  */
 export const hasMenuAccess = async (
   requester: { user_id: string; role: string },
-  owner_id: string,
   menu_name: string,
   t?: Transaction
 ): Promise<boolean> => {
-  if (requester.role === OWNER_ROLE) return true;
-
-  const [role, menu] = await Promise.all([
-    findDuplicateFlexParam(ROLE_TYPE_PARAM, requester.role, owner_id, t),
-    findDuplicateFlexParam(MENU_TYPE_PARAM, menu_name, null, t),
-  ]);
-  if (!role || !menu) return false;
-
-  const permissions = await findRoleMenuPermissionsByMenuIds(owner_id, role.id, [menu.id], t);
-  return permissions.length > 0;
+  const menus = await getAllowedMenus(requester, t);
+  return !menus || menus.includes(menu_name);
 };

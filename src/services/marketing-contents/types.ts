@@ -13,11 +13,23 @@ export interface GenerateContentInput {
   prompt?: string | null;
   reference_asset_ids?: unknown;
   publish_at?: string | null;
-  media_type?: string; // image (bawaan) | video
+  mcp_connection_id?: string | null; // AI pembuat gambarnya lewat Luma MCP; kosong = AI Luma
+  is_manual?: boolean; // gambarnya diunggah sendiri (bawaan false)
+  media_type?: string; // image (bawaan) | carousel | story | video
+  slide_count?: number; // carousel: 3, 4, atau 5
   duration_sec?: number; // video: 30, 45, atau 60
   story_template?: string; // video: drama_dialog | product_showcase (bawaan)
   with_text_overlay?: boolean; // video: teks layar ditempel (bawaan true)
   with_music?: boolean; // video: backsound dibuat AI (bawaan true)
+}
+
+/** Unggah Konten (multipart): gambar yang sudah jadi di field "images", urut; feed dengan beberapa gambar = slide */
+export interface UploadContentInput {
+  company_id?: string; // cabang pemilik, default Pusat
+  placement?: string; // feed | story
+  account_ids?: unknown;
+  caption?: string; // tidak dipakai Story
+  publish_at?: string | null; // kosong = segera
 }
 
 export interface UpdateContentInput {
@@ -30,6 +42,7 @@ export interface RegenerateContentInput {
 }
 
 export interface ContentListQuery {
+  company_id?: string; // kosong = semua cabang yang boleh dibuka
   status?: string;
   schedule_id?: string;
   platform_id?: string;

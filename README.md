@@ -38,7 +38,7 @@ luma-backend-projek/
 │   │   ├── migrator.ts                 # Konfigurasi Umzug
 │   │   └── migrate.ts                  # CLI migration (up/down/status)
 │   ├── clients/
-│   │   ├── midtrans.ts                 # HTTP client verifikasi credential Midtrans
+│   │   ├── midtrans.ts                 # HTTP client Midtrans: verifikasi credential, QRIS, VA, dan e-wallet
 │   │   ├── middleware-ai.ts            # HTTP client ke Middleware AI (akun Gemini, login, dll)
 │   │   ├── social-media.ts             # kontrak client sosial media + registri platform
 │   │   ├── meta.ts                     # Facebook Page & Instagram: tes token, perpanjang token
@@ -47,7 +47,7 @@ luma-backend-projek/
 │   │   ├── logger.ts                   # Winston logger
 │   │   └── multer.ts                   # Konfigurasi upload (max 10MB)
 │   ├── middlewares/
-│   │   ├── authenticate.ts             # Verifikasi JWT Bearer token
+│   │   ├── authenticate.ts             # Verifikasi JWT Bearer token, atau x-api-key dari aplikasi luar
 │   │   └── http-logger.ts              # Morgan stream ke Winston
 │   ├── router/
 │   │   └── indext.ts                   # Agregasi semua route service
@@ -56,21 +56,34 @@ luma-backend-projek/
 │   │   ├── app-error.ts                # Custom error class + handler Sequelize
 │   │   ├── bcrypt.ts                   # hashPassword, comparePassword
 │   │   ├── encryption.ts               # encrypt, decrypt, safeDecrypt (AES-256-GCM)
-│   │   ├── generate-username.ts        # Auto generate username dari full name
 │   │   ├── jwt.ts                      # signToken, verifyToken, generateTokenPair
 │   │   └── query-filter.ts             # Parser filter/sort dari query string
 │   └── services/
 │       ├── users/                      # Register, login, profil, karyawan
+│       ├── password-resets/            # Lupa password: kode OTP lewat email
 │       ├── documents/                  # Upload file (tableName: files)
 │       ├── flex-params/                # Master data: kategori, menu, role, metode bayar
 │       ├── company/                    # Perusahaan + company_code (kode nomor dokumen)
+│       ├── dashboard/                  # Angka Dashboard + insight AI (tanpa tabel sendiri)
 │       ├── role-menu-permissions/      # Akses menu per role
-│       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA)
+│       ├── payment-methods/            # Metode bayar aktif per owner (Tunai/QRIS/VA/E-Wallet)
 │       ├── payment-gateway/            # Credential Midtrans (terenkripsi, Owner only)
+│       ├── transactions/               # Transaksi penjualan: Kasir (Tunai; QRIS, VA, dan e-wallet lewat Midtrans) + riwayatnya
+│       ├── transaction-items/          # Produk di setiap transaksi
 │       ├── products/                   # Produk + foto + relasi promo
+│       ├── inventory/                  # Stok masuk (belanja)
+│       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── naming-series/              # Generator nomor dokumen / SKU
+│       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
+│       ├── feedback-status-histories/  # Riwayat perubahan status laporan
+│       ├── feedback-responses/         # Tanggapan tim Luma atas laporan
+│       ├── copy-jobs/                  # Salin produk dan kategori ke cabang lain di latar belakang
+│       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
+│       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca dan mengubah data usahanya (x-api-key + login OAuth)
+│       ├── sandbox/                    # Salinan sebagian usaha untuk key uji coba API integrasi
+│       ├── api-keys/                   # API integrasi: x-api-key untuk aplikasi luar (tabelnya mcp_connections)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
 ├── logs/                               # Output log (dibuat otomatis)
 ├── files/                              # File upload (dibuat otomatis)
@@ -120,10 +133,10 @@ NODE_ENV=development
 # generate: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ENCRYPTION_KEY=
 
-# Midtrans
-# sandbox    : https://api.sandbox.midtrans.com
-# production : https://api.midtrans.com
-MIDTRANS_BASE_URL=https://api.sandbox.midtrans.com
+
+# Email pengirim kode Lupa Password (Gmail)
+SMTP_USER=                                  # alamat Gmail
+SMTP_PASSWORD=                              # Sandi aplikasi Google, bukan password akunnya
 
 # Luma AI (Middleware AI)
 MIDDLEWARE_BASE_URL=http://localhost:4100   # tanpa /v1 atau /api
@@ -137,7 +150,7 @@ Catatan penting:
 
 - **`BASE_URL`** dipakai membentuk `file_url` saat upload. Di production ganti dengan domain server.
 - **`ENCRYPTION_KEY`** wajib diisi — tanpa ini endpoint payment-gateway error. Kalau kunci ini hilang/berganti, credential yang sudah tersimpan tidak bisa didekripsi lagi. Pakai kunci berbeda untuk production.
-- **`MIDTRANS_BASE_URL`** menentukan environment Midtrans. Ganti ke URL production saat go-live, dan credential-nya ikut diganti (server key sandbox ditolak di production).
+- **Mode Midtrans** (Sandbox atau Production) dipilih tiap Owner di menu Metode Pembayaran, bukan lewat env. `MIDTRANS_BASE_URL` di server lama hanya dibaca migration `20270107000000-midtrans-sandbox`; sesudah itu boleh dihapus.
 
 ## Database & Migration
 
@@ -289,6 +302,15 @@ Access token berlaku 15 menit. Kalau expired, pakai refresh token untuk mendapat
 | GET | `/:id` | Bearer | Detail karyawan |
 | DELETE | `/:id` | Bearer | Hapus karyawan |
 
+### Lupa password — `/api/password-resets`
+| Method | URL | Auth | Body | Keterangan |
+|--------|-----|------|------|-----------|
+| POST | `/` | - | `email` | Kirim kode 6 angka ke email. Berlaku 10 menit, jeda 60 detik, maksimal 10 kode per 24 jam (429 + `Retry-After`) |
+| POST | `/verify` | - | `email`, `code` | Cek kode tanpa memakainya. Setelah 5 kali salah harus minta kode baru |
+| POST | `/confirm` | - | `email`, `code`, `password` | Ganti password. Kodenya hangus dan refresh token lama ditolak |
+
+Kode disimpan sebagai hash di `password_resets`. Email dikirim `src/clients/mail.ts` lewat SMTP; tanpa `SMTP_USER` dan `SMTP_PASSWORD` balasannya 503. Tampilan emailnya di `src/services/password-resets/email.ts`. Di server, keduanya diisi dari secret GitHub (lihat `deploy/README.md`).
+
 ### Documents — `/api/documents`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -304,29 +326,75 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat flex param, opsional foto |
 | POST | `/bulk` | Bearer | Buat banyak sekaligus |
-| GET | `/` | - | List semua |
-| GET | `/type/:type_param` | - | List by type |
-| GET | `/header/:header_id` | - | List by header id |
+| POST | `/categories/copy` | Bearer | Salin kategori produk ke cabang lain |
+| GET | `/` | Bearer | List semua |
+| GET | `/type/:type_param` | Bearer | List by type |
+| GET | `/header/:header_id` | Bearer | List by header id |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update, opsional ganti foto |
 | DELETE | `/:id` | Bearer | Hapus + hapus foto |
+
+Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usaha itu. Selain itu master bersama: semua usaha bisa membacanya, dan mengubahnya hanya lewat migration atau database (tulis → 403).
+
+`POST /categories/copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `category_ids` (kosongkan untuk semua), dan `update_existing`. Salinan menyimpan id kategori asal di `source_param_id`, dengan aturan yang sama seperti salin produk: yang sudah ada dilewati, atau dengan `update_existing: true` disamakan nama, deskripsi, dan ikonnya; status aktifnya tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Mengganti nama kategori ikut mengganti `products.category` milik produknya.
+
+`UNIT` = master satuan (kg, gram, liter, ...), berlaku untuk semua usaha:
+
+- Satuan turunan menunjuk satuan dasarnya lewat `header_id`, dan `conversion` menyimpan aturannya: 1 satuan ini = `conversion` × satuan dasar (gram → `0.001` kg)
+- Hanya bisa dibaca lewat API (tulis → 403). Menambah satuan baru lewat migration
+
+`VA_BANK` = bank Virtual Account yang didukung Midtrans, berlaku untuk semua usaha:
+
+- `value_param` = kode bank (`BCA`, `MANDIRI`, ...), `description` = nama bank, `photo_url` = logo dari `assets/banks` (`{BASE_URL}/assets/banks/<kode>.png`)
+- Hanya bisa dibaca lewat API (tulis → 403). Menambah bank baru lewat migration
+
+`EWALLET` = e-wallet yang didukung Midtrans (`GOPAY`, `SHOPEEPAY`, `OVO`, `DANA`), aturannya sama dengan `VA_BANK`; logonya di `assets/ewallets`
 
 ### Company — `/api/companies`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat company, `company_code` digenerate otomatis |
-| GET | `/` | - | List company |
+| GET | `/` | Bearer | List company |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update (hanya owner pemilik) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 `company_code` = 4 karakter acak (A–Z/0–9, tanpa I/O/0/1) dan dijamin unik. Dipakai sebagai bagian nomor dokumen.
+
+### Cabang — `/api/cabangs`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer, Owner | Buat cabang, boleh sekaligus akun pengelolanya |
+| GET | `/` | Bearer | List pusat dan cabang yang boleh dibuka |
+| GET | `/today-totals` | Bearer, menu Cabang | Penjualan, transaksi, dan pengeluaran hari ini tiap cabang |
+| GET | `/:id` | Bearer, menu Cabang | Detail |
+| GET | `/:id/summary` | Bearer, menu Cabang | Angka hari ini, arus kas bulan berjalan, stok menipis, dan aktivitas terbaru |
+| PUT | `/:id` | Bearer, Owner | Update |
+| DELETE | `/:id` | Bearer, Owner | Hapus (soft delete) |
+
+- Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
+- `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
+
+### Dashboard — `/api/dashboard`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer, menu Cabang | Angka satu periode dibanding periode sebelumnya, grafik, jam ramai, produk, stok menipis, aktivitas |
+| GET | `/insight` | Bearer, menu Cabang | Insight, rekomendasi, dan saran Peluang Bisnis yang ditulis AI dari angka itu |
+| GET | `/products` | Bearer, menu Cabang | Produk terjual + pagination, `search`, `category`, `sort` (rank, sold, revenue, growth), `order` |
+| GET | `/products/:id` | Bearer, menu Cabang | Penjualan satu produk sepanjang periode dan per jam |
+| GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
+
+- `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
+- Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk pajak; laba dan angka produk sebelum pajak. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
+- Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
+- Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
+- `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
 | Method | URL | Auth | Keterangan |
@@ -359,39 +427,108 @@ Credential Midtrans. **Hanya role `Owner`** — role lain dibalas 403.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| POST | `/` | Owner | Hubungkan Midtrans (409 kalau sudah terhubung) |
-| GET | `/` | Owner | Status koneksi + credential |
-| PUT | `/` | Owner | Update credential |
-| DELETE | `/` | Owner | Putus koneksi |
+| POST | `/` | Owner | Hubungkan Midtrans untuk satu `environment`: `sandbox` atau `production` (bawaan). 409 kalau mode itu sudah terhubung |
+| GET | `/` | Owner | Credential yang sedang dipakai, dan semua mode yang terhubung di `gateways` |
+| PUT | `/` | Owner | Update credential mode `environment` (bawaannya yang sedang dipakai) |
+| PUT | `/active` | Owner | Pilih mode untuk pembayaran baru `{ "environment": "sandbox" }` |
+| DELETE | `/?environment=` | Owner | Putus koneksi satu mode (bawaannya yang sedang dipakai) |
 
-Tanpa `:id` — 1 owner punya 1 credential per provider, resource-nya diturunkan dari token.
+Tanpa `:id` — 1 owner punya 1 credential per mode, resource-nya diturunkan dari token.
 
 Perilaku:
 
 - `merchant_id`, `client_key`, `server_key` disimpan **terenkripsi** (AES-256-GCM)
-- Sebelum disimpan, `server_key` **diuji ke API Midtrans**. Ditolak → 400, tidak ada yang tersimpan
+- Sebelum disimpan, `server_key` **diuji ke API Midtrans** sesuai modenya. Ditolak → 400, tidak ada yang tersimpan
+- Mode pertama yang dihubungkan langsung dipakai (`is_active`). Mode kedua hanya disimpan sampai dipilih lewat `/active`
+- Pembayaran yang dibuat di Sandbox bertanda `is_test`: tampil di riwayat, tetapi tidak memotong stok, tidak mengirim notifikasi, dan tidak dihitung di ringkasan, Dashboard, maupun analitik. Tunai selalu asli, apa pun modenya
 - `server_key` di response ter-mask (`••••xyZ`). Pakai `?reveal=true` untuk nilai utuh
 - `GET` saat belum terhubung mengembalikan **200** dengan `is_connected: false` (bukan 404), supaya UI bisa menampilkan status
+
+### Transaksi — `/api/transactions`
+
+Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwayat Transaksi`.
+
+| Method | URL | Keterangan |
+|--------|-----|-----------|
+| POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, cash_received, shift_id, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`), untuk E-WALLET juga `ewallet` (`provider`, `pay_url`, `qr_url`, `expires_at`) |
+| GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
+| GET | `/:id` | Detail |
+| POST | `/:id/check-payment` | Cocokkan QRIS, VA, atau e-wallet yang belum lunas dengan Midtrans |
+| POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
+| POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
+| POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason }`. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir` |
+
+- Pajak = `tax_rate` cabangnya (persen, default 0), diatur Owner lewat `PUT /api/cabangs/:id`. Tarifnya disalin ke transaksi, jadi struk lama tidak berubah
+- `cash_received` khusus TUNAI dan boleh kosong; kalau diisi harus bulat dan tidak kurang dari `total`. Kembalian = `cash_received` - `total`
+- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis
+- Harga, promo, pajak, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
+- Tunai langsung `paid`. QRIS, VA, dan e-wallet `pending` sejak dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan pembayaran jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
+- Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
+- `bank` khusus VA: `bca` (minimal Rp10.000), `bni`, `bri`, `mandiri`, `permata`, `cimb`. Nomornya berlaku 1 jam. Mandiri memakai Bill Payment, jadi pelanggan juga mengisi `biller_code`. Baris flex_params-nya boleh bernama `VA` atau `Virtual Account`
+- `ewallet` khusus E-WALLET: `gopay`, `shopeepay`, `ovo`. `pay_url` membuka aplikasinya di HP pelanggan; GoPay juga memberi `qr_url`. OVO wajib mengirim `phone`, tagihannya muncul di aplikasi OVO dan hanya berlaku 65 detik. DANA belum bisa: Midtrans hanya menyediakannya lewat Snap atau BI-SNAP
+- `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
+- Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration
+
+### Buka & Tutup Kasir — `/api/cashier-shifts`
+
+| Method | URL | Menu | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/current?company_id=` | Kasir | Shift milik sendiri yang masih buka, atau `null`. Sengaja tanpa hitungan laci |
+| POST | `/` | Kasir | Buka kasir `{ company_id, opening_cash }`. Satu kasir satu shift yang buka per cabang (409) |
+| POST | `/:id/close` | Kasir (milik sendiri) atau Riwayat Transaksi | Tutup kasir `{ closing_cash, note }`. Balasannya laporan selisih |
+| GET | `/` | Riwayat Transaksi | Daftar shift beserta laporannya, `company_id` + pagination |
+| GET | `/:id` | Riwayat Transaksi | Satu shift beserta laporannya |
+
+- `expected_cash` = modal + `cash_sales` - `cash_refunds`; `difference` = uang yang dihitung - `expected_cash` (negatif = kurang). QRIS hanya sebagai keterangan di `non_cash_sales`
+- Layar Kasir mengirim `shift_id` saat menjual. Transaksi tanpa `shift_id` (mis. dari API integrasi) tidak masuk hitungan laci
+- Uang transaksi yang dibatalkan keluar dari shift asalnya kalau masih buka, lalu shift yang membatalkan, lalu shift yang terakhir dibuka di cabang itu
+- Tidak bisa dibuka dengan x-api-key
 
 ### Products — `/api/products`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat produk (multipart, field foto: `photo`) |
+| POST | `/copy` | Bearer | Salin produk ke cabang lain, berjalan di latar belakang |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
+| GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
 | PUT | `/:id` | Bearer | Update (multipart) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
+- Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
+- `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
+- `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum pajak. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
+
+### Inventory — `/api/inventories`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/batches` | Bearer | Catat stok masuk (belanja) + produk yang memakainya |
+| GET | `/batches` | Bearer | List + pagination/filter/sort/search |
+| GET | `/batches/:id` | Bearer | Detail |
+| PUT | `/batches/:id` | Bearer | Ubah nama, jumlah, catatan, atau produk & takarannya |
+| DELETE | `/batches/:id` | Bearer | Hapus (soft delete) |
+
+```json
+{
+  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "items": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
+}
+```
+
+- Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
+- `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
+- `items` wajib minimal 1 dan setiap produk hanya boleh sekali per stok masuk. Disimpan di `inventory_items` dan bersifat **sync penuh**: produk di luar daftar baru dilepas (soft delete, `deleted_by` terisi). `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
+- Order belum memotong `remaining_stock`
 
 ### Promos — `/api/promos`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | POST | `/` | Bearer | Buat promo + produk yang dikenai |
 | GET | `/` | Bearer | List promo beserta produknya |
-| GET | `/active` | Bearer | Promo yang sedang aktif & dalam periode |
+| GET | `/active` | Bearer | Promo yang sedang aktif & dalam periode, bisa difilter |
 | GET | `/:id` | Bearer | Detail |
 | PUT | `/:id` | Bearer | Update + sync produk |
 | PATCH | `/:id/toggle-active` | Bearer | Nonaktifkan / aktifkan kembali |
@@ -415,6 +552,67 @@ Aturan:
 - `start_date` tidak boleh mundur ke belakang, `end_date` tidak boleh sebelum `start_date`
 - Promo berstatus `Selesai` tidak bisa diupdate
 - Status tidak berpindah sendiri seiring waktu — ditangani worker terpisah
+
+### Bantuan & Masukan — `/api/feedbacks`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Kirim laporan (multipart, field lampiran: `attachment`) |
+| GET | `/` | Bearer | List + pagination/filter/sort/search + ringkasan per status |
+| GET | `/:id` | Bearer | Detail beserta `histories` (riwayat status) & `responses` (tanggapan) |
+
+Body POST: `type`, `title` (maks 150), `module` (maks 100), `details` (maks 2000), `attachment` (wajib; JPG/PNG/WEBP/PDF, maks 5MB).
+
+Tipe (`type`): `bug`, `technical`, `feature`, `other`.
+Status (`status`): `submitted` → `reviewing` → `in_progress` → `resolved` / `rejected`.
+
+- `feedback_number` digenerate otomatis lewat naming-series (`FB/2026/N2TW/0000001`)
+- Status awal selalu `submitted` dan langsung tercatat sebagai baris pertama `histories`
+- `reporter_name` & data lampiran (`attachment_*`) diisi server, bukan dari body
+- `?search=` mencari di `feedback_number`, `title`, dan `module`
+- `?start_date=&end_date=` (YYYY-MM-DD, maks 90 hari) membatasi tanggal laporan dibuat
+- Response list membawa `count_submitted`, `count_reviewing`, `count_in_progress`, `count_resolved`, `count_rejected` — dihitung dengan search & periode yang sama, tetapi **tanpa** filter `status`
+- Belum ada endpoint ubah status / balas tanggapan: dilakukan tim Luma langsung, karena belum ada role admin platform
+
+### Salinan — `/api/copy-jobs`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/running` | Bearer, menu Produk atau Kategori | Salinan yang sedang berjalan: `[{ id, kind, source_name, progress }]` |
+| GET | `/:id` | Bearer, menu Produk atau Kategori | Satu salinan milik peminta: `status` (`running`, `done`, `skipped`, `failed`), `message`, dan `progress` atau `results`. Untuk aplikasi luar, karena notifikasi tidak terbuka lewat `x-api-key` |
+
+Dipakai `POST /products/copy` (`kind` `PRODUCT`) dan `POST /flex-params/categories/copy` (`CATEGORY`):
+
+- Isian yang salah langsung ditolak. Selebihnya balasannya `202` dengan `id` notifikasinya, tanpa menunggu salinannya
+- `progress` adalah persen produk (atau kategori) dan foto yang sudah diproses, 0 sampai 99; setelah tersimpan semua, salinannya tidak lagi berjalan
+- Notifikasinya berganti dari `*_COPY_RUNNING` ke hasilnya, dengan `details.results` per cabang: `copied`, `updated`, dan `skipped`. Salin produk menambahkan `without_category` (berapa yang dilewati karena kategorinya belum ada) dan `missing_categories` (`[{ name, products }]`)
+- Satu usaha menjalankan satu salinan per jenis; yang berikutnya ditolak `409` sampai selesai. Produk dan kategori boleh berjalan bersamaan
+- Worker `copy-jobs` menandai gagal salinan yang terputus karena server dimulai ulang
+
+### Notifikasi — `/api/notifications`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | List terbaru + pagination, `is_read` per notifikasi, dan `count_unread` |
+| POST | `/read` | Bearer | Tandai dibaca `{ "ids": [...] }`. Tanpa `ids` berarti semuanya |
+
+Semua jenis ada di satu tabel `notifications` dan dibedakan lewat `type`:
+
+| `type` | Kapan | `menu` | `reference_id` |
+|---|---|---|---|
+| `PAYMENT_SUCCESS` | Pembayaran lewat Midtrans lunas (Tunai tidak) | Riwayat Transaksi | transaksi |
+| `PAYMENT_STOCK_SHORT` | Pembayaran lunas tetapi stoknya kurang | Riwayat Transaksi | transaksi |
+| `TRANSACTION_REFUNDED` | Transaksi lunas dibatalkan | Riwayat Transaksi | transaksi |
+| `SHIFT_DIFFERENCE` | Uang di laci tidak cocok saat kasir ditutup | Riwayat Transaksi | shift kasir |
+| `STOCK_LOW`, `STOCK_EMPTY` | Penjualan membuat stok menjadi 10 atau kurang, atau habis | Produk | produk |
+| `PRODUCT_COPY_RUNNING`, `CATEGORY_COPY_RUNNING` | Salin ke cabang lain sedang berjalan. Barisnya lalu berganti ke hasilnya; semuanya hanya untuk yang menyalin | Produk atau Kategori | cabang asal |
+| `PRODUCT_COPY_DONE`, `CATEGORY_COPY_DONE` | Salinannya selesai, `details` berisi hasil per cabang | Produk atau Kategori | cabang asal |
+| `PRODUCT_COPY_SKIPPED` | Selesai, tetapi ada produk yang dilewati karena kategorinya belum ada di cabang tujuan | Produk | cabang asal |
+| `PRODUCT_COPY_FAILED`, `CATEGORY_COPY_FAILED` | Salinannya dibatalkan seluruhnya, alasannya di `message` | Produk atau Kategori | cabang asal |
+| `PROMO_ENDING` | Promo berakhir besok | Event Promo | promo |
+| `CONTENT_PUBLISHED`, `CONTENT_FAILED` | Tayang otomatis berhasil, atau gagal dan dilewati | Jadwal Tayang | tayang |
+| `FEEDBACK_STATUS` | Status laporan diubah tim Luma, hanya untuk pelapornya | Bantuan & Feedback | riwayat status; laporannya di `details.feedback_id` |
+
+- Owner melihat semuanya; karyawan hanya dari menu dan cabang yang boleh dibukanya
+- Jenis baru: tambah `type` di `model.ts` dan fungsi pengirimnya di `events.ts`, tanpa tabel baru
+- Worker `notifications` (tiap 5 menit) mengirim kabar promo dan status laporan, dan menghapus yang lebih dari 90 hari
 
 ## Naming Series
 
@@ -440,7 +638,7 @@ const sku = await generateSerialNumber('PRODUCT', owner_id, 'PROD', 2026, compan
 
 ## AI Connect (`/api/ai-connector`)
 
-Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middleware AI, bukan di database Luma**, dan **setiap bisnis punya akun middleware sendiri**, dipakai lewat secret key (`msk_...`) yang disimpan terenkripsi per bisnis di `ai_connector_credentials`. Tidak ada key middleware di `.env`; yang umum untuk semua bisnis hanya `MIDDLEWARE_BASE_URL` dan 9Router (`NINEROUTER_*`). Semua endpoint hanya untuk role **Owner**.
+Akun AI (mis. Google Gemini untuk teks, gambar, dan video, ChatGPT untuk teks dan gambar, atau Claude untuk teks) **disimpan di Middleware AI, bukan di database Luma**, dan **setiap bisnis punya akun middleware sendiri**, dipakai lewat secret key (`msk_...`) yang disimpan terenkripsi per bisnis di `ai_connector_credentials`. Tidak ada key middleware di `.env`; yang umum untuk semua bisnis hanya `MIDDLEWARE_BASE_URL` dan 9Router (`NINEROUTER_*`). Semua endpoint hanya untuk role **Owner**.
 
 - **Akun otomatis (bawaan):** saat Owner pertama kali membuka AI Connect, Luma mendaftarkan akun middleware untuk bisnis itu dengan **email asli Owner** (password acak, terenkripsi), membuat secret key-nya, dan menyimpannya. Owner langsung bisa login Gemini tanpa mendaftar di web middleware; bila ingin membuka web middleware, dia memakai "lupa password" di sana. Bila key-nya suatu saat ditolak, Luma login ulang & membuat key baru sendiri.
 - **Email Owner sudah punya akun middleware:** akun otomatis tidak bisa dibuat (`existing_account_email` di status), jadi AI Connect meminta secret key dari akun itu.
@@ -454,12 +652,89 @@ Akun AI (mis. Google Gemini untuk teks, gambar, dan video) **disimpan di Middlew
 | POST | `/api/ai-connector/login` | Mulai login lewat browser di server middleware. Body `{ "provider_id" }` (akun baru) atau `{ "account_id" }` (login ulang). Respons berisi `vnc_path` |
 | GET | `/api/ai-connector/login/:id` | Pantau login sampai `state` = `saved` (akun tersimpan otomatis) atau `failed` |
 | DELETE | `/api/ai-connector/login/:id` | Batalkan login |
+| PUT | `/api/ai-connector/api-key` | Hubungkan layanan yang memakai API key (ChatGPT, Claude) `{ "provider_id", "api_key" }`, atau ganti key-nya. Key dites dulu, disimpan terenkripsi di middleware, dan tidak pernah dikirim balik |
 | POST | `/api/ai-connector/accounts/:id/check` | Cek ulang sesi akun |
 | PATCH | `/api/ai-connector/accounts/:id` | `{ "enabled": true/false }` |
 | DELETE | `/api/ai-connector/accounts/:id` | Putuskan akun (ikut terhapus di middleware) |
 | WebSocket | `/api/ai-connector/login/vnc?ticket=...` | Layar login (noVNC), diteruskan ke middleware. Akses lewat tiket dari `POST /login`, tanpa header Authorization |
 
 Error 401 dari middleware (key salah) dikembalikan sebagai **502**, supaya FE tidak mengira sesi login Luma habis.
+
+## Chat AI (`/api/ai-analyst`)
+
+Khusus Owner. AI bisa butuh beberapa menit, lebih lama dari batas proxy untuk satu request (sekitar 90 detik), jadi pertanyaan dijawab di latar belakang (`ai-analyst/answers.ts`).
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| POST | `/api/ai-analyst/chat` | Kirim pertanyaan (JSON, atau form-data dengan `files`) → **202** `{ "answer_id" }` |
+| GET | `/api/ai-analyst/answers/:id` | `status: "processing"`, atau `"done"` dengan `chat_id` dan `message`. Tanyakan berkala; bila gagal, error AI keluar di sini. Tersedia 10 menit, hanya untuk yang bertanya |
+| GET / DELETE | `/api/ai-analyst/chats`, `/chats/:id` | Riwayat obrolan |
+| POST | `/api/ai-analyst/files` | File yang ditulis AI menjadi PDF, Word, Excel, CSV, atau MD |
+
+Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskannya (`clients/ai-error.ts`): `ai_limit` (429, batas pemakaian habis), `ai_timeout` (503, terlalu lama), `ai_unavailable` (503, gangguan; bukan 502/504 karena isinya diganti Cloudflare), `ai_trial_used` (402, jatah coba habis dan belum ada akun AI sendiri). Pesan asli penyedia AI hanya masuk log.
+
+**Siapa yang menjawab** (`ai-connector/trial.ts`, berlaku untuk Chat AI dan insight Dashboard): akun AI milik usaha di AI Connect dipakai lebih dulu dan tidak dihitung. 9Router bawaan Luma dipakai bersama semua usaha, jadi hanya jatah coba: 20 jawaban Chat AI dan 20 insight per usaha (`trial_chats` dan `trial_insights` di `ai_connector_credentials`, hanya naik bila 9Router yang menjawab). Setelah habis, hanya akun AI milik usaha yang menjawab. Pilihannya dikirim ke middleware lewat header `X-AI-Source`.
+
+## Luma MCP (`/mcp` dan `/api/mcp-connections`)
+
+Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend.
+
+Semua sambungan ada di satu tabel, `mcp_connections` (dipakai bersama API integrasi), dan rahasianya hanya disimpan sebagai hash. Dua cara masuk:
+
+- **Login Luma (`login`)** untuk Claude dan ChatGPT: OAuth dengan PKCE dan pendaftaran otomatis (`oauth.ts`). `client_id` dan permintaan izin berupa token bertanda tangan, jadi tidak perlu tabel sendiri. Access token berlaku 1 jam; refresh token 30 hari dan sekali pakai.
+- **x-api-key (`key`)** untuk Claude Code dan alat developer: dibuat di menu, ditampilkan sekali, dikirim di header `X-Api-Key` (atau `Authorization: Bearer`).
+
+**Izin.** Setiap sambungan bisa membaca semua data. Yang boleh diubah dipilih Owner per data, memakai pilihan yang sama dengan API integrasi (`api-keys/modules.ts`, kolom `access`); tanpa pilihan, AI hanya membaca. Selain tool baca milik luma-mcp, backend menambahkan tool sendiri di `/mcp` (`tools.ts`):
+
+| Tool | Fungsi | Tampil bila |
+|---|---|---|
+| `luma_api_endpoints` | Alamat API yang boleh dipakai, isiannya, dan izinnya (`api-keys/endpoints.ts`) | Selalu |
+| `luma_api_read` | GET satu alamat API | Selalu |
+| `luma_api_write` | POST, PUT, PATCH, DELETE satu alamat API | Ada data yang boleh diubah |
+| `luma_preview_images` | Menggambar SVG buatan AI dan mengembalikan gambarnya, tanpa disimpan | Pemasaran boleh diubah |
+| `luma_post_images` | Menggambar SVG lalu menjadwalkannya sebagai postingan, slide, atau Story. Tidak memakai pembuat gambar AI. `publish_at` wajib | Pemasaran boleh diubah |
+| `luma_content_requests` | Konten yang menunggu dibuat AI ini, lengkap dengan brief, momen, hasil postingan sebelumnya, dan gambar contoh gaya | Pemasaran boleh diubah |
+| `luma_submit_content` | Mengirim gambar (SVG) dan caption satu permintaan | Pemasaran boleh diubah |
+
+Tool itu memanggil `/api` backend ini sendiri dengan tiket 60 detik yang tidak pernah keluar, jadi izin, validasi, dan batas 120 permintaan per menit sama dengan API integrasi. Perubahannya tercatat sebagai `AI: <nama sambungan>`. Font untuk SVG ada di `assets/fonts` (Inter dan Gochi Hand); `<image>` hanya menerima file yang sudah ada di Luma.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/mcp-connections` | `url` (alamat MCP, null bila server belum lengkap), `modules` yang bisa dipilih, dan `connections` milik usaha ini. Khusus Owner, begitu juga yang di bawah |
+| POST | `/api/mcp-connections` | Buat key `{ "name", "modules"?: { "marketing": "write" } }`. Key utuh hanya ada di respons ini |
+| PUT | `/api/mcp-connections/:id/access` | Ganti izin `{ "modules" }`, langsung berlaku tanpa menyambungkan ulang |
+| PUT | `/api/mcp-connections/:id/callback` | `{ "url", "token" }` dari pemicu API tugas terjadwal Claude; `url` kosong = tidak dipanggil lagi. Token disimpan terenkripsi |
+| DELETE | `/api/mcp-connections/:id` | Putuskan sambungan, langsung berlaku |
+| GET | `/api/mcp-connections/authorization?request=` | Nama dan alamat aplikasi AI yang minta izin, untuk halaman Izinkan |
+| POST | `/api/mcp-connections/authorization` | `{ "request", "allow": true/false, "modules"? }` → `redirect_url` untuk kembali ke aplikasi AI |
+| POST | `/mcp` | Pesan MCP (Streamable HTTP tanpa sesi): tool backend dijawab di sini, sisanya diteruskan ke luma-mcp |
+| GET | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server` | Petunjuk login untuk aplikasi AI |
+| POST / GET / POST | `/oauth/register`, `/oauth/authorize`, `/oauth/token` | Pendaftaran aplikasi, permintaan izin (membuka `FRONTEND_URL/hubungkan-ai`), dan penukaran token |
+
+**Konten dibuat AI milik Owner.** Buat Konten dan Jadwal Tayang menerima `mcp_connection_id` (kosong = AI Luma; video selalu AI Luma). Kontennya menunggu dengan status `queued`, dan worker `marketing-content-maker` memanggil AI itu (`clients/claude-routine.ts`) sekali untuk semua permintaan yang terkumpul. AI mengambil bahannya lewat `luma_content_requests` dan mengirim hasilnya lewat `luma_submit_content`; sesudah itu alurnya sama dengan konten buatan AI Luma. Sambungan tanpa alamat panggilan menunggu Owner mengetik `/agent-luma-konten` di chat AI-nya (juga tersedia sebagai prompt MCP). AI Luma mengambil alih bila panggilannya gagal, 2 jam tanpa hasil, atau 45 menit tanpa hasil saat jam tayangnya kurang dari 3 jam lagi; sebabnya ada di `callback_error`.
+
+**Konten manual.** `is_manual: true` membuat kontennya menunggu gambar dari pengguna: brief-nya disalin ke AI mana saja (`GET /marketing-contents/:id/brief`), lalu hasilnya diunggah (`POST /marketing-contents/:id/result`). Konten yang gagal dibuat AI bisa diselesaikan dengan cara yang sama. AI Luma mengambil alih sejam sebelum tayang; konten tanpa waktu tayang menunggu sampai diunggah.
+
+Error 401 dari luma-mcp (key backend salah) dikembalikan sebagai **502**, supaya aplikasi AI tidak mengira login Luma habis. Domain backend harus meneruskan `/mcp`, `/oauth`, dan `/.well-known` ke backend, bukan hanya `/api`.
+
+## API integrasi (`x-api-key`)
+
+Owner membuat key di halaman Profil supaya aplikasi luar (aplikasi khusus milik customer, atau sistem mitra) bisa memakai endpoint `/api` yang sama dengan web. Kirim key di header `X-Api-Key`, tanpa `Authorization`. Dokumentasi untuk developer luar ada di frontend, `/dokumentasi-api`.
+
+- Tersimpan di `mcp_connections` dengan `type = 'api'`, sebagai hash. Key MCP tidak laku di `/api`, dan key API tidak laku di `/mcp`.
+- `access` di tabel itu berisi `modules` (`read` atau `write` per data) dan `branch_ids` (null = semua cabang).
+- Data yang bisa dibuka terdaftar di `api-keys/modules.ts`. **Route yang tidak didaftarkan selalu ditolak (403)**: login dan profil, role, pembuatan key, kunci Midtrans, AI Connect, Chat AI, dokumen lepas, notifikasi, dan bantuan. Metode Pembayaran, Cabang & Dashboard, dan Karyawan hanya bisa dibaca.
+- Key diperlakukan seperti karyawan: aturan `requireMenu` dan cabang tetap berlaku, dan key tidak pernah dianggap Owner. Karena itu controller mengirim `req.user!` apa adanya ke service.
+- **Key uji coba** (`test: true`, berawalan `luma_test_`) hanya membuka usaha contoh, satu untuk tiap Owner (`services/sandbox`). Datanya di tabel yang sama dengan `owner_id` hasil hitungan dari Owner aslinya (`sandboxOwnerId`), tanpa akun login. Pembayaran memakai `clients/midtrans-simulator.ts` dan lunas saat `check-payment` dipanggil; AI dan sosial media tidak tersambung. Model baru yang punya `owner_id` otomatis ikut terhapus saat datanya disalin ulang.
+- **Isi usaha contoh** adalah salinan sebagian usaha asli dengan id baru: paling banyak 3 cabang, 20 produk, dan 5 karyawan (`sandbox/selection.ts`). Produknya dipilih supaya tiap kategori, promo, stok menipis, produk berbahan, dan produk terlaris terwakili; kategori, promo, dan bahan ikut hanya kalau dipakai produk itu. Harga modal, data pribadi karyawan, penjualan, dan belanja diganti data karangan. Kunci Midtrans, akun sosial media, dan key tidak pernah disalin. Usaha yang belum punya produk mendapat data karangan (`sandbox/sample-data.ts`).
+- Batasnya 120 permintaan per menit per key; lebih dari itu **429** dengan header `Retry-After`. Perubahannya tercatat sebagai `API: <nama key>` di `created_by` dan `updated_by`.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/api-keys` | `keys` milik usaha ini, `modules` yang bisa dipilih, dan `requests_per_minute`. Khusus Owner, begitu juga yang di bawah |
+| POST | `/api/api-keys` | Buat key `{ "name", "modules": { "products": "read", "transactions": "write" }, "branch_ids"?, "expires_in_days"?, "test"? }`. Key utuh hanya ada di respons ini |
+| DELETE | `/api/api-keys/:id` | Cabut key, langsung berlaku |
+| POST | `/api/api-keys/sandbox/reset` | Menyalin ulang usaha contoh dari usaha asli yang terbaru. Perubahan lewat key uji coba hilang dan id-nya berganti |
 
 ## Akun Sosial Media (`/api/marketing-social-accounts`)
 
@@ -493,12 +768,55 @@ Akun Instagram, Facebook (Halaman), dan TikTok tempat konten pemasaran ditayangk
 
 Semua akun hasil satu kali login dites dan disimpan dalam satu transaksi: satu gagal = semuanya di-rollback. Selama aplikasi dalam mode development, hanya akun tester/developer yang bisa login.
 
+## Pemasaran per cabang
+
+Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori konten buatan bisnis masing-masing milik **satu cabang** (`company_id`). Kategori bawaan Luma tetap tersedia di semua cabang.
+
+- Membuat brief, folder, kategori, atau akun: kirim `company_id` (kosong = Pusat). Cabang tidak bisa diubah setelah dibuat. Tombol Hubungkan: `GET /marketing-social-accounts/oauth/:platform_id/start?company_id=`.
+- Aset mengikuti cabang foldernya; konten & jadwal mengikuti cabang brief-nya, dan hanya bisa memakai akun, kategori, referensi, dan produk dari cabang itu.
+- Semua daftar menerima `?company_id=`; tanpa itu isinya semua cabang yang boleh dibuka peminta. Nama brief, nama folder, nama kategori, dan akun sosial media unik per cabang.
+
+## Slide dan Story (`/api/marketing-contents`)
+
+`media_type` konten: `image`, `carousel` (slide), `story`, atau `video`. Slide dan Story diposting otomatis ke Instagram dan Facebook; akun TikTok otomatis ditolak karena API-nya hanya menerima video dari Luma.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| POST | `/api/marketing-contents/upload` | Multipart: `images` (1 sampai 10, JPG/PNG/WEBP, maks. 10 MB per gambar), `placement` (`feed` / `story`), `account_ids[]`, `caption?`, `publish_at?`, `company_id?`. Tanpa AI dan tanpa brief, langsung disetujui |
+| GET | `/api/marketing-contents/makers` | AI milik Owner yang bisa dipilih sebagai pembuat (`mcp_connection_id`) |
+| GET | `/api/marketing-contents/:id/brief` | Perintah siap tempel dan gambar lampirannya, untuk mengerjakan konten ini di AI mana saja |
+| POST | `/api/marketing-contents/:id/result` | Multipart: `images` (sebanyak slidenya) dan `caption`, hasil kerja manual |
+| POST | `/api/marketing-contents/generate` | Dibuat AI: `media_type: "carousel"` + `slide_count` (3, 4, 5), atau `media_type: "story"`. Jadwal tayang menerima field yang sama |
+| POST, PUT | `/api/marketing-schedules` | Konten rutin dibuat AI. `categories: [{category_id} atau {category_name}]` bergantian tiap hari tayang, `prepare_weekly` membuat konten Senin sampai Minggu sejak Sabtu sebelumnya, `with_story` menambah Story bertopik sama 30 menit setelah postingan (Instagram dan Facebook), `facebook_single_image` membuat jadwal slide memakai satu gambar di Facebook |
+| POST | `/api/marketing-contents/:id/resume` | Lanjutkan video atau slide yang berhenti di tengah; yang sudah jadi tidak dibuat ulang |
+
+- Unggahan `feed` dengan beberapa gambar menjadi satu postingan slide; `story` menjadi satu konten per gambar, tayang berurutan.
+- Gambar disimpan sebagai JPEG. Slide memakai rasio slide pertama (4:5 sampai 1.91:1), Story 9:16; gambar yang rasionya berbeda tetap utuh dengan latar blur.
+- Sebelum membuat konten, AI membandingkan hasil postingan 90 hari terakhir cabang itu di platform yang sama (minimal 5 postingan yang sudah punya angka) dan menyimpan 3 pelajarannya di `evaluation`. Data belum cukup atau evaluasi gagal: `evaluation` kosong dan konten tetap dibuat.
+- Konten tanpa perintah: idenya mengikuti momen terdekat dari waktu tayang (Ramadhan, Idul Fitri, Natal, Tahun Baru, Imlek, dan lainnya; `marketing-contents/moments.ts`).
+- Slide buatan AI: logo asli dari brief hanya tampil di slide terakhir.
+- `slides` berisi semua gambar slide; `result_url` berisi sampulnya (salinan slide pertama).
+
+## Audiens (`/api/marketing-audience`)
+
+Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. Worker `marketing-audience` membaca platform tiap 6 jam per akun (dan langsung setelah akun dihubungkan lewat login) dan menyimpan satu baris per akun per hari di `marketing_audience_snapshots`; hasil postingan 30 hari terakhir disimpan di `marketing_publications.insights`.
+
+| Method | Endpoint | Fungsi |
+|---|---|---|
+| GET | `/api/marketing-audience` | Semua akun (`?company_id=`): `status`, pengikut dan perubahannya, jangkauan, tayangan, interaksi 28 hari, dan `demographics` (`followers`, `engaged`) per `age`, `gender`, `city`, `country` |
+| GET | `/api/marketing-audience/posts` | Postingan yang sudah tayang beserta `insights` (`?company_id=`, `?social_account_id=`, `?search=` di caption, `?category_id=` atau `none`, `?media_type=`, pagination) |
+| POST | `/api/marketing-audience/:id/refresh` | Baca ulang satu akun sekarang, paling cepat 5 menit sekali |
+
+- Meta baru memberi demografi setelah akun punya 100 pengikut (`status: "too_small"`). Umur dan gender hanya ada untuk Instagram; Facebook hanya memberi kota dan negara. Demografi hanya ada per akun, tidak per postingan.
+- Izin: Instagram `instagram_manage_insights` (Login Terpadu) atau `instagram_business_manage_insights`, Facebook `read_insights`. Akun yang belum memberi izin ditandai `need_permission` dan perlu dihubungkan ulang. Bila login memakai `config_id`, tambahkan izinnya di Konfigurasi dashboard Meta.
+- TikTok belum didukung (`unsupported`).
+
 ## Brief & Aset (`/api/marketing-briefs`)
 
 Brief brand yang jadi acuan AI saat membuat caption, gambar, dan video. Satu bisnis boleh punya beberapa brief (per brand / lini produk); `is_active = false` = tidak dipakai AI.
 
-- **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per bisnis), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
-- **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `foto_lainnya`), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
+- **Brief** (`marketing_briefs`, body JSON): `brand_name` (wajib, unik per cabang), `description`, `selling_points[]`, `tone`, `audience` (`age`, `gender`, `location`, `interests[]`, `problems[]`), `brand_colors[]` (hex), `hashtags[]` (otomatis diawali `#`), `rules` (`allowed_claims[]`, `forbidden_words[]`, `must_mention[]`), `notes`. Brief diubah di baris yang sama; `version` naik setiap isinya berubah (mengaktifkan/menonaktifkan tidak dihitung).
+- **Aset** (`marketing_brief_assets`, 1 brief → banyak aset, `multipart/form-data`): `kind` (`logo`, `foto_produk`, `contoh_gaya` = poster brand sendiri yang gayanya ditiru di semua gambar brief ini, maks. 3 terpakai), `name`, `product_id`, gambar di field `file`. Aset baru wajib punya `file` **atau** `product_id` (memakai foto produk itu). File disimpan lewat service documents (tabel `files`, `ref_type = FILE_MARKETING_BRIEF_ASSET`) dan `file_id` + `file_url` disalin ke aset, seperti `photo_id` + `photo_url` di produk. Foto produk yang dipinjam tidak ikut terhapus saat aset dihapus.
 
 | Method | Endpoint | Keterangan |
 |---|---|---|
@@ -540,10 +858,10 @@ Langkah di dashboard aplikasi Meta:
 2. **Instagram** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola pesan & konten di Instagram** → **API setup with Instagram login**
    - **Instagram app ID** → `INSTAGRAM_APP_ID` (berbeda dari Meta App ID)
    - **Instagram app secret** → `INSTAGRAM_APP_SECRET`
-   - Izin: `instagram_business_basic`, `instagram_business_content_publish`
+   - Izin: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_insights`
    - Redirect URL: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/instagram/callback`
 3. **Facebook (Halaman)** — Dasbor → *Sesuaikan kasus penggunaan* **Kelola semua hal di Halaman Anda**
-   - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`
+   - Izin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `read_insights`
    - **Facebook Login for Business → Pengaturan → URI Pengalihan OAuth yang Valid**: `<OAUTH_REDIRECT_BASE_URL>/api/marketing-social-accounts/oauth/facebook/callback`
    - Bila Facebook menolak login karena izin/scope tidak valid: **Facebook Login for Business → Konfigurasi → Buat konfigurasi** (jenis *Token akses pengguna*, izin di atas), lalu isi ID-nya ke `META_LOGIN_CONFIG_ID`
 4. **Peran aplikasi → Peran**: akun Facebook pembuat aplikasi otomatis Admin. Tambahkan akun IG yang diuji sebagai **Penguji Instagram**, lalu terima undangannya di aplikasi Instagram (Pengaturan → Aplikasi dan situs web → Undangan penguji). Akun IG harus **akun profesional** (Bisnis/Kreator).

@@ -27,6 +27,7 @@ const PROMO_FILTERABLE_KEYS = [
   'status',
   'user_id',
   'owner_id',
+  'company_id',
   'created_at',
   'created_by',
   'updated_at',
@@ -48,11 +49,9 @@ const buildPromoQueryOptions = (req: Request) => {
 export const createPromo = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await createPromoService(
       req.body,
-      { user_id, role, email },
+      req.user!,
       t,
     );
 
@@ -68,7 +67,6 @@ export const createPromo = async (req: Request, res: Response): Promise<void> =>
 export const getAllPromos = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildPromoQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
     const { search } = req.query as { search?: string };
@@ -81,7 +79,7 @@ export const getAllPromos = async (req: Request, res: Response): Promise<void> =
       total_terjadwal,
       total_selesai,
       total_nonaktif,
-    } = await getAllPromosService({ user_id, role }, where, order, page, limit, t, search);
+    } = await getAllPromosService(req.user!, where, order, page, limit, t, search);
 
     await t.commit();
     sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil data promo', {
@@ -101,11 +99,8 @@ export const getAllPromos = async (req: Request, res: Response): Promise<void> =
 export const getActivePromos = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-    const result = await getActivePromosService(
-      { user_id, role },
-      t,
-    );
+    const { where } = buildPromoQueryOptions(req);
+    const result = await getActivePromosService(req.user!, where, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil promo aktif');
@@ -119,10 +114,9 @@ export const getActivePromos = async (req: Request, res: Response): Promise<void
 export const getPromoById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const result = await getPromoByIdService(
       req.params['id'] as string,
-      { user_id, role },
+      req.user!,
       t,
     );
 
@@ -138,12 +132,10 @@ export const getPromoById = async (req: Request, res: Response): Promise<void> =
 export const updatePromo = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await updatePromoService(
       req.params['id'] as string,
       req.body,
-      { user_id, role, email },
+      req.user!,
       t,
     );
 
@@ -159,11 +151,9 @@ export const updatePromo = async (req: Request, res: Response): Promise<void> =>
 export const togglePromoActive = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await togglePromoActiveService(
       req.params['id'] as string,
-      { user_id, role, email },
+      req.user!,
       t,
     );
 
@@ -179,11 +169,9 @@ export const togglePromoActive = async (req: Request, res: Response): Promise<vo
 export const deletePromo = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     await deletePromoService(
       req.params['id'] as string,
-      { user_id, role, email },
+      req.user!,
       t,
     );
 

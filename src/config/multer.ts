@@ -59,4 +59,53 @@ export const mediaUpload = multer({
   },
 });
 
+// Unggah Konten pemasaran: gambar jadi untuk postingan, slide, atau Story
+export const CONTENT_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const CONTENT_IMAGE_MAX_SIZE = 10 * 1024 * 1024;
+
+export const contentImageUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (_req, file, cb) => {
+    if (CONTENT_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Tipe file tidak didukung: ${file.mimetype}. Gunakan JPG, PNG, atau WEBP`));
+    }
+  },
+  limits: {
+    fileSize: CONTENT_IMAGE_MAX_SIZE,
+  },
+});
+
+// Lampiran laporan Bantuan & Masukan: tangkapan layar atau PDF, maksimal 5MB
+export const FEEDBACK_ATTACHMENT_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+export const FEEDBACK_ATTACHMENT_MAX_SIZE = 5 * 1024 * 1024;
+
+export const feedbackUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (_req, file, cb) => {
+    if (FEEDBACK_ATTACHMENT_MIME_TYPES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Tipe file tidak didukung: ${file.mimetype}. Gunakan JPG, PNG, WEBP, atau PDF`));
+    }
+  },
+  limits: {
+    fileSize: FEEDBACK_ATTACHMENT_MAX_SIZE,
+  },
+});
+
+// Lampiran Chat AI. Jenisnya diperiksa dari nama & isi file di service (ai-analyst/attachments.ts), karena HP
+// sering mengirim .md dan .csv dengan tipe yang salah
+export const CHAT_MAX_FILES = 10;
+export const CHAT_MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+export const chatUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    files: CHAT_MAX_FILES,
+    fileSize: CHAT_MAX_FILE_SIZE,
+  },
+});
+
 export default upload;

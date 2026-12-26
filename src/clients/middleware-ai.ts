@@ -1,5 +1,7 @@
 import axios, { AxiosError, type Method } from 'axios';
+import jwt from 'jsonwebtoken';
 import { AppError, BadRequestError, InternalServerError } from '../utils/app-error';
+import { AIError, toAIError } from './ai-error';
 
 /**
  * Client ke Middleware AI (skill, MCP, akun AI Gemini, gambar & video).
@@ -179,7 +181,11 @@ export const listAIAccounts = (auth: MiddlewareAuth) => request<MiddlewareAIAcco
 export const checkAIAccount = (auth: MiddlewareAuth, id: string) =>
   request<MiddlewareAIAccount>(auth, 'POST', `/api/ai/accounts/${encodeURIComponent(id)}/check`, undefined, CHECK_TIMEOUT_MS);
 
-export const updateAIAccount = (auth: MiddlewareAuth, id: string, input: { enabled?: boolean; name?: string }) =>
+/** Hubungkan akun lewat API key. Key yang ditolak penyedianya tidak disimpan middleware (400) */
+export const createAIAccount = (auth: MiddlewareAuth, input: { provider_id: string; name: string; api_key: string }) =>
+  request<MiddlewareAIAccount>(auth, 'POST', '/api/ai/accounts', input, CHECK_TIMEOUT_MS);
+
+export const updateAIAccount = (auth: MiddlewareAuth, id: string, input: { enabled?: boolean; name?: string; api_key?: string }) =>
   request<MiddlewareAIAccount>(auth, 'PATCH', `/api/ai/accounts/${encodeURIComponent(id)}`, input, CHECK_TIMEOUT_MS);
 
 export const deleteAIAccount = (auth: MiddlewareAuth, id: string) =>
@@ -226,30 +232,53 @@ const routerConfig = () => {
 const generationTimeout = () => Number(process.env.MIDDLEWARE_TIMEOUT_MS) || 180000;
 
 interface OpenAIErrorBody {
-  error?: { message?: string } | string;
+  error?: { message?: string; type?: string } | string;
   message?: string;
 }
 
+const generationMessage = ({ status, data }: NonNullable<AxiosError<OpenAIErrorBody>['response']>): string => {
+  const body = data && typeof data === 'object' ? data : {};
+  return (typeof body.error === 'string' ? body.error : body.error?.message) ?? body.message ?? `AI menolak permintaan (HTTP ${status})`;
+};
+
 const toGenerationError = (err: AxiosError<OpenAIErrorBody>): AppError => {
   if (err.response) {
-    const { status, data } = err.response;
+    const { status } = err.response;
     if (status === 401) return toAppError(err as unknown as AxiosError<MiddlewareResponse<unknown>>);
-    const body = data && typeof data === 'object' ? data : {};
-    const message = (typeof body.error === 'string' ? body.error : body.error?.message) ?? body.message ?? `AI menolak permintaan (HTTP ${status})`;
-    return new AppError(`AI: ${message}`, status >= 500 ? 502 : 400);
+    return new AppError(`AI: ${generationMessage(err.response)}`, status >= 500 ? 502 : 400);
   }
   if (err.code === 'ECONNABORTED') return new AppError('AI tidak merespons dalam batas waktu, silakan coba lagi', 504);
   return new AppError('Tidak dapat terhubung ke middleware AI, pastikan servernya berjalan', 502);
 };
 
-const generationRequest = async <T>(auth: { apiKey: string }, method: Method, path: string, body?: unknown, extraHeaders?: Record<string, string>) => {
+// jenis error middleware saat source "account-only" dan usaha ini belum menghubungkan akun AI
+const NO_AI_ACCOUNT = 'no_ai_account';
+
+// chat gagal karena limit atau gangguan: pesannya dibuat mudah dimengerti owner. Gambar dan video tetap memakai
+// pesan middleware, karena isinya sudah menjelaskan akun atau model mana yang bermasalah
+const toChatError = (err: AxiosError<OpenAIErrorBody>): AppError => {
+  if (err.response?.status === 401) return toGenerationError(err);
+  const error = err.response?.data?.error;
+  if (typeof error === 'object' && error.type === NO_AI_ACCOUNT) return new AIError('ai_trial_used');
+  return toAIError(err, err.response ? generationMessage(err.response) : err.message) ?? toGenerationError(err);
+};
+
+const generationResponse = async <T>(
+  auth: { apiKey: string },
+  method: Method,
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+  timeout = generationTimeout(),
+  toError = toGenerationError
+) => {
   const router = routerConfig();
   try {
-    const { data } = await axios.request<T>({
+    return await axios.request<T>({
       method,
       url: `${getMiddlewareBaseUrl()}${path}`,
       data: body,
-      timeout: generationTimeout(),
+      timeout,
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
       headers: {
@@ -260,32 +289,95 @@ const generationRequest = async <T>(auth: { apiKey: string }, method: Method, pa
         ...extraHeaders,
       },
     });
-    return data;
   } catch (err) {
-    throw toGenerationError(err as AxiosError<OpenAIErrorBody>);
+    throw toError(err as AxiosError<OpenAIErrorBody>);
   }
 };
 
-/** Bagian pesan chat: teks, atau gambar (URL / data URI base64) untuk model yang bisa melihat gambar */
-export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+const generationRequest = async <T>(...args: Parameters<typeof generationResponse>) => (await generationResponse<T>(...args)).data;
+
+// ---------- konteks Luma untuk luma-mcp (X-Luma-Context) ----------
+
+/** Siapa yang bertanya: usaha (owner_id) dan email user yang login, dari requester yang sudah diautentikasi */
+export interface LumaContext {
+  ownerId: string;
+  email?: string;
+}
+
+const LUMA_CONTEXT_HEADER = 'X-Luma-Context';
+const LUMA_CONTEXT_TTL_SECONDS = 300;
+const LUMA_APP_ENVS = ['dev', 'uat', 'prod'];
+
+/**
+ * Token X-Luma-Context untuk luma-mcp (pengetahuan & data bisnis Luma), dikirim bersama chat ke middleware.
+ * Middleware meneruskannya apa adanya ke server MCP "luma" (forward_headers di mcp.json); hanya luma-mcp yang
+ * memeriksanya dengan LUMA_CONTEXT_SECRET yang sama. Karena ditandatangani di sini, middleware maupun user tidak
+ * bisa meminta data usaha lain. Berlaku 5 menit, lebih lama dari batas tunggu satu chat (ANSWER_TIMEOUT_MS di ai-analyst). Null bila LUMA_CONTEXT_SECRET atau
+ * LUMA_APP_ENV belum diisi: chat tetap jalan, hanya tanpa tool luma-mcp.
+ */
+export const lumaContextToken = (context: LumaContext): string | null => {
+  const secret = process.env.LUMA_CONTEXT_SECRET?.trim();
+  const env = process.env.LUMA_APP_ENV?.trim();
+  if (!secret || !env) return null;
+  if (!LUMA_APP_ENVS.includes(env)) throw new InternalServerError('LUMA_APP_ENV harus dev, uat, atau prod');
+  if (secret.length < 32) throw new InternalServerError('LUMA_CONTEXT_SECRET minimal 32 karakter');
+  return jwt.sign({ owner_id: context.ownerId, env, ...(context.email && { email: context.email }) }, secret, {
+    algorithm: 'HS256',
+    issuer: 'luma-backend',
+    audience: 'luma-mcp',
+    expiresIn: LUMA_CONTEXT_TTL_SECONDS,
+  });
+};
+
+/** Header X-Luma-Context untuk request ke middleware (kosong bila belum dikonfigurasi) */
+export const lumaContextHeaders = (context?: LumaContext): Record<string, string> => {
+  const token = context ? lumaContextToken(context) : null;
+  return token ? { [LUMA_CONTEXT_HEADER]: token } : {};
+};
+
+/**
+ * Bagian pesan chat: teks, gambar (URL / data URI base64) untuk model yang bisa melihat gambar, atau file
+ * (data URI base64) yang isinya dibaca middleware menjadi teks: PDF, Word, Excel, CSV, Markdown, dst.
+ */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file: { filename: string; file_data: string } };
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string | ChatContentPart[];
 }
 
+export interface ChatOptions {
+  conversationId?: string;
+  maxTokens?: number;
+  tools?: boolean;
+  context?: LumaContext;
+  timeoutMs?: number;
+  /**
+   * account-first: akun AI milik usaha dulu, 9Router bawaan Luma sebagai cadangan. account-only: hanya akun AI milik
+   * usaha. Kosong: 9Router dulu, akun AI milik usaha sebagai cadangan.
+   */
+  source?: 'account-first' | 'account-only';
+}
+
+// di request: siapa yang menjawab; di respons: "account" bila yang menjawab akun AI milik usaha
+const AI_SOURCE_HEADER = 'X-AI-Source';
+
 /**
  * Chat lewat middleware. Middleware memilih skill, context pack, dan catatan memori dari teks pesan user
  * terakhir, jadi teks user sebaiknya berisi permintaan yang sebenarnya. tools: false (tool_choice "none")
- * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori.
+ * menahan tool middleware (mis. generate_image) tanpa mematikan skill & memori. context: usaha & user yang
+ * bertanya, supaya tool luma-mcp (pengetahuan & data bisnis) bisa dipakai untuk usaha itu saja.
  */
-export const chatCompletion = async (
+export const chatWithSource = async (
   auth: { apiKey: string },
   messages: ChatMessage[],
-  options: { conversationId?: string; maxTokens?: number; tools?: boolean } = {}
-): Promise<string> => {
+  options: ChatOptions = {}
+): Promise<{ text: string; byAccount: boolean }> => {
   const { model } = routerConfig();
-  const data = await generationRequest<{ choices?: { message?: { content?: string | null } }[] }>(
+  const { data, headers } = await generationResponse<{ choices?: { message?: { content?: string | null } }[] }>(
     auth,
     'POST',
     '/v1/chat/completions',
@@ -296,12 +388,21 @@ export const chatCompletion = async (
       ...(options.maxTokens && { max_tokens: options.maxTokens }),
       ...(options.tools === false && { tool_choice: 'none' }),
     },
-    options.conversationId ? { 'X-Conversation-Id': options.conversationId } : undefined
+    {
+      ...(options.conversationId && { 'X-Conversation-Id': options.conversationId }),
+      ...lumaContextHeaders(options.context),
+      ...(options.source && { [AI_SOURCE_HEADER]: options.source }),
+    },
+    options.timeoutMs,
+    toChatError
   );
   const text = data.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new AppError('AI tidak mengembalikan jawaban', 502);
-  return text;
+  if (!text) throw new AIError('ai_unavailable', 'AI tidak mengembalikan jawaban');
+  return { text, byAccount: headers[AI_SOURCE_HEADER.toLowerCase()] === 'account' };
 };
+
+/** chatWithSource untuk pemanggil yang hanya butuh jawabannya */
+export const chatCompletion = async (...args: Parameters<typeof chatWithSource>): Promise<string> => (await chatWithSource(...args)).text;
 
 export interface GeneratedImageResult {
   buffer: Buffer;
@@ -317,7 +418,7 @@ const IMAGE_SIGNATURES: [string, number[]][] = [
   ['image/gif', [0x47, 0x49, 0x46]],
 ];
 
-const detectImageType = (buffer: Buffer): string | null =>
+export const detectImageType = (buffer: Buffer): string | null =>
   IMAGE_SIGNATURES.find(([, bytes]) => bytes.every((byte, index) => buffer[index] === byte))?.[0] ?? null;
 
 type ImagesResponse = { model?: string; data?: { b64_json?: string; url?: string }[] };
@@ -344,6 +445,10 @@ const readGeneratedImage = async (data: ImagesResponse, requestedModel: string):
   return { buffer, mimeType, model: data.model || requestedModel };
 };
 
+// middleware mencoba akun Gemini bisnis lalu model cadangan, masing-masing sampai 10 menit; batas yang lebih pendek
+// membuang gambar cadangan yang sedang dibuat
+const IMAGE_TIMEOUT_MS = 21 * 60 * 1000;
+
 /**
  * Buat satu gambar (POST /v1/images/generations). Middleware memilih model gambar akun bisnis bila model
  * "auto" (model yang menolak dilewati sementara), lalu menyimpan gambarnya ke Galeri Gambar middleware
@@ -354,13 +459,20 @@ export const generateImage = async (
   input: { prompt: string; size: string; alt: string; model?: string }
 ): Promise<GeneratedImageResult> => {
   const requestedModel = input.model || 'auto';
-  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/generations', {
-    model: requestedModel,
-    prompt: input.prompt,
-    n: 1,
-    size: input.size,
-    alt: input.alt,
-  });
+  const data = await generationRequest<ImagesResponse>(
+    auth,
+    'POST',
+    '/v1/images/generations',
+    {
+      model: requestedModel,
+      prompt: input.prompt,
+      n: 1,
+      size: input.size,
+      alt: input.alt,
+    },
+    undefined,
+    IMAGE_TIMEOUT_MS
+  );
   return readGeneratedImage(data, requestedModel);
 };
 
@@ -380,13 +492,20 @@ export const editImage = async (
   input: { prompt: string; size: string; alt: string; images: InputImage[]; model?: string }
 ): Promise<GeneratedImageResult> => {
   const requestedModel = input.model || 'auto';
-  const data = await generationRequest<ImagesResponse>(auth, 'POST', '/v1/images/edits', {
-    model: requestedModel,
-    prompt: input.prompt,
-    size: input.size,
-    alt: input.alt,
-    images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
-  });
+  const data = await generationRequest<ImagesResponse>(
+    auth,
+    'POST',
+    '/v1/images/edits',
+    {
+      model: requestedModel,
+      prompt: input.prompt,
+      size: input.size,
+      alt: input.alt,
+      images: input.images.map((image) => `data:${image.mimeType};base64,${image.buffer.toString('base64')}`),
+    },
+    undefined,
+    IMAGE_TIMEOUT_MS
+  );
   return readGeneratedImage(data, requestedModel);
 };
 

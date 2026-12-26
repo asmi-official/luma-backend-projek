@@ -1,7 +1,7 @@
 import logger from '../../config/logger';
 import { planSchedules } from '../../services/marketing-schedules/planner';
-import { claimDuePublication, failStalePublishing } from '../../services/marketing-publications/repository';
-import { publishPublication } from '../../services/marketing-publications/publisher';
+import { claimDuePublication } from '../../services/marketing-publications/repository';
+import { failInterruptedPublications, publishPublication } from '../../services/marketing-publications/publisher';
 import type { WorkerDefinition } from '../index';
 
 // perencana: tiap menit cek jadwal aktif, buat konten & tayang untuk jam tayang yang sudah dekat
@@ -28,7 +28,7 @@ const publish = async (): Promise<void> => {
   if (publishing) return;
   publishing = true;
   try {
-    const stale = await failStalePublishing(new Date(Date.now() - STALE_PUBLISHING_MS));
+    const stale = await failInterruptedPublications(new Date(Date.now() - STALE_PUBLISHING_MS));
     if (stale > 0) logger.warn(`[worker:marketing-publisher] ${stale} tayang terputus ditandai gagal`);
 
     for (let id = await claimDuePublication(); id; id = await claimDuePublication()) {

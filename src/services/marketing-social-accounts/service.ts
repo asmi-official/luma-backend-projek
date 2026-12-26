@@ -13,7 +13,7 @@ import {
   findIdsWithRefreshToken,
 } from './repository';
 import { findFlexParamById } from '../flex-params/repository';
-import { resolveOwnerId } from '../products/service';
+import { assertBranchAccess, assertSameBranch, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { encrypt, decrypt } from '../../utils/encryption';
@@ -118,7 +118,7 @@ const profileColumns = (profile: SocialProfile) => ({
 const testConnection = async (
   connection: SocialConnection,
   tokens: SocialTokens,
-  scope: { owner_id: string; platform_id: string; excludeId: string | null },
+  scope: { company_id: string | null; platform_id: string; excludeId: string | null },
   t: Transaction
 ) => {
   const verified = await connection.verify(tokens);
@@ -127,9 +127,9 @@ const testConnection = async (
     finalTokens = await connection.refresh(finalTokens);
   }
 
-  // akun yang sama tidak boleh dihubungkan dua kali oleh bisnis yang sama
+  // akun yang sama tidak boleh dihubungkan dua kali di cabang yang sama
   const duplicate = await findDuplicateSocialAccount(
-    scope.owner_id,
+    scope.company_id,
     scope.platform_id,
     verified.profile.external_id,
     scope.excludeId,
@@ -159,15 +159,18 @@ const withAutoRenew = async <T extends MarketingSocialAccount>(accounts: T[], t:
   return accounts;
 };
 
-const getOwnedAccount = async (id: string, owner_id: string, t: Transaction, withTokens = false) => {
+const getOwnedAccount = async (id: string, requester: { user_id: string; role: string }, t: Transaction, withTokens = false) => {
+  const owner_id = await resolveOwnerId(requester, t);
   const account = withTokens ? await findSocialAccountWithTokens(id, t) : await findSocialAccountById(id, t);
   if (!account || account.owner_id !== owner_id) throw new NotFoundError('Akun sosial media tidak ditemukan');
+  await assertBranchAccess(requester, account.company_id, t, 'Akun sosial media tidak ditemukan');
   return account;
 };
 
 export const createSocialAccountService = async (input: CreateSocialAccountInput, requester: Requester, t: Transaction) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
   const platform = await resolvePlatform(input.platform_id, t);
   const accessToken = input.access_token?.trim();
   const publish_mode = resolvePublishMode(input.publish_mode, accessToken ? 'api' : 'manual');
@@ -186,6 +189,7 @@ export const createSocialAccountService = async (input: CreateSocialAccountInput
         is_active: input.is_active ?? true,
         user_id: requester.user_id,
         owner_id,
+        company_id,
         created_by: requester.email,
         updated_by: requester.email,
       },
@@ -215,6 +219,7 @@ export const createSocialAccountService = async (input: CreateSocialAccountInput
       is_active: input.is_active ?? true,
       user_id: requester.user_id,
       owner_id,
+      company_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -224,7 +229,7 @@ export const createSocialAccountService = async (input: CreateSocialAccountInput
   const { profile, tokens: verifiedTokens } = await testConnection(
     connection,
     tokens,
-    { owner_id, platform_id: platform.id, excludeId: created.id },
+    { company_id, platform_id: platform.id, excludeId: created.id },
     t
   );
 
@@ -250,14 +255,16 @@ export const getAllSocialAccountsService = async (
   page: number,
   limit: number,
   t: Transaction,
-  search?: string
+  search?: string,
+  company_id?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
+  const scope = await branchScope(requester, owner_id, company_id, t);
   const keyword = search?.trim();
   const effectiveWhere = {
     ...where,
-    owner_id,
+    ...scope,
     ...(keyword && {
       [Op.and]: [
         {
@@ -272,15 +279,14 @@ export const getAllSocialAccountsService = async (
 
   const { rows, count } = await findAllSocialAccounts(effectiveWhere, order, page, limit, t);
   await withAutoRenew(rows, t);
-  // ringkasan dihitung untuk seluruh akun bisnis, tidak ikut filter, supaya kartu di atas tabel tetap utuh
-  const summary = await countSocialAccountSummary({ owner_id }, t);
+  // ringkasan dihitung untuk seluruh akun cabang itu, tidak ikut filter, supaya kartu di atas tabel tetap utuh
+  const summary = await countSocialAccountSummary(scope, t);
 
   return { rows, count, ...summary };
 };
 
 export const getSocialAccountByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const [account] = await withAutoRenew([await getOwnedAccount(id, owner_id, t)], t);
+  const [account] = await withAutoRenew([await getOwnedAccount(id, requester, t)], t);
   return account;
 };
 
@@ -291,8 +297,8 @@ export const updateSocialAccountService = async (
   t: Transaction
 ) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const account = await getOwnedAccount(id, owner_id, t, true);
+  const account = await getOwnedAccount(id, requester, t, true);
+  assertSameBranch(account.company_id, input.company_id);
   const platformName = (account.get('platform') as { value_param?: string } | null)?.value_param ?? '';
 
   const publish_mode = resolvePublishMode(input.publish_mode, account.publish_mode);
@@ -338,7 +344,7 @@ export const updateSocialAccountService = async (
     const { profile, tokens: verifiedTokens } = await testConnection(
       connection,
       tokens,
-      { owner_id, platform_id: account.platform_id, excludeId: id },
+      { company_id: account.company_id, platform_id: account.platform_id, excludeId: id },
       t
     );
 
@@ -360,8 +366,7 @@ export const updateSocialAccountService = async (
 
 export const deleteSocialAccountService = async (id: string, requester: Requester, t: Transaction) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
-  await getOwnedAccount(id, owner_id, t);
+  await getOwnedAccount(id, requester, t);
   await deleteSocialAccount(id, requester.email, t);
 };
 
@@ -371,8 +376,7 @@ export const deleteSocialAccountService = async (id: string, requester: Requeste
  */
 export const checkSocialAccountService = async (id: string, requester: Requester, t: Transaction) => {
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const account = await getOwnedAccount(id, owner_id, t, true);
+  const account = await getOwnedAccount(id, requester, t, true);
   const platformName = (account.get('platform') as { value_param?: string } | null)?.value_param ?? '';
   const tokens = decryptTokens(account);
 
@@ -495,6 +499,7 @@ interface OAuthState {
   role: string;
   email: string;
   pid: string; // platform_id
+  cid: string; // company_id: cabang yang membuka tombol Hubungkan
 }
 
 const platformKey = (platformName: string) => platformName.trim().toLowerCase();
@@ -531,8 +536,15 @@ export const getSocialPlatformsService = async (t: Transaction) => {
 };
 
 /** Link login resmi platform. state ditandatangani & kedaluwarsa 10 menit, jadi callback tahu siapa yang menghubungkan */
-export const startSocialOAuthService = async (platform_id: string, requester: Requester, t: Transaction) => {
+export const startSocialOAuthService = async (
+  platform_id: string,
+  company_id: string | undefined,
+  requester: Requester,
+  t: Transaction
+) => {
   assertOwner(requester);
+  const owner_id = await resolveOwnerId(requester, t);
+  const branch = await resolveBranch(requester, owner_id, company_id, t);
   const platform = await resolvePlatform(platform_id, t);
   const oauth = getSocialOAuth(platform.value_param);
 
@@ -540,7 +552,7 @@ export const startSocialOAuthService = async (platform_id: string, requester: Re
   if (!oauth.isConfigured()) throw new BadRequestError(`Login ${platform.value_param} belum disiapkan. Hubungi admin Luma.`);
 
   const state = jwt.sign(
-    { uid: requester.user_id, role: requester.role, email: requester.email, pid: platform.id } satisfies OAuthState,
+    { uid: requester.user_id, role: requester.role, email: requester.email, pid: platform.id, cid: branch.id } satisfies OAuthState,
     oauthSecret(),
     { expiresIn: OAUTH_STATE_TTL, audience: OAUTH_STATE_AUDIENCE }
   );
@@ -569,7 +581,8 @@ export const completeSocialOAuthService = async (
 
   const requester: Requester = { user_id: payload.uid, role: payload.role, email: payload.email };
   assertOwner(requester);
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const { id: company_id } = await resolveBranch(requester, owner_id, payload.cid, t);
   const platform = await resolvePlatform(payload.pid, t);
   if (platformKey(platform.value_param) !== platformKey(platformParam)) {
     throw new BadRequestError('Platform login tidak cocok, ulangi dari tombol Hubungkan di Luma');
@@ -596,14 +609,14 @@ export const completeSocialOAuthService = async (
       updated_by: requester.email,
     };
 
-    const existing = await findDuplicateSocialAccount(owner_id, platform.id, profile.external_id, null, t);
+    const existing = await findDuplicateSocialAccount(company_id, platform.id, profile.external_id, null, t);
     if (existing) {
       await updateSocialAccount(existing.id, columns, t);
       accountIds.push(existing.id);
       reconnected += 1;
     } else {
       const created = await createSocialAccount(
-        { platform_id: platform.id, ...columns, is_active: true, user_id: requester.user_id, owner_id, created_by: requester.email },
+        { platform_id: platform.id, ...columns, is_active: true, user_id: requester.user_id, owner_id, company_id, created_by: requester.email },
         t
       );
       accountIds.push(created.id);

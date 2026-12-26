@@ -1,4 +1,4 @@
-import { Transaction } from 'sequelize';
+import { Op, Transaction, WhereOptions } from 'sequelize';
 import {
   createFlexParam,
   findFlexParamById,
@@ -6,31 +6,69 @@ import {
   updateFlexParam,
   deleteFlexParam,
 } from './repository';
-import { findUserById } from '../users/repository';
+import { assertBranchAccess, assertNotOwnerRole, assertSameBranch, findOwnerId, getAllowedBranchIds, getAllowedMenus, resolveBranch, type Requester } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import {
-  uploadDocumentService,
-  updateDocumentService,
+  saveAttachment,
   deleteDocumentService,
 } from '../documents/service';
-import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
-import { FlexParamCreationAttributes } from './model';
+import { NotFoundError, ConflictError, BadRequestError, ForbiddenError } from '../../utils/app-error';
+import type { FlexParamCreationAttributes } from './model';
+import { syncProductCategoryNames } from '../products/repository';
+import { CONTENT_CATEGORY_TYPE } from '../marketing-contents/model';
 import { CreateFlexParamInput, UpdateFlexParamInput } from './types';
 
 // type_param yang diakhiri '_OWNER' (CATEGORY_OWNER, ROLE_OWNER, dst) wajib value_param unik per owner_id
-const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith('_OWNER');
+const OWNER_SCOPED_SUFFIX = '_OWNER';
+const isOwnerScopedTypeParam = (type_param: string): boolean => type_param.endsWith(OWNER_SCOPED_SUFFIX);
 
-// owner_id tidak pernah dikirim client, tapi di-resolve dari requester:
-// - kalau requester owner → owner_id = user_id-nya sendiri
-// - kalau requester bukan owner (hrd, dll) → owner_id = header_id milik requester
-const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
-  t: Transaction
-): Promise<string | null> => {
-  if (requester.role === OWNER_ROLE) return requester.user_id;
+const CATEGORY_TYPE_PARAM = 'CATEGORY_OWNER';
 
-  const requesterUser = await findUserById(requester.user_id, t);
-  return requesterUser?.header_id ?? null;
+// selain itu (menu, satuan, metode bayar, bank, dst) adalah master yang dipakai semua usaha
+const assertNotShared = (...type_params: (string | undefined)[]): void => {
+  if (type_params.some((type_param) => type_param && !isOwnerScopedTypeParam(type_param))) {
+    throw new ForbiddenError('Data master ini dipakai semua usaha, jadi tidak dapat diubah lewat API');
+  }
+};
+
+/** Yang boleh dibaca peminta: master bersama, dan data usahanya sendiri di cabang yang boleh dikelolanya */
+export const visibleFlexParams = async (requester: Requester, t: Transaction): Promise<WhereOptions> => {
+  const [owner_id, branchIds] = [await findOwnerId(requester, t), await getAllowedBranchIds(requester, t)];
+  const own = {
+    [Op.and]: [
+      { owner_id },
+      // role tidak punya cabang, kategori punya
+      ...(branchIds ? [{ company_id: { [Op.or]: [{ [Op.is]: null }, { [Op.in]: branchIds }] } }] : []),
+    ],
+  };
+  // bawaan Luma tanpa pemilik, dan master yang dulu dibuat dari akun seseorang tetapi dipakai semua usaha
+  const shared = [{ owner_id: null }, { type_param: { [Op.notRegexp]: `(${OWNER_SCOPED_SUFFIX}|^${CONTENT_CATEGORY_TYPE})$` } }];
+  return { [Op.or]: owner_id ? [...shared, own] : shared };
+};
+
+const assertOwnFlexParam = async (requester: Requester, flexParam: { owner_id?: string | null }, t: Transaction): Promise<void> => {
+  const owner_id = await findOwnerId(requester, t);
+  if (!owner_id || flexParam.owner_id !== owner_id) throw new NotFoundError('Flex param tidak ditemukan');
+};
+
+// karyawan hanya boleh menulis kategori produk di cabangnya, lewat menu Kategori.
+// role menentukan akses semua orang, jadi hanya owner yang boleh mengubahnya
+const assertCanWrite = async (
+  requester: Requester,
+  t: Transaction,
+  target: { type_param: string; company_id?: string | null },
+  newTypeParam?: string
+): Promise<void> => {
+  if (requester.role === OWNER_ROLE) return;
+
+  const isCategory = target.type_param === CATEGORY_TYPE_PARAM && (newTypeParam ?? target.type_param) === CATEGORY_TYPE_PARAM;
+  const menus = await getAllowedMenus(requester, t);
+  if (!isCategory || !menus?.includes('Kategori')) {
+    throw new ForbiddenError('Role Anda tidak punya akses untuk mengubah data ini');
+  }
+  if (target.company_id !== undefined) {
+    await assertBranchAccess(requester, target.company_id, t, 'Flex param tidak ditemukan');
+  }
 };
 
 // level tidak pernah dikirim/dipercaya dari client, selalu dihitung dari header_id:
@@ -51,20 +89,30 @@ const resolveLevel = async (headerId: string | null | undefined, t: Transaction)
 
 export const createFlexParamService = async (
   input: CreateFlexParamInput,
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
   file?: Express.Multer.File
 ) => {
+  assertNotShared(input.type_param);
+  await assertCanWrite(requester, t, { type_param: input.type_param });
+  if (input.type_param === 'ROLE_OWNER') assertNotOwnerRole(input.value_param, 'value_param');
+
   const id = crypto.randomUUID();
-  const owner_id = await resolveOwnerId(requester, t);
+  const owner_id = await findOwnerId(requester, t);
   const level = await resolveLevel(input.header_id, t);
+  const company_id =
+    input.type_param === CATEGORY_TYPE_PARAM && owner_id
+      ? (await resolveBranch(requester, owner_id, input.company_id, t)).id
+      : null;
 
   if (isOwnerScopedTypeParam(input.type_param)) {
     const duplicate = await findDuplicateFlexParam(
       input.type_param,
       input.value_param,
       owner_id,
-      t
+      t,
+      undefined,
+      company_id
     );
     if (duplicate) {
       throw new ConflictError('Value param sudah digunakan untuk type param ini', [
@@ -73,36 +121,28 @@ export const createFlexParamService = async (
     }
   }
 
-  let photo_id: string | null = null;
-  let photo_url: string | null = null;
-
-  // jika ada file → upload ke documents dulu, ambil id dan url nya
-  if (file) {
-    const doc = await uploadDocumentService(file, {
-      user_id: input.user_id,
-      created_by: input.created_by,
-      updated_by: input.updated_by,
-      ref_id: id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: null, url: null },
+    { ref_id: id, ref_type: 'FILE_FLEX_PARAM', user_id: input.user_id, email: input.created_by },
+    t
+  );
 
   return createFlexParam({
     ...input,
     id,
     owner_id,
+    company_id,
+    source_param_id: null,
     level,
-    photo_id,
-    photo_url,
+    photo_id: photo.id,
+    photo_url: photo.url,
   } as FlexParamCreationAttributes, t);
 };
 
 export const bulkCreateFlexParamService = async (
   inputs: CreateFlexParamInput[],
-  requester: { user_id: string; role: string },
+  requester: Requester,
   t: Transaction,
   files: (Express.Multer.File | undefined)[] = []
 ) => {
@@ -119,14 +159,21 @@ export const bulkCreateFlexParamService = async (
 export const updateFlexParamService = async (
   id: string,
   input: UpdateFlexParamInput,
+  requester: Requester,
   t: Transaction,
   file?: Express.Multer.File
 ) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
+  assertNotShared(flexParam.type_param, input.type_param);
+  await assertOwnFlexParam(requester, flexParam, t);
+  await assertCanWrite(requester, t, flexParam, input.type_param);
+  assertSameBranch(flexParam.company_id, input.company_id);
 
   const effectiveTypeParam = input.type_param ?? flexParam.type_param;
   const effectiveValueParam = input.value_param ?? flexParam.value_param;
+
+  if (effectiveTypeParam === 'ROLE_OWNER') assertNotOwnerRole(effectiveValueParam, 'value_param');
 
   // level dihitung ulang hanya kalau header_id ikut diubah, dan tidak boleh menjadikan dirinya sendiri sebagai header
   let level = flexParam.level;
@@ -145,7 +192,8 @@ export const updateFlexParamService = async (
       effectiveValueParam,
       flexParam.owner_id,
       t,
-      id
+      id,
+      flexParam.company_id
     );
     if (duplicate) {
       throw new ConflictError('Value param sudah digunakan untuk type param ini', [
@@ -154,40 +202,31 @@ export const updateFlexParamService = async (
     }
   }
 
-  let photo_id = flexParam.photo_id;
-  let photo_url = flexParam.photo_url;
+  const photo = await saveAttachment(
+    file,
+    { id: flexParam.photo_id, url: flexParam.photo_url },
+    { ref_id: flexParam.id, ref_type: 'FILE_FLEX_PARAM', user_id: flexParam.user_id, email: input.updated_by },
+    t
+  );
 
-  if (file && flexParam.photo_id) {
-    // sudah punya photo → update document (hapus file lama dari disk, simpan baru)
-    const updatedDoc = await updateDocumentService(flexParam.photo_id, {
-      updated_by: input.updated_by,
-      ref_id: flexParam.id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t, file);
-
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !flexParam.photo_id) {
-    // belum punya photo → create document baru
-    const doc = await uploadDocumentService(file, {
-      user_id: flexParam.user_id,
-      created_by: input.updated_by,
-      updated_by: input.updated_by,
-      ref_id: flexParam.id,
-      ref_type: 'FILE_FLEX_PARAM',
-    }, t);
-
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
-
-  await updateFlexParam(id, { ...input, level, photo_id, photo_url }, t);
+  const { owner_id, company_id, source_param_id } = flexParam;
+  await updateFlexParam(id, { ...input, id, owner_id, company_id, source_param_id, level, photo_id: photo.id, photo_url: photo.url }, t);
+  if (effectiveTypeParam === CATEGORY_TYPE_PARAM && effectiveValueParam !== flexParam.value_param) await syncProductCategoryNames([id], t);
 
   return findFlexParamById(id, t);
 };
 
-export const deleteFlexParamService = async (id: string, deleted_by: string, t: Transaction) => {
+export const deleteFlexParamService = async (
+  id: string,
+  deleted_by: string,
+  requester: Requester,
+  t: Transaction
+) => {
   const flexParam = await findFlexParamById(id, t);
   if (!flexParam) throw new NotFoundError('Flex param tidak ditemukan');
+  assertNotShared(flexParam.type_param);
+  await assertOwnFlexParam(requester, flexParam, t);
+  await assertCanWrite(requester, t, flexParam);
 
   // jika ada photo → hapus document + file fisik dari disk dulu
   if (flexParam.photo_id) {

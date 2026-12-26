@@ -13,12 +13,10 @@ import {
   deleteProduct,
 } from './repository';
 import { generateSerialNumber } from '../naming-series/service';
-import { findUserById } from '../users/repository';
-import { findCompanyById, findCompanyByUserId } from '../company/repository';
-import { uploadDocumentService, updateDocumentService, deleteDocumentService } from '../documents/service';
+import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
+import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
-import { OWNER_ROLE } from '../users/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
 import { CreateProductInput, UpdateProductInput } from './types';
 
@@ -30,30 +28,20 @@ const toBoolean = (value: unknown): boolean => {
   return Boolean(value);
 };
 
-export const resolveOwnerId = async (
-  requester: { user_id: string; role: string },
+// kategori harus dari cabang yang sama dengan produknya
+const assertBranchCategory = async (
+  category_id: string,
+  product: { owner_id: string; company_id: string | null },
   t: Transaction
-): Promise<{ owner_id: string; company_code: string }> => {
-  if (requester.role === OWNER_ROLE) {
-    const company = await findCompanyByUserId(requester.user_id, t);
-    return {
-      owner_id: requester.user_id,
-      company_code: company?.company_code ?? 'COMP',
-    };
+): Promise<void> => {
+  const category = await findFlexParamById(category_id, t);
+  if (
+    category?.type_param !== 'CATEGORY_OWNER' ||
+    category.owner_id !== product.owner_id ||
+    category.company_id !== product.company_id
+  ) {
+    throw new NotFoundError('Kategori tidak ditemukan');
   }
-
-  const requesterUser = await findUserById(requester.user_id, t);
-  if (!requesterUser) throw new NotFoundError('User tidak ditemukan');
-
-  const owner_id = requesterUser.header_id ?? requesterUser.id;
-  let company_code = 'COMP';
-
-  if (requesterUser.company_id) {
-    const company = await findCompanyById(requesterUser.company_id, t);
-    if (company?.company_code) company_code = company.company_code;
-  }
-
-  return { owner_id, company_code };
 };
 
 export const createProductService = async (
@@ -67,12 +55,11 @@ export const createProductService = async (
   if (!input.category_id) throw new BadRequestError('Validasi gagal', [{ field: 'category_id', message: 'Category ID wajib diisi' }]);
   if (!input.unit) throw new BadRequestError('Validasi gagal', [{ field: 'unit', message: 'Satuan wajib diisi' }]);
 
-  const { owner_id, company_code } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
+  const { id: company_id, company_code } = await resolveBranch(requester, owner_id, input.company_id, t);
+  await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
 
-  const categoryParam = await findFlexParamById(input.category_id, t);
-  if (!categoryParam) throw new NotFoundError('Kategori tidak ditemukan');
-
-  const duplicate = await findProductByName(input.name, owner_id, t);
+  const duplicate = await findProductByName(input.name, company_id, t);
   if (duplicate) {
     throw new ConflictError('Nama produk sudah digunakan', [
       { field: 'name', message: 'Nama produk sudah digunakan' },
@@ -83,24 +70,12 @@ export const createProductService = async (
   const sku = await generateSerialNumber('PRODUCT', owner_id, 'PROD', currentYear, company_code, t);
   const id = crypto.randomUUID();
 
-  let photo_id: string | null = null;
-  let photo_url: string | null = null;
-
-  if (file) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t
-    );
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: null, url: null },
+    { ref_id: id, ref_type: 'FILE_PRODUCT', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   return createProduct(
     {
@@ -115,10 +90,11 @@ export const createProductService = async (
       stock: Number(input.stock ?? 0),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
-      photo_id,
-      photo_url,
+      photo_id: photo.id,
+      photo_url: photo.url,
       user_id: requester.user_id,
       owner_id,
+      company_id,
       created_by: requester.email,
       updated_by: requester.email,
     },
@@ -135,7 +111,7 @@ export const getAllProductsService = async (
   t: Transaction,
   search?: string
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
 
   // search dicari ke name ATAU sku (iLike = tidak peduli huruf besar/kecil).
   // digabung sebagai [Op.and] supaya tidak menimpa kondisi dari `filter`
@@ -143,16 +119,12 @@ export const getAllProductsService = async (
   const effectiveWhere = {
     ...where,
     owner_id,
-    ...(keyword && {
-      [Op.and]: [
-        {
-          [Op.or]: [
-            { name: { [Op.iLike]: `%${keyword}%` } },
-            { sku: { [Op.iLike]: `%${keyword}%` } },
-          ],
-        },
-      ],
-    }),
+    [Op.and]: [
+      await branchCondition(requester, 'company_id', t),
+      ...(keyword
+        ? [{ [Op.or]: [{ name: { [Op.iLike]: `%${keyword}%` } }, { sku: { [Op.iLike]: `%${keyword}%` } }] }]
+        : []),
+    ],
   };
 
   const { rows, count } = await findAllProducts(effectiveWhere, order, page, limit, t);
@@ -170,12 +142,13 @@ export const getProductByIdService = async (
   requester: { user_id: string; role: string },
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  const owner_id = await resolveOwnerId(requester, t);
   const product = await findProductById(id, t);
 
   if (!product || product.owner_id !== owner_id) {
     throw new NotFoundError('Produk tidak ditemukan');
   }
+  await assertBranchAccess(requester, product.company_id, t, 'Produk tidak ditemukan');
 
   return product;
 };
@@ -187,15 +160,12 @@ export const updateProductService = async (
   t: Transaction,
   file?: Express.Multer.File
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const product = await findProductById(id, t);
-
-  if (!product || product.owner_id !== owner_id) {
-    throw new NotFoundError('Produk tidak ditemukan');
-  }
+  const product = await getProductByIdService(id, requester, t);
+  const { owner_id, company_id } = product;
+  assertSameBranch(company_id, input.company_id);
 
   if (input.name && input.name !== product.name) {
-    const duplicate = await findProductByName(input.name, owner_id, t, id);
+    const duplicate = await findProductByName(input.name, company_id, t, id);
     if (duplicate) {
       throw new ConflictError('Nama produk sudah digunakan', [
         { field: 'name', message: 'Nama produk sudah digunakan' },
@@ -203,52 +173,31 @@ export const updateProductService = async (
     }
   }
 
-  if (input.category_id) {
-    const categoryParam = await findFlexParamById(input.category_id, t);
-    if (!categoryParam) throw new NotFoundError('Kategori tidak ditemukan');
+  if (input.category_id && input.category_id !== product.category_id) {
+    await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
   }
 
-  let photo_id = product.photo_id;
-  let photo_url = product.photo_url;
-
-  if (file && product.photo_id) {
-    const updatedDoc = await updateDocumentService(
-      product.photo_id,
-      {
-        updated_by: requester.email,
-        ref_id: product.id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t,
-      file
-    );
-    photo_url = updatedDoc?.file_url ?? photo_url;
-  } else if (file && !product.photo_id) {
-    const doc = await uploadDocumentService(
-      file,
-      {
-        user_id: requester.user_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-        ref_id: product.id,
-        ref_type: 'FILE_PRODUCT',
-      },
-      t
-    );
-    photo_id = doc.id;
-    photo_url = doc.file_url;
-  }
+  const photo = await saveAttachment(
+    file,
+    { id: product.photo_id, url: product.photo_url },
+    { ref_id: id, ref_type: 'FILE_PRODUCT', user_id: requester.user_id, email: requester.email },
+    t
+  );
 
   await updateProduct(
     id,
     {
-      ...input,
+      name: input.name,
+      category: input.category,
+      category_id: input.category_id,
+      unit: input.unit,
+      description: input.description,
       cost_price: input.cost_price !== undefined ? Number(input.cost_price) : product.cost_price,
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
       stock: input.stock !== undefined ? Number(input.stock) : product.stock,
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
-      photo_id,
-      photo_url,
+      photo_id: photo.id,
+      photo_url: photo.url,
       updated_by: requester.email,
     },
     t
@@ -257,75 +206,68 @@ export const updateProductService = async (
   return findProductById(id, t);
 };
 
+// 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.
+// promo berstatus Selesai / Nonaktif tidak dihitung bentrok karena tidak jalan,
+// jadi produknya boleh dipindah ke promo ini
+const assertNotInRunningPromo = async (
+  productIds: string[],
+  promo: { id: string; owner_id: string },
+  t: Transaction
+): Promise<void> => {
+  const products = await findProductsWithOtherPromo(productIds, promo.owner_id, promo.id, t);
+  if (products.length === 0) return;
+
+  const promoIds = Array.from(new Set(products.map((p) => p.promo_id).filter((id): id is string => !!id)));
+  const runningPromos = await Promo.findAll({
+    where: { id: promoIds, status: ['Aktif', 'Terjadwal'] },
+    attributes: ['id', 'name', 'status'],
+    transaction: t,
+  });
+  const promoById = new Map(runningPromos.map((running) => [running.id, running]));
+
+  const conflicts = products.flatMap((product) => {
+    const running = product.promo_id ? promoById.get(product.promo_id) : undefined;
+    return running
+      ? [{ field: 'products', message: `${product.name} sedang dipakai promo "${running.name}" (${running.status})` }]
+      : [];
+  });
+  if (conflicts.length > 0) {
+    throw new ConflictError('Ada produk yang masih terikat promo lain yang sedang berjalan', conflicts);
+  }
+};
+
 // sync produk yang terikat 1 promo: daftar yang dikirim jadi acuan penuh.
 // produk yang sebelumnya pakai promo ini tapi TIDAK ada di daftar baru
 // akan dikosongkan promo_id & promo_discount-nya (promonya dilepas, datanya tidak dihapus).
 // contoh: sebelumnya [1,2,3,4] lalu dikirim [1,2,3,5] → produk 4 dilepas, produk 5 ditambah
 export const syncProductPromoService = async (
-  promo_id: string,
+  promo: { id: string; owner_id: string; company_id: string | null },
   items: { id: string; promo_discount?: number | string | null }[],
-  requester: { user_id: string; role: string; email: string },
+  requester: { email: string },
   t: Transaction
 ) => {
+  const { id: promo_id, owner_id, company_id } = promo;
+
   if (!Array.isArray(items)) {
     throw new BadRequestError('Validasi gagal', [
       { field: 'products', message: 'products harus berupa array' },
     ]);
   }
 
-  const { owner_id } = await resolveOwnerId(requester, t);
-
   // id duplikat dirapikan dulu, yang terakhir menang
   const itemMap = new Map(items.map((item) => [item.id, item]));
   const targetIds = Array.from(itemMap.keys());
 
-  // semua produk yang dikirim wajib ada & milik owner yang sama
+  // semua produk yang dikirim wajib ada & dari cabang yang sama dengan promonya
   const foundProducts = await findProductsByIds(targetIds, owner_id, t);
-  const foundIds = new Set(foundProducts.map((p) => p.id));
+  const foundIds = new Set(foundProducts.filter((p) => p.company_id === company_id).map((p) => p.id));
 
   const missingIds = targetIds.filter((id) => !foundIds.has(id));
   if (missingIds.length > 0) {
     throw new NotFoundError(`Produk tidak ditemukan: ${missingIds.join(', ')}`);
   }
 
-  // 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.
-  // promo berstatus Selesai / Nonaktif tidak dihitung bentrok karena tidak jalan,
-  // jadi produknya boleh dipindah ke promo ini
-  const withOtherPromo = await findProductsWithOtherPromo(targetIds, owner_id, promo_id, t);
-
-  if (withOtherPromo.length > 0) {
-    const otherPromoIds = Array.from(
-      new Set(withOtherPromo.map((p) => p.promo_id).filter((id): id is string => !!id))
-    );
-    const otherPromos = await Promo.findAll({
-      where: { id: otherPromoIds },
-      attributes: ['id', 'name', 'status'],
-      transaction: t,
-    });
-
-    const runningPromos = new Map(
-      otherPromos
-        .filter((promo) => promo.status === 'Aktif' || promo.status === 'Terjadwal')
-        .map((promo) => [promo.id, promo])
-    );
-
-    const conflicts = withOtherPromo.filter(
-      (product) => product.promo_id && runningPromos.has(product.promo_id)
-    );
-
-    if (conflicts.length > 0) {
-      throw new ConflictError(
-        'Ada produk yang masih terikat promo lain yang sedang berjalan',
-        conflicts.map((product) => {
-          const promo = runningPromos.get(product.promo_id!)!;
-          return {
-            field: 'products',
-            message: `${product.name} sedang dipakai promo "${promo.name}" (${promo.status})`,
-          };
-        })
-      );
-    }
-  }
+  await assertNotInRunningPromo(targetIds, promo, t);
 
   // produk yang sebelumnya pakai promo ini tapi tidak ada di daftar baru → dilepas
   const currentProducts = await findProductsByPromoId(promo_id, owner_id, t);
@@ -372,12 +314,7 @@ export const deleteProductService = async (
   requester: { user_id: string; role: string; email: string },
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const product = await findProductById(id, t);
-
-  if (!product || product.owner_id !== owner_id) {
-    throw new NotFoundError('Produk tidak ditemukan');
-  }
+  const product = await getProductByIdService(id, requester, t);
 
   if (product.photo_id) {
     await deleteDocumentService(product.photo_id, requester.email, t);

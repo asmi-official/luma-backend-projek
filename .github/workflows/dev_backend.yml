@@ -1,9 +1,9 @@
 # CI/CD environment DEV (branch `main`).
 #
-#   Pull request ke main  -> CI saja: typecheck + build + cek Dockerfile bisa di-build.
+#   Pull request ke main  -> CI saja: typecheck + build + tes + cek Dockerfile bisa di-build.
 #                            Tidak ada yang di-push/deploy — PR gagal = jangan di-merge.
 #   Push / merge ke main   -> CI, lalu build image & push ke GHCR (ghcr.io), lalu deploy ke VPS
-#                            dev lewat SSH (docker compose pull + migration + up).
+#                            dev lewat SSH (deploy/deploy.sh: backup, migration, up, rollback otomatis).
 #
 # Secrets yang wajib diisi (Settings -> Secrets and variables -> Actions -> New repository secret):
 #   DEV_VPS_HOST      IP / hostname VPS dev
@@ -22,24 +22,41 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
-# Push beruntun ke main -> run lama dibatalkan, hanya yang terbaru yang dideploy.
+# Push beruntun ke PR -> run lama dibatalkan. Di main tidak: deploy yang diputus di tengah migration atau rollback
+# berbahaya. Run berikutnya antre, dan hanya yang terbaru di antrean yang dijalankan.
 concurrency:
   group: dev-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE_NAME: ghcr.io/asmi-official/luma-backend-projek
 
 jobs:
   # -------------------------------------------------------------------------------------------
-  # 1. CI: kode harus lolos typecheck & bisa di-build.
+  # 1. CI: kode harus lolos typecheck, bisa di-build, dan lolos tes (unit, migration, API).
   # -------------------------------------------------------------------------------------------
   check:
-    name: Typecheck & build
+    name: Typecheck, build & tes
     runs-on: ubuntu-latest
+    # database kosong khusus tes API, hilang setelah job selesai
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: luma_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      # puppeteer ada di dependencies tetapi tidak dipakai kode: Chrome-nya tidak diunduh
-      PUPPETEER_SKIP_DOWNLOAD: "true"
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: luma_test
+      DB_USER: postgres
+      DB_PASSWORD: test
+      JWT_SECRET: test
+      JWT_REFRESH_SECRET: test-refresh
+      ENCRYPTION_KEY: test
     steps:
       - uses: actions/checkout@v4
 
@@ -52,10 +69,16 @@ jobs:
         run: npm ci
 
       - name: Typecheck
-        run: npx tsc --noEmit -p .
+        run: npm run typecheck
 
       - name: Build
         run: npm run build
+
+      - name: Tes unit
+        run: npm test
+
+      - name: Tes migration & API
+        run: npm run test:db && npm run migrate:prod && npm run test:api
 
   # -------------------------------------------------------------------------------------------
   # 2. Build image Docker. PR: hanya dicek bisa di-build. Push ke main: di-push ke GHCR.
@@ -140,53 +163,33 @@ jobs:
 
       # docker-compose.yml selalu ikut versi terbaru di repo; .env.docker tetap di VPS (tidak
       # pernah disimpan di GitHub).
-      - name: Kirim docker-compose.yml ke VPS
+      - name: Kirim docker-compose.yml & deploy.sh ke VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DEV_VPS_HOST }}
           username: ${{ secrets.DEV_VPS_USER }}
           key: ${{ secrets.DEV_VPS_SSH_KEY }}
           port: ${{ secrets.DEV_VPS_PORT || 22 }}
-          source: docker-compose.yml
+          source: docker-compose.yml,deploy/deploy.sh
           target: ${{ secrets.DEV_VPS_APP_DIR }}
 
-      - name: Pull image, migration & restart backend
+      - name: Backup, migration & deploy (rollback otomatis)
         uses: appleboy/ssh-action@v1.2.0
         env:
           IMAGE_TAG: ${{ needs.image.outputs.tag }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           APP_DIR: ${{ secrets.DEV_VPS_APP_DIR }}
         with:
           host: ${{ secrets.DEV_VPS_HOST }}
           username: ${{ secrets.DEV_VPS_USER }}
           key: ${{ secrets.DEV_VPS_SSH_KEY }}
           port: ${{ secrets.DEV_VPS_PORT || 22 }}
-          envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN,APP_DIR
-          command_timeout: 20m
+          envs: IMAGE_TAG,GHCR_USER,GHCR_TOKEN,SMTP_USER,SMTP_PASSWORD,APP_DIR
+          command_timeout: 40m
           script: |
-            set -e
-            cd "$APP_DIR"
-            test -f .env.docker || { echo ".env.docker belum ada di $APP_DIR"; exit 1; }
-            # Variabel compose environment dev — container luma-backend, port 127.0.0.1:4011.
-            export IMAGE_TAG CONTAINER_PREFIX=luma BACKEND_PORT=4011
-            for net in proxy-net data-net; do docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net"; done
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            docker compose pull backend
-            docker logout ghcr.io
-            # Migration dengan image baru dulu: gagal = deploy berhenti, container lama tetap jalan.
-            docker compose run --rm --no-deps backend npm run migrate:prod
-            # Baru dicatat untuk `docker compose` manual di folder ini setelah migration lolos.
-            printf 'IMAGE_TAG=%s\nCONTAINER_PREFIX=%s\nBACKEND_PORT=%s\n' "$IMAGE_TAG" "$CONTAINER_PREFIX" "$BACKEND_PORT" > .env
-            docker compose up -d --no-build --remove-orphans
-            docker image prune -f
-            # Tunggu healthcheck (GET /) sampai sehat.
-            status=starting
-            for _ in $(seq 1 30); do
-              status=$(docker inspect -f '{{.State.Health.Status}}' "${CONTAINER_PREFIX}-backend" 2>/dev/null || echo missing)
-              [ "$status" = healthy ] || [ "$status" = unhealthy ] && break
-              sleep 5
-            done
-            docker compose ps
-            docker compose logs --tail 30 backend
-            [ "$status" = healthy ] || { echo "Backend tidak sehat ($status)"; exit 1; }
+            # Environment dev — container luma-backend, port 127.0.0.1:4011. Langkahnya di deploy/deploy.sh.
+            export CONTAINER_PREFIX=luma BACKEND_PORT=4011
+            bash "$APP_DIR/deploy/deploy.sh"

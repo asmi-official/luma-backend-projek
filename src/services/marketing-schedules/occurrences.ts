@@ -1,3 +1,4 @@
+import { wibDate } from '../../utils/time';
 import type { MarketingScheduleAttributes } from './model';
 
 /**
@@ -6,7 +7,6 @@ import type { MarketingScheduleAttributes } from './model';
  */
 
 export const SCHEDULE_UTC_OFFSET = '+07:00';
-const OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // batas pencarian tayang berikutnya (jadwal mingguan selalu ketemu jauh sebelum ini)
@@ -14,12 +14,9 @@ const MAX_LOOKAHEAD_DAYS = 400;
 
 export type ScheduleTiming = Pick<MarketingScheduleAttributes, 'repeat_type' | 'days_of_week' | 'publish_times' | 'start_date' | 'end_date'>;
 
-/** tanggal WIB (YYYY-MM-DD) dari sebuah waktu */
-export const wibDate = (at: Date): string => new Date(at.getTime() + OFFSET_MS).toISOString().slice(0, 10);
+export const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
-const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-
-const dayOfWeek = (date: string): number => new Date(`${date}T00:00:00Z`).getUTCDay();
+export const dayOfWeek = (date: string): number => new Date(`${date}T00:00:00Z`).getUTCDay();
 
 /** apakah jadwal tayang di tanggal WIB ini */
 export const runsOn = (timing: ScheduleTiming, date: string): boolean => {
@@ -27,6 +24,16 @@ export const runsOn = (timing: ScheduleTiming, date: string): boolean => {
   if (timing.repeat_type === 'once') return date === timing.start_date;
   if (timing.end_date && date > timing.end_date) return false;
   return timing.repeat_type === 'daily' || timing.days_of_week.includes(dayOfWeek(date));
+};
+
+/** jumlah hari tayang sejak jadwal mulai sampai sebelum tanggal ini */
+export const runDaysBefore = (timing: ScheduleTiming, date: string): number => {
+  const days = Math.round((Date.parse(date) - Date.parse(timing.start_date)) / DAY_MS);
+  if (days <= 0 || timing.repeat_type === 'once') return 0;
+  if (timing.repeat_type === 'daily') return days;
+  // tiap 7 hari berisi semua hari tayang, jadi hanya sisa minggunya yang perlu dihitung satu per satu
+  const rest = Array.from({ length: days % 7 }, (_, index) => dayOfWeek(addDays(timing.start_date, index)));
+  return Math.floor(days / 7) * timing.days_of_week.length + rest.filter((day) => timing.days_of_week.includes(day)).length;
 };
 
 /** tanggal + jam WIB menjadi waktu absolut */

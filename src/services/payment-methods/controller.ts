@@ -38,11 +38,9 @@ const buildPaymentMethodQueryOptions = (req: Request) => {
 export const createPaymentMethod = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await createPaymentMethodService(
       req.body,
-      { user_id, role, email },
+      req.user!,
       t
     );
 
@@ -57,12 +55,11 @@ export const createPaymentMethod = async (req: Request, res: Response): Promise<
 export const getAllPaymentMethods = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildPaymentMethodQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
 
     const { rows, count } = await getAllPaymentMethodsService(
-      { user_id, role },
+      req.user!,
       where,
       order,
       page,
@@ -81,10 +78,9 @@ export const getAllPaymentMethods = async (req: Request, res: Response): Promise
 export const getPaymentMethodById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const result = await getPaymentMethodByIdService(
       req.params['id'] as string,
-      { user_id, role },
+      req.user!,
       t
     );
 
@@ -99,12 +95,10 @@ export const getPaymentMethodById = async (req: Request, res: Response): Promise
 export const updatePaymentMethod = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await updatePaymentMethodService(
       req.params['id'] as string,
       req.body,
-      { user_id, role, email },
+      req.user!,
       t
     );
 
@@ -119,11 +113,9 @@ export const updatePaymentMethod = async (req: Request, res: Response): Promise<
 export const deletePaymentMethod = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     await deletePaymentMethodService(
       req.params['id'] as string,
-      { user_id, role, email },
+      req.user!,
       t
     );
 

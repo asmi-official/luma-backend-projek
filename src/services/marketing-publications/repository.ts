@@ -24,7 +24,7 @@ const includeDetail = [
   {
     model: MarketingContent,
     as: 'content',
-    attributes: ['id', 'status', 'prompt', 'media_type', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id'],
+    attributes: ['id', 'brief_id', 'status', 'prompt', 'media_type', 'slides', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id', 'is_manual'],
     required: false,
     paranoid: false,
   },
@@ -49,8 +49,8 @@ export const updatePublication = async (id: string, data: Partial<MarketingPubli
 export const createPublicationIfMissing = async (data: MarketingPublicationCreationAttributes, t?: Transaction): Promise<boolean> => {
   const rows = await sequelize.query<{ id: string }>(
     `INSERT INTO marketing_publications
-       (id, schedule_id, content_id, social_account_id, scheduled_at, status, user_id, owner_id, created_by, updated_by, created_at, updated_at)
-     VALUES (gen_random_uuid(), :schedule_id, :content_id, :social_account_id, :scheduled_at, 'pending', :user_id, :owner_id, :created_by, :created_by, now(), now())
+       (id, schedule_id, content_id, social_account_id, scheduled_at, status, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+     VALUES (gen_random_uuid(), :schedule_id, :content_id, :social_account_id, :scheduled_at, 'pending', :user_id, :owner_id, :company_id, :created_by, :created_by, now(), now())
      ON CONFLICT (schedule_id, social_account_id, scheduled_at) WHERE status <> 'cancelled' AND deleted_at IS NULL DO NOTHING
      RETURNING id`,
     {
@@ -61,6 +61,7 @@ export const createPublicationIfMissing = async (data: MarketingPublicationCreat
         scheduled_at: data.scheduled_at,
         user_id: data.user_id,
         owner_id: data.owner_id,
+        company_id: data.company_id,
         created_by: data.created_by,
       },
       type: QueryTypes.SELECT,
@@ -93,7 +94,8 @@ export const countActivePublicationsForContent = async (content_id: string, t?: 
 /**
  * Ambil satu tayang yang sudah jatuh tempo dan tandai "publishing" dalam satu perintah. SKIP LOCKED: bila
  * ada beberapa instance server, tayang yang sama tidak diposting dua kali. Tayang yang kontennya masih dibuat AI
- * ditunggu (mis. Buat Konten "segera setelah jadi"), paling lama 1 jam setelah jam tayang.
+ * ditunggu (mis. Buat Konten "segera setelah jadi"), paling lama 1 jam setelah jam tayang; yang gambarnya diunggah
+ * sendiri ditunggu sampai diunggah.
  */
 export const claimDuePublication = async (): Promise<string | null> => {
   const rows = await sequelize.query<{ id: string }>(
@@ -102,7 +104,7 @@ export const claimDuePublication = async (): Promise<string | null> => {
        SELECT p.id FROM marketing_publications p
        LEFT JOIN marketing_contents c ON c.id = p.content_id
        WHERE p.status = 'pending' AND p.scheduled_at <= now() AND p.deleted_at IS NULL
-         AND (c.status IS NULL OR c.status NOT IN ('queued', 'generating') OR p.scheduled_at < now() - interval '1 hour')
+         AND (c.status IS NULL OR c.status NOT IN ('queued', 'generating') OR (p.scheduled_at < now() - interval '1 hour' AND NOT c.is_manual))
        ORDER BY p.scheduled_at
        LIMIT 1
        FOR UPDATE OF p SKIP LOCKED
@@ -114,13 +116,17 @@ export const claimDuePublication = async (): Promise<string | null> => {
 };
 
 // tayang yang terlalu lama "publishing" (server mati di tengah posting) ditandai gagal supaya bisa dicoba ulang
-export const failStalePublishing = async (updatedBefore: Date) => {
-  const [count] = await MarketingPublication.update(
-    { status: 'failed', error: 'Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.', updated_by: 'system' },
-    { where: { status: 'publishing', updated_at: { [Op.lt]: updatedBefore } } }
+export const failStalePublishing = async (updatedBefore: Date, error: string) => {
+  const [, rows] = await MarketingPublication.update(
+    { status: 'failed', error, updated_by: 'system' },
+    { where: { status: 'publishing', updated_at: { [Op.lt]: updatedBefore } }, returning: true }
   );
-  return count;
+  return rows;
 };
+
+/** Konten "segera setelah jadi" baru selesai sekarang: jam tayangnya bukan lagi saat kontennya diminta */
+export const publishFromNow = (content_id: string, t: Transaction) =>
+  MarketingPublication.update({ scheduled_at: new Date() }, { where: { content_id, status: 'pending', scheduled_at: { [Op.lt]: new Date() } }, transaction: t });
 
 /**
  * Konten perlu disetujui bila salah satu tayangnya ke akun yang tidak diposting otomatis (cara tayang manual,

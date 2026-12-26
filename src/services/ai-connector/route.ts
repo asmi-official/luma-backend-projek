@@ -6,6 +6,7 @@ import {
   startAILogin,
   getAILogin,
   cancelAILogin,
+  saveAIKey,
   checkAIAccount,
   updateAIAccount,
   disconnectAIAccount,
@@ -27,6 +28,9 @@ router.delete('/middleware-key', deleteMiddlewareKey);
 router.post('/login', startAILogin);
 router.get('/login/:id', getAILogin);
 router.delete('/login/:id', cancelAILogin);
+
+// layanan yang dihubungkan dengan API key (mis. ChatGPT), tanpa login browser
+router.put('/api-key', saveAIKey);
 
 router.post('/accounts/:id/check', checkAIAccount);
 router.patch('/accounts/:id', updateAIAccount);

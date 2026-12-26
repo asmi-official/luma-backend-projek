@@ -20,6 +20,10 @@ export const findUserById = async (id: string, t?: Transaction) => {
   });
 };
 
+export const findUsersByIds = async (ids: string[], t?: Transaction) => {
+  return User.findAll({ where: { id: ids }, attributes: { exclude: ['password'] }, transaction: t });
+};
+
 // pengelola cabang: user dengan type_user = 'pengelola_cabang' yang
 // company_id-nya menunjuk ke cabang tersebut. 1 cabang = 1 pengelola
 export const findCabangManager = async (company_id: string, t?: Transaction) => {
@@ -30,12 +34,18 @@ export const findCabangManager = async (company_id: string, t?: Transaction) => 
   });
 };
 
+/** Permintaan lain untuk user yang sama menunggu sampai transaksi ini selesai */
+export const lockUser = async (id: string, t: Transaction) => {
+  await User.findByPk(id, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
+};
+
 export const createUser = async (data: UserCreationAttributes, t?: Transaction) => {
   return User.create(data, { transaction: t });
 };
 
 export const updateUser = async (id: string, data: Partial<UserCreationAttributes>, t?: Transaction) => {
-  return User.update(data, { where: { id }, transaction: t });
+  const changes = data.password ? { ...data, password_changed_at: new Date() } : data;
+  return User.update(changes, { where: { id }, transaction: t });
 };
 
 export const deleteUser = async (id: string, t?: Transaction) => {

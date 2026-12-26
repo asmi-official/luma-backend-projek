@@ -41,9 +41,7 @@ const buildBriefQueryOptions = (req: Request) => {
 export const createBrief = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createBriefService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await createBriefService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Brief berhasil dibuat');
@@ -56,12 +54,11 @@ export const createBrief = async (req: Request, res: Response): Promise<void> =>
 export const getAllBriefs = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildBriefQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
-    const { search } = req.query as { search?: string };
+    const { search, company_id } = req.query as { search?: string; company_id?: string };
 
-    const { rows, count, summary } = await getAllBriefsService({ user_id, role }, where, order, page, limit, t, search);
+    const { rows, count, summary } = await getAllBriefsService(req.user!, where, order, page, limit, t, search, company_id);
 
     await t.commit();
     sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil data brief', {
@@ -77,9 +74,7 @@ export const getAllBriefs = async (req: Request, res: Response): Promise<void> =
 export const getBriefById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getBriefByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getBriefByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail brief');
@@ -92,9 +87,7 @@ export const getBriefById = async (req: Request, res: Response): Promise<void> =
 export const updateBrief = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateBriefService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateBriefService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Brief berhasil diupdate');
@@ -107,9 +100,7 @@ export const updateBrief = async (req: Request, res: Response): Promise<void> =>
 export const deleteBrief = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteBriefService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteBriefService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Brief berhasil dihapus');
@@ -123,12 +114,10 @@ export const deleteBrief = async (req: Request, res: Response): Promise<void> =>
 export const createBriefAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await createBriefAssetService(
       req.params['id'] as string,
       req.body ?? {},
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -144,13 +133,11 @@ export const createBriefAsset = async (req: Request, res: Response): Promise<voi
 export const updateBriefAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
     const result = await updateBriefAssetService(
       req.params['id'] as string,
       req.params['assetId'] as string,
       req.body ?? {},
-      { user_id, role, email },
+      req.user!,
       t,
       req.file
     );
@@ -166,9 +153,7 @@ export const updateBriefAsset = async (req: Request, res: Response): Promise<voi
 export const deleteBriefAsset = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteBriefAssetService(req.params['id'] as string, req.params['assetId'] as string, { user_id, role, email }, t);
+    await deleteBriefAssetService(req.params['id'] as string, req.params['assetId'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Aset berhasil dihapus');

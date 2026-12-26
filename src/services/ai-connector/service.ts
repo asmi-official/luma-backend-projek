@@ -14,24 +14,28 @@ import {
   getAILogin,
   cancelAILogin,
   checkAIAccount,
+  createAIAccount,
   updateAIAccount,
   deleteAIAccount,
   type MiddlewareAILogin,
 } from '../../clients/middleware-ai';
 import { OWNER_ROLE } from '../users/model';
-import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/app-error';
+import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError, invalid } from '../../utils/app-error';
 import { encrypt, decrypt } from '../../utils/encryption';
 import { findCredentialByOwner, findCredentialWithKey, createCredential, updateCredential, deleteCredential } from './repository';
 import type AIConnectorCredential from './model';
 import { AI_LOGIN_SCREEN_PATH } from './vnc-proxy';
-import { AIConnectorStatus, SaveMiddlewareKeyInput, StartAILoginInput, UpdateAIAccountInput } from './types';
-
-type Requester = { user_id: string; role: string; email: string };
+import { AIConnectorStatus, Requester, SaveAIKeyInput, SaveMiddlewareKeyInput, StartAILoginInput, UpdateAIAccountInput } from './types';
 
 // awal key yang boleh ditampilkan, mis. "msk_Ab12Cd34"
 const KEY_PREFIX_LENGTH = 12;
 // nama secret key yang dibuat Luma di akun middleware otomatis (terlihat di daftar key middleware)
 const AUTOMATIC_KEY_NAME = 'Luma';
+
+// nama akun AI yang dihubungkan dengan API key: satu key per layanan, jadi tidak perlu dinamai user
+const AI_KEY_ACCOUNT_NAME = 'API key';
+// batas panjang API key di middleware
+const AI_KEY_MAX_LENGTH = 1000;
 
 const keyPrefix = (apiKey: string) => apiKey.slice(0, KEY_PREFIX_LENGTH);
 
@@ -355,6 +359,24 @@ export const getAILoginService = async (id: string, requester: Requester) => {
 
 export const cancelAILoginService = async (id: string, requester: Requester) => {
   await withMiddleware(requester, (auth) => cancelAILogin(auth, id));
+};
+
+/**
+ * Simpan API key layanan AI (mis. ChatGPT): key pertama membuat akun, key berikutnya mengganti yang lama.
+ * Key hanya diteruskan ke middleware (tersimpan terenkripsi di sana), tidak pernah disimpan di Luma.
+ */
+export const saveAIKeyService = async (input: SaveAIKeyInput, requester: Requester) => {
+  const provider_id = String(input.provider_id ?? '').trim();
+  const api_key = String(input.api_key ?? '').trim();
+  if (!provider_id) throw invalid('provider_id', 'Pilih layanan AI yang akan dihubungkan');
+  if (!api_key) throw invalid('api_key', 'API key wajib diisi');
+  if (api_key.length > AI_KEY_MAX_LENGTH) throw invalid('api_key', 'API key terlalu panjang, salin ulang dari halaman API keys');
+
+  return withMiddleware(requester, async (auth) => {
+    const existing = (await listAIAccounts(auth)).find((account) => account.provider_id === provider_id);
+    if (existing) return updateAIAccount(auth, existing.id, { api_key, enabled: true });
+    return createAIAccount(auth, { provider_id, name: AI_KEY_ACCOUNT_NAME, api_key });
+  });
 };
 
 export const checkAIAccountService = async (id: string, requester: Requester) => {

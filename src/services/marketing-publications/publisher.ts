@@ -1,19 +1,25 @@
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import {
+  publishFacebookCarousel,
   publishFacebookPhoto,
+  publishFacebookStory,
   publishFacebookVideo,
+  publishInstagramCarousel,
   publishInstagramImage,
   publishInstagramReel,
+  publishInstagramStory,
   type PublishedPost,
-} from '../../clients/meta';
+} from '../../clients/meta-publish';
 import { publishTikTokVideo } from '../../clients/tiktok';
 import { imageToVideo } from './video';
 import { NOT_APPROVED_REASON, postsAutomatically } from './channels';
-import { findPublicationById, updatePublication } from './repository';
+import { notifyPublications } from '../notifications/events';
+import { failStalePublishing, findPublicationById, updatePublication } from './repository';
 import { findContentById } from '../marketing-contents/repository';
 import { getUsableAccessTokenService } from '../marketing-social-accounts/service';
 import { readDocumentFile } from '../documents/service';
+import { getPublicBaseUrl } from '../../utils/public-url';
 import { AppError } from '../../utils/app-error';
 import type MarketingContent from '../marketing-contents/model';
 
@@ -21,6 +27,7 @@ import type MarketingContent from '../marketing-contents/model';
  * Memposting satu tayang yang jatuh tempo (dipanggil worker marketing-publisher). Akun otomatis langsung
  * diposting begitu kontennya jadi (tanpa persetujuan). Akun manual (atau platform yang belum didukung API)
  * menunggu kontennya disetujui, lalu ditandai "manual": pemilik mengunggah sendiri dari menu Jadwal Tayang.
+ * Slide dan Story diposting ke Facebook dan Instagram saja (lihat assertAccountsAccept).
  * Konten gambar: Facebook foto, Instagram foto, TikTok video pendek dari gambarnya. Konten video: Facebook video
  * Halaman, Instagram Reels, TikTok video apa adanya.
  */
@@ -33,6 +40,7 @@ const LATE_LIMIT_MS = 6 * 60 * 60 * 1000;
 
 type AccountLike = {
   id: string;
+  account_name?: string;
   external_id?: string | null;
   publish_mode: string;
   platform?: { value_param: string } | null;
@@ -52,39 +60,48 @@ const detectMime = (buffer: Buffer, mediaType: string): string => {
   return buffer[0] === 0xff && buffer[1] === 0xd8 ? 'image/jpeg' : buffer[0] === 0x89 && buffer[1] === 0x50 ? 'image/png' : 'image/webp';
 };
 
-/**
- * Alamat publik file Luma: Instagram mengambil gambar sendiri dari internet. PUBLIC_BASE_URL, lalu
- * OAUTH_REDIRECT_BASE_URL (tunnel), lalu BASE_URL; alamat lokal ditolak dengan pesan yang jelas.
- */
+/** Alamat publik file Luma: Instagram mengambil gambar sendiri dari internet */
 const publicFileUrl = (fileUrl: string): string => {
-  const base = [process.env.PUBLIC_BASE_URL, process.env.OAUTH_REDIRECT_BASE_URL, process.env.BASE_URL]
-    .map((value) => value?.trim().replace(/\/+$/, ''))
-    .find(Boolean);
-  if (!base) throw new AppError('Isi PUBLIC_BASE_URL di .env dengan alamat publik backend Luma', 500);
-  const url = new URL(new URL(fileUrl).pathname, `${base}/`);
-  if (url.protocol !== 'https:' || ['localhost', '127.0.0.1'].includes(url.hostname)) {
+  const base = getPublicBaseUrl();
+  if (!base) {
     throw new AppError('Instagram mengambil file dari alamat publik HTTPS: isi PUBLIC_BASE_URL di .env (atau jalankan tunnel)', 400);
   }
-  return url.toString();
+  return new URL(new URL(fileUrl).pathname, `${base}/`).toString();
 };
+
+const slideFiles = (content: MarketingContent): Buffer[] =>
+  content.slides.map((slide, index) => {
+    const file = slide.url ? readDocumentFile(slide.url) : null;
+    if (!file) throw new AppError(`File slide ${index + 1} tidak ditemukan di server`, 400);
+    return file;
+  });
 
 // posting per platform (value_param SOCIAL_PLATFORMS, huruf kecil). Platform lain = unggah manual
 const PUBLISHERS: Record<string, (input: PublishInput) => Promise<PublishedPost>> = {
-  facebook: ({ externalId, accessToken, content, media, mimeType }) =>
-    content.media_type === 'video'
-      ? publishFacebookVideo({ pageId: externalId, accessToken, video: media, description: content.caption ?? '' })
-      : publishFacebookPhoto({ pageId: externalId, accessToken, image: media, mimeType, caption: content.caption ?? '' }),
-  instagram: ({ externalId, accessToken, content, mimeType }) => {
-    if (content.media_type === 'video') {
-      return publishInstagramReel({ igUserId: externalId, accessToken, videoUrl: publicFileUrl(content.result_url ?? ''), caption: content.caption ?? '' });
+  facebook: ({ externalId: pageId, accessToken, content, media, mimeType }) => {
+    const caption = content.caption ?? '';
+    switch (content.media_type) {
+      case 'video':
+        return publishFacebookVideo({ pageId, accessToken, video: media, description: caption });
+      case 'carousel':
+        return publishFacebookCarousel({ pageId, accessToken, images: slideFiles(content), caption });
+      case 'story':
+        return publishFacebookStory({ pageId, accessToken, image: media });
+      default:
+        return publishFacebookPhoto({ pageId, accessToken, image: media, mimeType, caption });
+    }
+  },
+  instagram: ({ externalId: igUserId, accessToken, content, mimeType }) => {
+    const caption = content.caption ?? '';
+    const url = publicFileUrl(content.result_url ?? '');
+    if (content.media_type === 'video') return publishInstagramReel({ igUserId, accessToken, videoUrl: url, caption });
+    if (content.media_type === 'carousel') {
+      const imageUrls = content.slides.map((slide) => publicFileUrl(slide.url ?? ''));
+      return publishInstagramCarousel({ igUserId, accessToken, imageUrls, caption });
     }
     if (mimeType !== 'image/jpeg') throw new AppError('Instagram hanya menerima gambar JPEG; buat ulang kontennya', 400);
-    return publishInstagramImage({
-      igUserId: externalId,
-      accessToken,
-      imageUrl: publicFileUrl(content.result_url ?? ''),
-      caption: content.caption ?? '',
-    });
+    if (content.media_type === 'story') return publishInstagramStory({ igUserId, accessToken, imageUrl: url });
+    return publishInstagramImage({ igUserId, accessToken, imageUrl: url, caption });
   },
   tiktok: async ({ accessToken, content, media }) =>
     publishTikTokVideo({
@@ -124,10 +141,14 @@ const errorMessage = (err: unknown): string => {
 export const publishPublication = async (id: string): Promise<void> => {
   const publication = await findPublicationById(id);
   if (!publication) return;
-  const fail = (status: 'skipped' | 'failed', error: string) => updatePublication(id, { status, error, updated_by: 'system' });
+  const account = publication.get('account') as AccountLike | null;
+  const channel = account ? [account.platform?.value_param, account.account_name].filter(Boolean).join(' ') : null;
+  const fail = async (status: 'skipped' | 'failed', error: string) => {
+    await updatePublication(id, { status, error, updated_by: 'system' });
+    await notifyPublications([publication], channel, error);
+  };
 
   try {
-    const account = publication.get('account') as AccountLike | null;
     if (!account) {
       await fail('skipped', 'Akun sosial media sudah dihapus');
       return;
@@ -182,10 +203,20 @@ export const publishPublication = async (id: string): Promise<void> => {
       published_at: new Date(),
       updated_by: 'system',
     });
+    await notifyPublications([publication], channel, null);
     logger.info(`[publisher] tayang ${id} terposting (${post.id})`);
   } catch (err) {
     const message = errorMessage(err);
     logger.error(`[publisher] tayang ${id} gagal: ${message}`);
     await fail('failed', message);
   }
+};
+
+const INTERRUPTED_REASON = 'Proses posting terputus. Cek akun sosial media sebelum mencoba ulang.';
+
+/** Tayang yang terputus karena server mati di tengah posting. Balasannya jumlah yang ditandai gagal */
+export const failInterruptedPublications = async (updatedBefore: Date): Promise<number> => {
+  const publications = await failStalePublishing(updatedBefore, INTERRUPTED_REASON);
+  await notifyPublications(publications, null, INTERRUPTED_REASON);
+  return publications.length;
 };

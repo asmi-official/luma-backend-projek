@@ -1,5 +1,10 @@
 import type { MiddlewareAIAccount, MiddlewareAIProvider } from '../../clients/middleware-ai';
 
+export type Requester = { user_id: string; role: string; email: string };
+
+/** Kolom jatah coba di ai_connector_credentials, satu untuk tiap fitur (lihat trial.ts) */
+export type TrialColumn = 'trial_chats' | 'trial_insights';
+
 // provider_id untuk menghubungkan akun baru, atau account_id untuk login ulang akun yang ada
 export interface StartAILoginInput {
   provider_id?: string;
@@ -9,6 +14,12 @@ export interface StartAILoginInput {
 // secret key (msk_...) dari halaman Profil web middleware milik bisnis ini
 export interface SaveMiddlewareKeyInput {
   api_key: string;
+}
+
+// API key layanan AI (mis. ChatGPT dari platform.openai.com), untuk layanan yang tidak memakai login browser
+export interface SaveAIKeyInput {
+  provider_id?: string;
+  api_key?: string;
 }
 
 export interface UpdateAIAccountInput {

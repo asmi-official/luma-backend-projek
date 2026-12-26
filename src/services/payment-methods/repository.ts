@@ -1,4 +1,5 @@
 import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
+import { findFlexParamsByIds } from '../flex-params/repository';
 import PaymentMethod, { PaymentMethodCreationAttributes } from './model';
 
 export const createPaymentMethod = async (
@@ -17,7 +18,7 @@ export const findAllPaymentMethods = async (
 ) => {
   return PaymentMethod.findAndCountAll({
     where,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,
@@ -53,6 +54,13 @@ export const updatePaymentMethod = async (
   return PaymentMethod.update(data, { where: { id }, transaction: t });
 };
 
+/** Metode yang lewat gateway ikut pindah saat owner mengganti gateway yang dipakai */
+export const replacePaymentGateway = async (owner_id: string, payment_gateway_id: string, t: Transaction) =>
+  PaymentMethod.update(
+    { payment_gateway_id },
+    { where: { owner_id, payment_gateway_id: { [Op.ne]: null } }, transaction: t }
+  );
+
 export const deletePaymentMethod = async (
   id: string,
   deleted_by: string,
@@ -64,4 +72,14 @@ export const deletePaymentMethod = async (
   );
 
   return PaymentMethod.destroy({ where: { id }, transaction: t });
+};
+
+/** Jenis metode (flex_params) yang sedang aktif milik satu owner */
+export const findActivePaymentMethodParams = async (owner_id: string, t?: Transaction) => {
+  const rows = await PaymentMethod.findAll({
+    where: { owner_id, active: true },
+    attributes: ['key_payment_param_id'],
+    transaction: t,
+  });
+  return findFlexParamsByIds(rows.flatMap((row) => row.key_payment_param_id ?? []), t);
 };

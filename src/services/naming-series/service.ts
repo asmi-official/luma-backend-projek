@@ -16,6 +16,34 @@ const buildId = (
 const buildSerialNumber = (prefix: string, year: number, company_code: string, seq: number) =>
   `${prefix}/${year}/${company_code}/${String(seq).padStart(7, '0')}`;
 
+type SerialKey = {
+  type_naming_series: TypeNamingSeries;
+  owner_id: string;
+  prefix: string;
+  year: number;
+  company_code: string;
+};
+
+/** Beberapa nomor berurutan sekaligus, dengan jumlah query yang sama seperti satu nomor */
+export const generateSerialNumbers = async (key: SerialKey, count: number, t?: Transaction): Promise<string[]> => {
+  const { type_naming_series, owner_id, prefix, year, company_code } = key;
+  const find = () => findNamingSeriesByKey(type_naming_series, owner_id, prefix, year, company_code, t);
+  let last = count;
+
+  const existing = await find();
+  if (existing) {
+    // increment di DB dulu, lalu baca ulang supaya dapat nilai aktual bukan nilai lama di memory
+    await incrementSeq(existing.id, count, t);
+    last = (await find())!.seq;
+  } else {
+    // belum ada kombinasi type+owner+prefix+year+company_code → buat record baru, seq mulai 1
+    const id = buildId(type_naming_series, owner_id, prefix, year, company_code);
+    await createNamingSeries({ id, ...key, seq: count }, t);
+  }
+
+  return Array.from({ length: count }, (_, index) => buildSerialNumber(prefix, year, company_code, last - count + 1 + index));
+};
+
 // counter dipisah per type_naming_series + owner_id, jadi PRODUCT dan INVOICE punya
 // urutan sendiri-sendiri, dan tiap owner punya urutannya sendiri juga
 export const generateSerialNumber = async (
@@ -26,34 +54,6 @@ export const generateSerialNumber = async (
   company_code: string,
   t?: Transaction
 ): Promise<string> => {
-  const existing = await findNamingSeriesByKey(
-    type_naming_series,
-    owner_id,
-    prefix,
-    year,
-    company_code,
-    t
-  );
-
-  if (existing) {
-    // increment di DB dulu, lalu baca ulang supaya dapat nilai aktual bukan nilai lama di memory
-    await incrementSeq(existing.id, t);
-    const updated = await findNamingSeriesByKey(
-      type_naming_series,
-      owner_id,
-      prefix,
-      year,
-      company_code,
-      t
-    );
-    return buildSerialNumber(prefix, year, company_code, updated!.seq);
-  }
-
-  // belum ada kombinasi type+owner+prefix+year+company_code → buat record baru, seq mulai 1
-  const id = buildId(type_naming_series, owner_id, prefix, year, company_code);
-  await createNamingSeries(
-    { id, type_naming_series, owner_id, prefix, year, company_code, seq: 1 },
-    t
-  );
-  return buildSerialNumber(prefix, year, company_code, 1);
+  const [serial] = await generateSerialNumbers({ type_naming_series, owner_id, prefix, year, company_code }, 1, t);
+  return serial!;
 };

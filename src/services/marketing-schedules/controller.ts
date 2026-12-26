@@ -39,9 +39,7 @@ const buildScheduleQueryOptions = (req: Request) => {
 export const createSchedule = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await createScheduleService(req.body ?? {}, { user_id, role, email }, t);
+    const result = await createScheduleService(req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendCreated(res, result, 'Jadwal tayang berhasil dibuat');
@@ -54,12 +52,11 @@ export const createSchedule = async (req: Request, res: Response): Promise<void>
 export const getAllSchedules = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
     const { where, order } = buildScheduleQueryOptions(req);
     const { page, limit } = parsePagination(req.query as Record<string, unknown>);
-    const { search } = req.query as { search?: string };
+    const { search, company_id } = req.query as { search?: string; company_id?: string };
 
-    const { rows, count } = await getAllSchedulesService({ user_id, role }, where, order, page, limit, t, search);
+    const { rows, count } = await getAllSchedulesService(req.user!, where, order, page, limit, t, search, company_id);
 
     await t.commit();
     sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil jadwal tayang');
@@ -72,9 +69,7 @@ export const getAllSchedules = async (req: Request, res: Response): Promise<void
 export const getScheduleById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { user_id, role } = req.user!;
-
-    const result = await getScheduleByIdService(req.params['id'] as string, { user_id, role }, t);
+    const result = await getScheduleByIdService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Berhasil mengambil detail jadwal');
@@ -87,9 +82,7 @@ export const getScheduleById = async (req: Request, res: Response): Promise<void
 export const updateSchedule = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    const result = await updateScheduleService(req.params['id'] as string, req.body ?? {}, { user_id, role, email }, t);
+    const result = await updateScheduleService(req.params['id'] as string, req.body ?? {}, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, 'Jadwal tayang berhasil diupdate');
@@ -102,10 +95,9 @@ export const updateSchedule = async (req: Request, res: Response): Promise<void>
 export const setScheduleActive = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
     const isActive = (req.body ?? {}).is_active === true;
 
-    const result = await setScheduleActiveService(req.params['id'] as string, isActive, { user_id, role, email }, t);
+    const result = await setScheduleActiveService(req.params['id'] as string, isActive, req.user!, t);
 
     await t.commit();
     sendSuccess(res, result, isActive ? 'Jadwal diaktifkan' : 'Jadwal dihentikan');
@@ -118,9 +110,7 @@ export const setScheduleActive = async (req: Request, res: Response): Promise<vo
 export const deleteSchedule = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const { email, user_id, role } = req.user!;
-
-    await deleteScheduleService(req.params['id'] as string, { user_id, role, email }, t);
+    await deleteScheduleService(req.params['id'] as string, req.user!, t);
 
     await t.commit();
     sendSuccess(res, null, 'Jadwal tayang berhasil dihapus');

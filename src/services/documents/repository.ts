@@ -17,8 +17,20 @@ export const deleteDocument = async (id: string, t?: Transaction) => {
   return File.destroy({ where: { id }, transaction: t });
 };
 
+export const deleteDocuments = async (ids: string[], t?: Transaction) => {
+  return File.destroy({ where: { id: ids }, transaction: t });
+};
+
 export const findDocumentByIds = async (ids: string[], t?: Transaction) => {
   return File.findAll({ where: { id: ids }, transaction: t });
+};
+
+export const findDocumentsByUploader = async (user_id: string, t?: Transaction) => {
+  return File.findAll({ where: { user_id }, paranoid: false, transaction: t });
+};
+
+export const purgeDocuments = async (ids: string[], t?: Transaction) => {
+  return File.destroy({ where: { id: ids }, force: true, transaction: t });
 };
 
 export const bulkCreateDocument = async (data: FileCreationAttributes[], t?: Transaction) => {

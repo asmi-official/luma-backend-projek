@@ -13,7 +13,7 @@ import type { SocialConnection, SocialOAuth, SocialProfile, SocialTokens } from 
  * dan menukar token Facebook yang hampir habis. Token Instagram bisa diperpanjang tanpa secret.
  */
 
-const REQUEST_TIMEOUT_MS = 15000;
+export const REQUEST_TIMEOUT_MS = 15000;
 
 // token Instagram long-lived berlaku 60 hari dan bisa diperpanjang setelah berumur 24 jam
 const INSTAGRAM_TOKEN_DAYS = 60;
@@ -27,9 +27,9 @@ const env = (name: string): string => {
 
 const graphVersion = () => env('META_GRAPH_VERSION');
 // Graph API Facebook, mis. https://graph.facebook.com/v21.0/me
-const facebookUrl = (path: string) => `${env('META_GRAPH_URL')}/${graphVersion()}${path}`;
+export const facebookUrl = (path: string) => `${env('META_GRAPH_URL')}/${graphVersion()}${path}`;
 // Graph API Instagram (Instagram Login), mis. https://graph.instagram.com/v21.0/me
-const instagramUrl = (path: string) => `${env('INSTAGRAM_GRAPH_URL')}/${graphVersion()}${path}`;
+export const instagramUrl = (path: string) => `${env('INSTAGRAM_GRAPH_URL')}/${graphVersion()}${path}`;
 // dialog login Facebook / Login Terpadu, mis. https://www.facebook.com/v21.0/dialog/oauth
 const facebookDialogUrl = () => `${env('META_DIALOG_URL')}/${graphVersion()}/dialog/oauth`;
 
@@ -39,12 +39,12 @@ const appCredentials = (): { appId: string; appSecret: string } | null => {
   return appId && appSecret ? { appId, appSecret } : null;
 };
 
-interface MetaErrorBody {
+export interface MetaErrorBody {
   error?: { message?: string; code?: number; error_subcode?: number; type?: string };
 }
 
 // error dari Meta diterjemahkan: token ditolak = 400 di field access_token, sisanya 502
-const toAppError = (err: unknown, platform: 'Facebook' | 'Instagram'): AppError => {
+export const toAppError = (err: unknown, platform: 'Facebook' | 'Instagram'): AppError => {
   // error dari Luma sendiri (mis. alamat di .env belum diisi) diteruskan apa adanya
   if (err instanceof AppError) return err;
   const axiosErr = err as AxiosError<MetaErrorBody>;
@@ -253,8 +253,8 @@ export const instagram: SocialConnection = {
 
 // ---------- Instagram: login resmi (Business Login for Instagram) ----------
 
-// izin yang diminta: baca profil akun bisnis & memposting konten
-const INSTAGRAM_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'];
+// izin yang diminta: baca profil akun bisnis, memposting konten, dan membaca audiensnya
+const INSTAGRAM_SCOPES = ['instagram_business_basic', 'instagram_business_content_publish', 'instagram_business_manage_insights'];
 
 // "Instagram app ID/secret" dari produk Instagram di aplikasi Meta (bukan Meta App ID)
 const instagramAppCredentials = (): { appId: string; appSecret: string } | null => {
@@ -495,8 +495,8 @@ export const instagramOAuth: SocialOAuth = {
 
 // ---------- Facebook: login resmi (Facebook Login) → Halaman yang diizinkan ----------
 
-// izin untuk melihat Halaman milik pengguna, membaca, dan memposting atas nama Halaman
-const FACEBOOK_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
+// izin untuk melihat Halaman milik pengguna, membaca, memposting atas nama Halaman, dan membaca audiensnya
+const FACEBOOK_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'read_insights'];
 
 interface FacebookAccountsResponse {
   data?: { id: string; name: string; access_token?: string }[];
@@ -668,198 +668,4 @@ export const facebookOAuth: SocialOAuth = {
       throw toAppError(err, 'Facebook');
     }
   },
-};
-
-
-// ---------- posting konten (jadwal tayang) ----------
-
-/** Hasil posting: id post di platform dan link publiknya (bila bisa dibaca) */
-export interface PublishedPost {
-  id: string;
-  permalink: string | null;
-}
-
-// upload gambar bisa lebih lama dari request biasa
-const PUBLISH_TIMEOUT_MS = 90000;
-
-// izin yang dibutuhkan untuk memposting, disebut di pesan saat Meta menolak karena izin kurang
-const PUBLISH_PERMISSION = { Facebook: 'pages_manage_posts', Instagram: 'instagram_content_publish' } as const;
-
-// error posting jadi pesan yang bisa dibaca pemilik bisnis (bukan error validasi field)
-const publishError = (err: unknown, platform: 'Facebook' | 'Instagram'): AppError => {
-  // 10 & 200-299 = izin kurang: token akun ini tidak membawa izin memposting
-  const code = (err as AxiosError<MetaErrorBody>).response?.data?.error?.code ?? 0;
-  if (code === 10 || (code >= 200 && code < 300)) {
-    return new AppError(
-      `${platform} menolak: akun ini belum memberi izin memposting (${PUBLISH_PERMISSION[platform]}). ` +
-        'Buka Akun Sosial Media, klik Hubungkan ulang, lalu izinkan Luma membuat postingan.',
-      400
-    );
-  }
-  const appError = toAppError(err, platform);
-  const message = appError.errors?.[0]?.message ?? appError.message;
-  return new AppError(message, appError.statusCode >= 500 ? 502 : 400);
-};
-
-/** Posting satu foto + caption ke Halaman Facebook (gambar diunggah langsung, tidak perlu alamat publik) */
-export const publishFacebookPhoto = async (input: {
-  pageId: string;
-  accessToken: string;
-  image: Buffer;
-  mimeType: string;
-  caption: string;
-}): Promise<PublishedPost> => {
-  const form = new FormData();
-  form.append('source', new Blob([new Uint8Array(input.image)], { type: input.mimeType }), `konten.${input.mimeType.split('/')[1] ?? 'jpg'}`);
-  form.append('caption', input.caption);
-  form.append('published', 'true');
-  form.append('access_token', input.accessToken);
-  try {
-    const { data } = await axios.post<{ id: string; post_id?: string }>(facebookUrl(`/${encodeURIComponent(input.pageId)}/photos`), form, {
-      timeout: PUBLISH_TIMEOUT_MS,
-      maxBodyLength: Infinity,
-    });
-    const postId = data.post_id ?? data.id;
-    return { id: postId, permalink: `https://www.facebook.com/${postId}` };
-  } catch (err) {
-    throw publishError(err, 'Facebook');
-  }
-};
-
-// Instagram memproses gambar dulu (container) sebelum bisa dipublikasikan
-const CONTAINER_POLL_MS = 3000;
-const CONTAINER_MAX_POLLS = 20;
-
-/**
- * Posting satu gambar + caption ke akun Instagram Bisnis/Kreator: buat container dari image_url (wajib alamat
- * HTTPS publik & JPEG), tunggu selesai diproses, lalu publikasikan. Token Instagram Login (awalan "IG")
- * memakai graph.instagram.com, token Login Terpadu memakai graph.facebook.com.
- */
-export const publishInstagramImage = async (input: {
-  igUserId: string;
-  accessToken: string;
-  imageUrl: string;
-  caption: string;
-}): Promise<PublishedPost> => {
-  const url = (path: string) => (input.accessToken.startsWith('IG') ? instagramUrl(path) : facebookUrl(path));
-  const userPath = `/${encodeURIComponent(input.igUserId)}`;
-  try {
-    const { data: container } = await axios.post<{ id: string }>(url(`${userPath}/media`), null, {
-      params: { image_url: input.imageUrl, caption: input.caption, access_token: input.accessToken },
-      timeout: PUBLISH_TIMEOUT_MS,
-    });
-
-    for (let poll = 0; ; poll += 1) {
-      const { data: state } = await axios.get<{ status_code?: string; status?: string }>(url(`/${container.id}`), {
-        params: { fields: 'status_code,status', access_token: input.accessToken },
-        timeout: REQUEST_TIMEOUT_MS,
-      });
-      if (state.status_code === 'FINISHED' || state.status_code === undefined) break;
-      if (state.status_code === 'ERROR' || state.status_code === 'EXPIRED') {
-        throw new AppError(`Instagram gagal memproses gambar: ${state.status ?? state.status_code}`, 400);
-      }
-      if (poll >= CONTAINER_MAX_POLLS) throw new AppError('Instagram terlalu lama memproses gambar, silakan coba ulang', 504);
-      await new Promise((resolve) => setTimeout(resolve, CONTAINER_POLL_MS));
-    }
-
-    const { data: media } = await axios.post<{ id: string }>(url(`${userPath}/media_publish`), null, {
-      params: { creation_id: container.id, access_token: input.accessToken },
-      timeout: PUBLISH_TIMEOUT_MS,
-    });
-
-    // link post hanya pelengkap: posting tetap dianggap berhasil bila gagal dibaca
-    let permalink: string | null = null;
-    try {
-      const { data } = await axios.get<{ permalink?: string }>(url(`/${media.id}`), {
-        params: { fields: 'permalink', access_token: input.accessToken },
-        timeout: REQUEST_TIMEOUT_MS,
-      });
-      permalink = data.permalink ?? null;
-    } catch {
-      logger.warn(`[instagram-publish] link post ${media.id} tidak bisa dibaca`);
-    }
-    return { id: media.id, permalink };
-  } catch (err) {
-    throw publishError(err, 'Instagram');
-  }
-};
-
-// video Halaman diunggah ke host video Graph API (graph-video.facebook.com)
-const facebookVideoUrl = (path: string) => facebookUrl(path).replace('://graph.', '://graph-video.');
-
-/** Posting satu video + deskripsi ke Halaman Facebook (file diunggah langsung) */
-export const publishFacebookVideo = async (input: {
-  pageId: string;
-  accessToken: string;
-  video: Buffer;
-  description: string;
-}): Promise<PublishedPost> => {
-  const form = new FormData();
-  form.append('source', new Blob([new Uint8Array(input.video)], { type: 'video/mp4' }), 'konten.mp4');
-  form.append('description', input.description);
-  form.append('access_token', input.accessToken);
-  try {
-    const { data } = await axios.post<{ id: string }>(facebookVideoUrl(`/${encodeURIComponent(input.pageId)}/videos`), form, {
-      timeout: PUBLISH_TIMEOUT_MS * 2,
-      maxBodyLength: Infinity,
-    });
-    return { id: data.id, permalink: `https://www.facebook.com/${input.pageId}/videos/${data.id}` };
-  } catch (err) {
-    throw publishError(err, 'Facebook');
-  }
-};
-
-// video Reels diproses lebih lama dari gambar
-const REEL_POLL_MS = 5000;
-const REEL_MAX_POLLS = 60;
-
-/**
- * Posting satu video sebagai Reels ke akun Instagram: container REELS dari video_url (wajib alamat HTTPS publik),
- * tunggu Instagram selesai memproses videonya, lalu publikasikan (juga tampil di feed).
- */
-export const publishInstagramReel = async (input: {
-  igUserId: string;
-  accessToken: string;
-  videoUrl: string;
-  caption: string;
-}): Promise<PublishedPost> => {
-  const url = (path: string) => (input.accessToken.startsWith('IG') ? instagramUrl(path) : facebookUrl(path));
-  const userPath = `/${encodeURIComponent(input.igUserId)}`;
-  try {
-    const { data: container } = await axios.post<{ id: string }>(url(`${userPath}/media`), null, {
-      params: { media_type: 'REELS', video_url: input.videoUrl, caption: input.caption, share_to_feed: true, access_token: input.accessToken },
-      timeout: PUBLISH_TIMEOUT_MS,
-    });
-
-    for (let poll = 0; ; poll += 1) {
-      const { data: state } = await axios.get<{ status_code?: string; status?: string }>(url(`/${container.id}`), {
-        params: { fields: 'status_code,status', access_token: input.accessToken },
-        timeout: REQUEST_TIMEOUT_MS,
-      });
-      if (state.status_code === 'FINISHED') break;
-      if (state.status_code === 'ERROR' || state.status_code === 'EXPIRED') {
-        throw new AppError(`Instagram gagal memproses video: ${state.status ?? state.status_code}`, 400);
-      }
-      if (poll >= REEL_MAX_POLLS) throw new AppError('Instagram terlalu lama memproses video, silakan coba ulang', 504);
-      await new Promise((resolve) => setTimeout(resolve, REEL_POLL_MS));
-    }
-
-    const { data: media } = await axios.post<{ id: string }>(url(`${userPath}/media_publish`), null, {
-      params: { creation_id: container.id, access_token: input.accessToken },
-      timeout: PUBLISH_TIMEOUT_MS,
-    });
-    let permalink: string | null = null;
-    try {
-      const { data } = await axios.get<{ permalink?: string }>(url(`/${media.id}`), {
-        params: { fields: 'permalink', access_token: input.accessToken },
-        timeout: REQUEST_TIMEOUT_MS,
-      });
-      permalink = data.permalink ?? null;
-    } catch {
-      logger.warn(`[instagram-publish] link Reels ${media.id} tidak bisa dibaca`);
-    }
-    return { id: media.id, permalink };
-  } catch (err) {
-    throw publishError(err, 'Instagram');
-  }
 };

@@ -1,5 +1,6 @@
 import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
-import Product, { ProductCreationAttributes } from "./model";
+import sequelize from "../../databases";
+import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
 export const createProduct = async (
   data: ProductCreationAttributes,
@@ -17,7 +18,7 @@ export const findAllProducts = async (
 ) => {
   return Product.findAndCountAll({
     where,
-    order: order.length ? order : [["created_at", "DESC"]],
+    order: order.length ? order : [["created_at", "DESC"], ["id", "DESC"]],
     limit,
     offset: (page - 1) * limit,
     transaction: t,
@@ -56,14 +57,14 @@ export const findProductById = async (id: string, t?: Transaction) => {
 
 export const findProductByName = async (
   name: string,
-  owner_id: string,
+  company_id: string | null,
   t?: Transaction,
   excludeId?: string,
 ) => {
   return Product.findOne({
     where: {
       name: { [Op.iLike]: name },
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
     },
     transaction: t,
@@ -115,22 +116,6 @@ export const findProductsWithOtherPromo = async (
   });
 };
 
-// ambil produk untuk banyak promo sekaligus (1 query IN, bukan N+1),
-// dipakai saat listing promo supaya tiap promo bisa membawa daftar produknya
-export const findProductsByPromoIds = async (
-  promo_ids: string[],
-  owner_id: string,
-  t?: Transaction,
-) => {
-  if (promo_ids.length === 0) return [];
-
-  return Product.findAll({
-    where: { promo_id: promo_ids, owner_id },
-    order: [['name', 'ASC']],
-    transaction: t,
-  });
-};
-
 // ambil produk berdasarkan kumpulan id, dibatasi owner (untuk validasi kepemilikan)
 export const findProductsByIds = async (
   ids: string[],
@@ -143,6 +128,57 @@ export const findProductsByIds = async (
     where: { id: ids, owner_id },
     transaction: t,
   });
+};
+
+/** Produk satu cabang, semuanya atau hanya id yang diminta */
+export const findBranchProducts = async (company_id: string, ids: string[] | undefined, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id, ...(ids && { id: ids }) },
+    order: [['created_at', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
+/** Yang diperlukan untuk mengenali produk yang sudah ada di beberapa cabang */
+export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
+  return Product.findAll({
+    where: { company_id: company_ids },
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url'],
+    transaction: t,
+  });
+};
+
+export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: Transaction) => {
+  return Product.bulkCreate(data, { transaction: t });
+};
+
+const COPIED_FIELDS = [
+  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price'] as const;
+
+/** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
+export const bulkUpdateCopiedProducts = async (
+  items: (Pick<ProductCreationAttributes, (typeof COPIED_FIELDS | typeof PRICE_FIELDS)[number]> & { id: string })[],
+  with_price: boolean,
+  t: Transaction,
+) => {
+  if (items.length === 0) return [];
+  return Product.bulkCreate(items as ProductCreationAttributes[], {
+    updateOnDuplicate: with_price ? [...COPIED_FIELDS, ...PRICE_FIELDS] : [...COPIED_FIELDS],
+    transaction: t,
+  });
+};
+
+/** products.category menyimpan nama kategorinya, jadi disamakan setiap kali kategorinya berganti nama */
+export const syncProductCategoryNames = async (category_ids: string[], t: Transaction): Promise<void> => {
+  if (category_ids.length === 0) return;
+  await sequelize.query(
+    `UPDATE products p SET category = f.value_param
+     FROM flex_params f
+     WHERE f.id = p.category_id AND p.category_id IN (:category_ids) AND p.category IS DISTINCT FROM f.value_param`,
+    { replacements: { category_ids }, transaction: t }
+  );
 };
 
 // set promo ke banyak produk sekaligus, nilainya bisa beda-beda per produk
@@ -177,4 +213,16 @@ export const deleteProduct = async (
 ) => {
   await Product.update({ deleted_by }, { where: { id }, transaction: t });
   return Product.destroy({ where: { id }, transaction: t });
+};
+
+/** Produk aktif yang stoknya menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
+export const findLowStockProducts = async (company_id: string | string[], limit: number, t: Transaction) => {
+  const { count, rows } = await Product.findAndCountAll({
+    where: { company_id, active: true, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
+    attributes: ['id', 'name', 'category', 'stock', 'unit'],
+    order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    limit,
+    transaction: t,
+  });
+  return { count, items: rows };
 };

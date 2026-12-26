@@ -25,7 +25,7 @@ export const findAllBriefs = async (where: WhereOptions, order: OrderItem[], pag
   return MarketingBrief.findAndCountAll({
     where,
     include: includeAssets,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,
@@ -37,11 +37,13 @@ export const findBriefById = async (id: string, t?: Transaction) => {
   return MarketingBrief.findByPk(id, { include: includeAssets, transaction: t });
 };
 
-// nama brand yang sama (tanpa beda huruf besar/kecil) dalam satu bisnis, kecuali id tertentu (untuk update)
-export const findBriefByName = async (brand_name: string, owner_id: string, t?: Transaction, excludeId?: string) => {
+// nama brand yang sama (tanpa beda huruf besar/kecil) dalam satu cabang, kecuali id tertentu (untuk update)
+export const findBriefsByIds = (ids: string[]) => MarketingBrief.findAll({ where: { id: ids } });
+
+export const findBriefByName = async (brand_name: string, company_id: string | null, t?: Transaction, excludeId?: string) => {
   return MarketingBrief.findOne({
     where: {
-      owner_id,
+      company_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
       [Op.and]: [sqlWhere(fn('lower', col('brand_name')), brand_name.trim().toLowerCase())],
     },
@@ -49,10 +51,10 @@ export const findBriefByName = async (brand_name: string, owner_id: string, t?: 
   });
 };
 
-export const countBriefSummary = async (owner_id: string, t?: Transaction) => {
+export const countBriefSummary = async (where: WhereOptions, t?: Transaction) => {
   const [total, active] = await Promise.all([
-    MarketingBrief.count({ where: { owner_id }, transaction: t }),
-    MarketingBrief.count({ where: { owner_id, is_active: true }, transaction: t }),
+    MarketingBrief.count({ where, transaction: t }),
+    MarketingBrief.count({ where: { ...where, is_active: true }, transaction: t }),
   ]);
   return { total, active };
 };

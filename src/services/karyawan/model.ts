@@ -65,6 +65,14 @@ class Karyawan
       as: 'branch',
       constraints: false,
     });
+
+    // cabang yang boleh dikelola
+    Karyawan.hasMany(models['KaryawanBranch'], {
+      foreignKey: 'karyawan_id',
+      sourceKey: 'id',
+      as: 'access_branches',
+      constraints: false,
+    });
   }
 }
 

@@ -1,22 +1,30 @@
 import { Router } from 'express';
 import {
+  copyProducts,
   createProduct,
   getAllProducts,
   getProductById,
+  getProductSalesAnalytics,
   updateProduct,
   deleteProduct,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
 import upload from '../../config/multer';
 
 const router = Router();
 
 router.use(authenticate);
 
-router.post('/', upload.single('photo'), createProduct);
+const productMenu = requireMenu({ read: 'any', write: ['Produk'] });
+
+router.post('/', productMenu, upload.single('photo'), createProduct);
+router.post('/copy', productMenu, copyProducts);
 router.get('/', getAllProducts);
 router.get('/:id', getProductById);
-router.put('/:id', upload.single('photo'), updateProduct);
-router.delete('/:id', deleteProduct);
+// angka penjualan, jadi tidak ikut terbuka seperti daftar produk
+router.get('/:id/sales-analytics', requireMenu({ write: ['Produk'] }), getProductSalesAnalytics);
+router.put('/:id', productMenu, upload.single('photo'), updateProduct);
+router.delete('/:id', productMenu, deleteProduct);
 
 export default router;

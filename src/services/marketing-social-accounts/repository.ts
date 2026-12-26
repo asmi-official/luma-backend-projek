@@ -26,7 +26,7 @@ export const findAllSocialAccounts = async (
   return MarketingSocialAccount.findAndCountAll({
     where,
     include: includePlatform,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     distinct: true,
@@ -60,9 +60,9 @@ export const findSocialAccountWithTokens = async (id: string, t?: Transaction) =
   });
 };
 
-// akun yang sama di platform yang sama (belum dihapus) milik owner ini, kecuali id tertentu (untuk update)
+// akun yang sama di platform yang sama (belum dihapus) milik cabang ini, kecuali id tertentu (untuk update)
 export const findDuplicateSocialAccount = async (
-  owner_id: string,
+  company_id: string | null,
   platform_id: string,
   external_id: string,
   excludeId: string | null,
@@ -70,7 +70,7 @@ export const findDuplicateSocialAccount = async (
 ) => {
   return MarketingSocialAccount.findOne({
     where: {
-      owner_id,
+      company_id,
       platform_id,
       external_id,
       ...(excludeId && { id: { [Op.ne]: excludeId } }),
@@ -120,23 +120,6 @@ export const findSocialAccountsExpiringBefore = async (before: Date, t?: Transac
     },
     attributes: ['id', 'token_expires_at', 'platform_id'],
     include: includePlatform,
-    transaction: t,
-  });
-};
-
-// akun yang boleh dipakai posting otomatis: aktif, mode api, dan terhubung.
-// akun is_active = false selalu diabaikan di sini
-export const findPostableSocialAccounts = async (owner_id: string, platform_id?: string, t?: Transaction) => {
-  return MarketingSocialAccount.findAll({
-    where: {
-      owner_id,
-      is_active: true,
-      publish_mode: 'api',
-      status: 'connected',
-      ...(platform_id && { platform_id }),
-    },
-    include: includePlatform,
-    order: [['created_at', 'ASC']],
     transaction: t,
   });
 };

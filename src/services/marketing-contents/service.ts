@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem } from 'sequelize';
+import { Transaction, OrderItem } from 'sequelize';
 import {
   createContent,
   findAllContents,
@@ -10,29 +10,26 @@ import {
 import { findAssetsByIds } from '../marketing-assets/repository';
 import { findCredentialWithKey } from '../ai-connector/repository';
 import { resolvePostingAccounts, skipPendingPublicationsOfContent } from '../marketing-publications/service';
-import MarketingPublication from '../marketing-publications/model';
 import { createContentReferences } from '../marketing-content-references/repository';
-import { findBriefById } from '../marketing-briefs/repository';
+import { resolveUsableBrief } from '../marketing-briefs/service';
 import { resolveContentCategory } from '../marketing-content-categories/service';
 import { formatIdFor, parseMediaChoice } from './formats';
 import { deleteScenesByContent, findSceneById, findScenesByContent, updateScene } from '../marketing-content-scenes/repository';
 import { SCENE_MUSIC_LEVELS, type MarketingContentSceneCreationAttributes, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { resumePublicationsAwaitingApproval } from '../marketing-publications/repository';
-import { deleteDocumentService } from '../documents/service';
-import { resolveOwnerId } from '../products/service';
+import { deleteDocumentService, deleteDocumentsService } from '../documents/service';
+import { listContentMakers, resolveContentMaker } from '../mcp-connections/callback';
+import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
-import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
-import { MARKETING_CONTENT_STATUSES, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
+import { MARKETING_CONTENT_STATUSES, MAX_CAPTION_LENGTH, type MarketingContentCreationAttributes, type MarketingContentStatus } from './model';
 import type MarketingContent from './model';
+import { assertAccountsAccept, createContentPublications, groupByPlatform, parsePublishAt } from './targets';
 import type { ContentListQuery, GenerateContentInput, RegenerateContentInput, Requester, UpdateContentInput, UpdateSceneInput } from './types';
 
 // gambar referensi dikirim ke AI sebagai base64, jadi jumlahnya dibatasi
 export const MAX_REFERENCES = 3;
 const MAX_PROMPT_LENGTH = 2000;
-const MAX_PUBLISH_AHEAD_DAYS = 60; // Buat Konten boleh dijadwalkan sejauh ini
-const MAX_CAPTION_LENGTH = 2200; // batas caption Instagram & TikTok
-
-const invalid = (field: string, message: string) => new BadRequestError('Validasi gagal', [{ field, message }]);
 
 const parsePrompt = (value: unknown): string => {
   if (typeof value !== 'string' || !value.trim()) throw invalid('prompt', 'Perintah untuk AI wajib diisi');
@@ -43,9 +40,9 @@ const parsePrompt = (value: unknown): string => {
 
 /**
  * Aset Pustaka Aset untuk referensi gaya editing (dipakai form jadwal tayang): maksimal MAX_REFERENCES,
- * milik bisnis ini, dan video wajib punya pratinjau (frame yang dibaca AI). Mengembalikan id urut sesuai input.
+ * milik cabang yang sama, dan video wajib punya pratinjau (frame yang dibaca AI). Mengembalikan id urut sesuai input.
  */
-export const resolveReferenceAssetIds = async (value: unknown, owner_id: string, t: Transaction): Promise<string[]> => {
+export const resolveReferenceAssetIds = async (value: unknown, company_id: string | null, t: Transaction): Promise<string[]> => {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((id) => typeof id !== 'string')) {
     throw invalid('reference_asset_ids', 'Referensi harus berupa daftar id aset');
@@ -53,7 +50,7 @@ export const resolveReferenceAssetIds = async (value: unknown, owner_id: string,
   const ids = [...new Set((value as string[]).map((id) => id.trim()).filter(Boolean))];
   if (ids.length > MAX_REFERENCES) throw invalid('reference_asset_ids', `Maksimal ${MAX_REFERENCES} referensi`);
 
-  const assets = await findAssetsByIds(ids, owner_id, t);
+  const assets = await findAssetsByIds(ids, company_id, t);
   if (assets.length !== ids.length) throw invalid('reference_asset_ids', 'Sebagian aset referensi tidak ditemukan');
   const withoutPreview = assets.find((asset) => asset.media_type === 'video' && !asset.thumbnail_url);
   if (withoutPreview) {
@@ -62,9 +59,11 @@ export const resolveReferenceAssetIds = async (value: unknown, owner_id: string,
   return ids;
 };
 
-const getOwnedContent = async (id: string, owner_id: string, t: Transaction) => {
+const getOwnedContent = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
+  const owner_id = await resolveOwnerId(requester, t);
   const content = await findContentById(id, t);
   if (!content || content.owner_id !== owner_id) throw new NotFoundError('Konten tidak ditemukan');
+  await assertBranchAccess(requester, content.company_id, t, 'Konten tidak ditemukan');
   return content;
 };
 
@@ -88,43 +87,24 @@ const assertAIReady = async (owner_id: string, requester: Requester) => {
  * (kosong = segera setelah jadi). Akun otomatis langsung diposting; akun manual menunggu disetujui.
  */
 export const generateContentService = async (input: GenerateContentInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
+  // cabang konten mengikuti brief-nya
+  const brief = await resolveUsableBrief(input.brief_id, requester, t);
+  const { owner_id, company_id } = brief;
 
-  if (typeof input.brief_id !== 'string' || !input.brief_id.trim()) throw invalid('brief_id', 'Brief wajib dipilih');
-  const brief = await findBriefById(input.brief_id.trim(), t);
-  if (!brief || brief.owner_id !== owner_id) throw invalid('brief_id', 'Brief tidak ditemukan');
-  if (!brief.is_active) throw invalid('brief_id', `Brief ${brief.brand_name} sedang nonaktif`);
-  // tanpa warna brand, AI cenderung meniru warna gambar referensi
-  if (brief.brand_colors.length === 0) {
-    throw invalid('brief_id', `Isi Warna Brand di brief ${brief.brand_name} dulu: gambar AI memakai warna itu`);
-  }
-
-  const accounts = await resolvePostingAccounts(input.account_ids, owner_id, t);
-  const category = await resolveContentCategory(input, owner_id, requester, t);
+  const accounts = await resolvePostingAccounts(input.account_ids, company_id, t);
+  const category = await resolveContentCategory(input, { owner_id, company_id }, requester, t);
   // kosong = AI memilih ide sendiri saat membuat konten
   const prompt = input.prompt === undefined || input.prompt === null || !String(input.prompt).trim() ? '' : parsePrompt(input.prompt);
-  const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, owner_id, t);
+  const referenceIds = await resolveReferenceAssetIds(input.reference_asset_ids, company_id, t);
   const media = parseMediaChoice(input);
 
-  let publishAt: Date | null = null;
-  if (input.publish_at) {
-    publishAt = new Date(input.publish_at);
-    if (Number.isNaN(publishAt.getTime())) throw invalid('publish_at', 'Waktu tayang tidak valid');
-    if (publishAt.getTime() < Date.now() - 60 * 1000) throw invalid('publish_at', 'Waktu tayang sudah lewat, pilih waktu yang akan datang');
-    if (publishAt.getTime() > Date.now() + MAX_PUBLISH_AHEAD_DAYS * 24 * 60 * 60 * 1000) {
-      throw invalid('publish_at', `Waktu tayang maksimal ${MAX_PUBLISH_AHEAD_DAYS} hari ke depan`);
-    }
-  }
-
-  await assertAIReady(owner_id, requester);
-
-  // satu konten per platform: format & gaya caption mengikuti platformnya
-  const byPlatform = new Map<string, typeof accounts>();
-  for (const account of accounts) byPlatform.set(account.platform_id, [...(byPlatform.get(account.platform_id) ?? []), account]);
+  assertAccountsAccept(accounts, media.media_type);
+  const publishAt = parsePublishAt(input.publish_at);
+  const maker = await resolveContentMaker(input, owner_id, media.media_type, t);
+  if (!maker.mcp_connection_id && !maker.is_manual) await assertAIReady(owner_id, requester);
 
   const contentIds: string[] = [];
-  for (const [platform_id, platformAccounts] of byPlatform) {
-    const platformName = (platformAccounts[0]?.get('platform') as { value_param: string } | null)?.value_param ?? '';
+  for (const { platform_id, platformName, accounts: platformAccounts } of groupByPlatform(accounts)) {
     const content = await createContent(
       {
         brief_id: brief.id,
@@ -137,8 +117,10 @@ export const generateContentService = async (input: GenerateContentInput, reques
         brand_colors: brief.brand_colors,
         status: 'queued',
         scheduled_at: publishAt,
+        ...maker,
         user_id: requester.user_id,
         owner_id,
+        company_id,
         created_by: requester.email,
         updated_by: requester.email,
       },
@@ -149,23 +131,16 @@ export const generateContentService = async (input: GenerateContentInput, reques
       t
     );
     // tayang "segera": jam tayangnya sekarang, penerbit menunggu sampai konten selesai dibuat
-    await MarketingPublication.bulkCreate(
-      platformAccounts.map((account) => ({
-        content_id: content.id,
-        social_account_id: account.id,
-        scheduled_at: publishAt ?? new Date(),
-        user_id: requester.user_id,
-        owner_id,
-        created_by: requester.email,
-        updated_by: requester.email,
-      })),
-      { transaction: t }
-    );
+    await createContentPublications(content, platformAccounts, publishAt ?? new Date(), requester, t);
     contentIds.push(content.id);
   }
 
   return Promise.all(contentIds.map((id) => findContentById(id, t)));
 };
+
+/** AI milik Owner yang bisa dipilih di "Dibuat oleh" */
+export const getContentMakersService = async (requester: Requester, t: Transaction) =>
+  listContentMakers(await resolveOwnerId(requester, t));
 
 export const getAllContentsService = async (
   requester: { user_id: string; role: string },
@@ -175,8 +150,9 @@ export const getAllContentsService = async (
   limit: number,
   t: Transaction
 ) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const where: WhereOptions = { owner_id };
+  const owner_id = await resolveOwnerId(requester, t);
+  const scope = await branchScope(requester, owner_id, query.company_id, t);
+  const where = { ...scope };
 
   if (query.status) {
     const statuses = query.status.split(',').map((status) => status.trim());
@@ -190,19 +166,17 @@ export const getAllContentsService = async (
   if (query.schedule_id) Object.assign(where, { schedule_id: query.schedule_id });
 
   const { rows, count } = await findAllContents(where, order, page, limit, t);
-  // jumlah per status untuk seluruh konten bisnis, tidak ikut filter
-  const countByStatus = await countContentsByStatus(owner_id, t);
+  // jumlah per status untuk seluruh konten cabang itu, tidak ikut filter
+  const countByStatus = await countContentsByStatus(scope, t);
   return { rows, count, countByStatus };
 };
 
 export const getContentByIdService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  return getOwnedContent(id, owner_id, t);
+  return getOwnedContent(id, requester, t);
 };
 
 export const updateContentService = async (id: string, input: UpdateContentInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+  const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
   if (content.status === 'failed') throw invalid('caption', 'Konten gagal dibuat, buat ulang dulu');
 
@@ -221,8 +195,7 @@ export const updateContentService = async (id: string, input: UpdateContentInput
 
 // setujui / tolak hasil AI. Hasil yang sudah ditinjau boleh diubah keputusannya
 export const reviewContentService = async (id: string, decision: 'approved' | 'rejected', requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+  const content = await getOwnedContent(id, requester, t);
   if (!['draft', 'approved', 'rejected'].includes(content.status)) {
     throw new ConflictError('Konten belum siap ditinjau', [{ field: 'status', message: 'Hanya konten yang sudah selesai dibuat yang bisa disetujui atau ditolak' }]);
   }
@@ -241,7 +214,15 @@ const removeScenes = async (content_id: string, deleted_by: string, t: Transacti
   await deleteScenesByContent(content_id, t);
 };
 
-// konten masuk antrean lagi tanpa membuang adegan yang sudah jadi (lanjutkan / sambung ulang)
+const removeSlides = (content: MarketingContent, deleted_by: string, t: Transaction) =>
+  deleteDocumentsService(content.slides.flatMap((slide) => slide.file_id ?? []), deleted_by, t);
+
+// gambar yang diunggah sendiri tidak punya brief dan perintah, jadi tidak ada yang bisa dikerjakan AI
+const assertMadeByAI = (content: MarketingContent) => {
+  if (!content.brief_id) throw invalid('status', 'Konten ini diunggah sendiri. Untuk mengganti gambarnya, hapus lalu unggah lagi.');
+};
+
+// konten masuk antrean lagi tanpa membuang adegan atau slide yang sudah jadi (lanjutkan / sambung ulang)
 const requeueContent = (id: string, updated_by: string, t: Transaction) =>
   updateContent(
     id,
@@ -250,22 +231,23 @@ const requeueContent = (id: string, updated_by: string, t: Transaction) =>
   );
 
 const getOwnedVideoScene = async (id: string, sceneId: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+  const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
   if (content.media_type !== 'video') throw invalid('media_type', 'Hanya konten video yang punya adegan');
   const scene = await findSceneById(sceneId, t);
   if (!scene || scene.content_id !== id) throw new NotFoundError('Adegan tidak ditemukan');
-  return { content, scene, owner_id };
+  return { content, scene, owner_id: content.owner_id };
 };
 
-/** Lanjutkan video: hanya adegan yang gagal / belum jadi yang dibuat, lalu klipnya disambung ulang */
+/** Lanjutkan video atau slide: hanya adegan / slide yang belum jadi yang dibuat */
 export const resumeContentService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+  const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
-  if (content.media_type !== 'video') throw invalid('media_type', 'Hanya konten video yang bisa dilanjutkan');
-  await assertAIReady(owner_id, requester);
+  if (content.media_type !== 'video' && content.media_type !== 'carousel') {
+    throw invalid('media_type', 'Hanya konten video dan slide yang bisa dilanjutkan');
+  }
+  assertMadeByAI(content);
+  await assertAIReady(content.owner_id, requester);
   await requeueContent(id, requester.email, t);
   return findContentById(id, t);
 };
@@ -318,10 +300,10 @@ export const regenerateSceneService = async (id: string, sceneId: string, reques
 };
 
 export const regenerateContentService = async (id: string, input: RegenerateContentInput, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+  const content = await getOwnedContent(id, requester, t);
   assertNotRunning(content);
-  await assertAIReady(owner_id, requester);
+  assertMadeByAI(content);
+  await assertAIReady(content.owner_id, requester);
 
   // video dibuat ulang dari awal: storyboard, adegan, backsound, dan caption baru
   if (content.media_type === 'video') {
@@ -329,9 +311,15 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
     if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
   }
 
+  await removeSlides(content, requester.email, t);
+
   await updateContent(
     id,
     {
+      slides: [],
+      evaluation: null,
+      // AI milik Owner dipanggil lagi
+      mcp_called_at: null,
       ...(input.prompt !== undefined && { prompt: parsePrompt(input.prompt) }),
       ...(content.media_type === 'video' && { consistency_guide: null, caption: null, music_prompt: null, music_file_id: null, music_url: null }),
       status: 'queued',
@@ -347,15 +335,20 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
   return findContentById(id, t);
 };
 
-export const deleteContentService = async (id: string, requester: Requester, t: Transaction) => {
-  const { owner_id } = await resolveOwnerId(requester, t);
-  const content = await getOwnedContent(id, owner_id, t);
+/** Hapus konten beserta semua filenya */
+export const discardContent = async (content: MarketingContent, deleted_by: string, t: Transaction) => {
+  if (content.result_file_id) await deleteDocumentService(content.result_file_id, deleted_by, t);
+  if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, deleted_by, t);
+  if (content.music_file_id) await deleteDocumentService(content.music_file_id, deleted_by, t);
+  await removeScenes(content.id, deleted_by, t);
+  await removeSlides(content, deleted_by, t);
+  await deleteContent(content.id, deleted_by, t);
+};
 
-  if (content.result_file_id) await deleteDocumentService(content.result_file_id, requester.email, t);
-  if (content.thumbnail_file_id) await deleteDocumentService(content.thumbnail_file_id, requester.email, t);
-  if (content.music_file_id) await deleteDocumentService(content.music_file_id, requester.email, t);
-  await removeScenes(id, requester.email, t);
+export const deleteContentService = async (id: string, requester: Requester, t: Transaction) => {
+  const content = await getOwnedContent(id, requester, t);
+
   // tayang yang menunggu konten ini tidak bisa diposting lagi
   await skipPendingPublicationsOfContent(id, 'Konten dihapus sebelum jam tayang', requester.email, t);
-  await deleteContent(id, requester.email, t);
+  await discardContent(content, requester.email, t);
 };

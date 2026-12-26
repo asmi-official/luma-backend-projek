@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   createFlexParam,
   bulkCreateFlexParam,
+  copyCategories,
   getAllFlexParams,
   getFlexParamById,
   getFlexParamsByType,
@@ -10,17 +11,21 @@ import {
   deleteFlexParam,
 } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
 import upload from '../../config/multer';
 
 const router = Router();
 
-router.post('/', authenticate, upload.single('photo'), createFlexParam);
-router.post('/bulk', authenticate, upload.array('photos'), bulkCreateFlexParam);
+router.use(authenticate);
+
+router.post('/', upload.single('photo'), createFlexParam);
+router.post('/bulk', upload.array('photos'), bulkCreateFlexParam);
+router.post('/categories/copy', requireMenu({ write: ['Kategori'] }), copyCategories);
 router.get('/', getAllFlexParams);
 router.get('/type/:type_param', getFlexParamsByType);
 router.get('/header/:header_id', getFlexParamsByHeaderId);
-router.get('/:id', authenticate, getFlexParamById);
-router.put('/:id', authenticate, upload.single('photo'), updateFlexParam);
-router.delete('/:id', authenticate, deleteFlexParam);
+router.get('/:id', getFlexParamById);
+router.put('/:id', upload.single('photo'), updateFlexParam);
+router.delete('/:id', deleteFlexParam);
 
 export default router;

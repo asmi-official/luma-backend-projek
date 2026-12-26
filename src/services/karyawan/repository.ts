@@ -1,5 +1,6 @@
 import { col, fn, Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import Company from '../company/model';
+import KaryawanBranch from '../karyawan-branches/model';
 import Karyawan, { KaryawanCreationAttributes } from './model';
 
 // cabang disimpan di tabel companies (company_cabang = true)
@@ -8,6 +9,15 @@ const includeBranch = {
   as: 'branch',
   attributes: ['id', 'company_name', 'company_code'],
   required: false,
+};
+
+// separate: true supaya limit halaman tetap dihitung per karyawan
+const includeAccessBranches = {
+  model: KaryawanBranch,
+  as: 'access_branches',
+  attributes: ['karyawan_id', 'company_id'],
+  separate: true,
+  include: [{ model: Company, as: 'company', attributes: ['id', 'company_name'], required: true }],
 };
 
 export const createKaryawan = async (
@@ -24,16 +34,16 @@ export const findAllKaryawans = async (
 ) =>
   Karyawan.findAndCountAll({
     where,
-    include: [includeBranch],
+    include: [includeBranch, includeAccessBranches],
     distinct: true,
-    order: order.length ? order : [['created_at', 'DESC']],
+    order: order.length ? order : [['created_at', 'DESC'], ['id', 'DESC']],
     limit,
     offset: (page - 1) * limit,
     transaction: t,
   });
 
 export const findKaryawanById = async (id: string, t: Transaction) =>
-  Karyawan.findByPk(id, { include: [includeBranch], transaction: t });
+  Karyawan.findByPk(id, { include: [includeBranch, includeAccessBranches], transaction: t });
 
 export const findKaryawanByUserId = async (userId: string, t?: Transaction) =>
   Karyawan.findOne({ where: { user_id: userId }, transaction: t });
@@ -73,6 +83,12 @@ export const updateKaryawan = async (
   data: Partial<KaryawanCreationAttributes>,
   t: Transaction,
 ) => Karyawan.update(data, { where: { id }, transaction: t });
+
+export const updateKaryawanByUserId = async (
+  userId: string,
+  data: Partial<KaryawanCreationAttributes>,
+  t: Transaction,
+) => Karyawan.update(data, { where: { user_id: userId }, transaction: t });
 
 export const deleteKaryawan = async (
   id: string,

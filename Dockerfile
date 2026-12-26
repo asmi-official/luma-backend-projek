@@ -9,9 +9,6 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
-# puppeteer ada di dependencies tetapi tidak dipakai kode: Chrome-nya tidak diunduh
-ENV PUPPETEER_SKIP_DOWNLOAD=true
-
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
@@ -31,7 +28,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 # dependensi dev ikut dipasang: migration (migrations/*.ts) dijalankan dengan ts-node (npm run migrate:prod)
 COPY package.json package-lock.json tsconfig.json ./
@@ -39,6 +35,12 @@ RUN --mount=type=cache,target=/root/.npm npm ci --include=dev
 
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
+# logo bank Virtual Account
+COPY assets ./assets
+# font gambar konten yang digambar AI lewat Luma MCP (SVG)
+COPY assets/fonts /usr/share/fonts/truetype/luma
+# dipakai deploy.sh untuk backup database sebelum migration
+COPY deploy/pg-env.js ./deploy/pg-env.js
 
 # files: hasil upload & konten AI, logs: log winston. Keduanya volume di docker-compose, dibuat milik user node
 RUN mkdir -p files logs && chown -R node:node files logs

@@ -16,9 +16,22 @@ export const MARKETING_CONTENT_FILE_REF_TYPE = 'FILE_MARKETING_CONTENT';
 // flex_params yang dirujuk konten
 export const CONTENT_FORMAT_TYPE = 'CONTENT_FORMATS';
 
-// image → satu gambar; video → klip AI ±8 detik (Veo) yang disambung sampai durasi yang dipilih
-export type ContentMediaType = 'image' | 'video';
-export const CONTENT_MEDIA_TYPES: ContentMediaType[] = ['image', 'video'];
+// image → satu gambar; carousel → beberapa gambar yang digeser (slide); story → satu gambar vertikal yang hilang setelah
+// 24 jam; video → klip AI ±8 detik (Veo) yang disambung sampai durasi yang dipilih
+export type ContentMediaType = 'image' | 'carousel' | 'story' | 'video';
+export const CONTENT_MEDIA_TYPES: ContentMediaType[] = ['image', 'carousel', 'story', 'video'];
+
+// Instagram menerima 2 sampai 10 gambar per postingan slide; buatan AI lebih sedikit supaya kuota gambar tidak cepat habis
+export const MAX_SLIDES = 10;
+export const AI_SLIDE_COUNTS = [3, 4, 5];
+export const MAX_CAPTION_LENGTH = 2200; // batas caption Instagram & TikTok
+
+/** Satu gambar slide. url kosong = belum dibuat AI; prompt kosong = diunggah sendiri */
+export interface ContentSlide {
+  prompt: string | null;
+  file_id: string | null;
+  url: string | null;
+}
 // klip Veo dari aplikasi Gemini berdurasi ±10 detik: adegan direncanakan per 10 detik supaya klip hampir tidak dipotong
 export const VIDEO_CLIP_SEC = 10;
 // semua video 30-60 detik supaya formatnya sama (alur cerita lengkap); adegan terakhir sisanya:
@@ -40,15 +53,17 @@ export const CONTENT_CATEGORY_TYPE = 'CONTENT_CATEGORIES';
 
 export interface MarketingContentAttributes {
   id: string;
-  brief_id: string;
-  brief_version: number; // versi brief saat konten dibuat
+  brief_id: string | null; // kosong = gambar diunggah sendiri, tanpa AI
+  brief_version: number | null; // versi brief saat konten dibuat
   platform_id: string; // FK ke flex_params (type_param = SOCIAL_PLATFORMS)
   format_id: string; // FK ke flex_params (type_param = CONTENT_FORMATS)
-  category_id: string; // FK ke flex_params (type_param = CONTENT_CATEGORIES), hanya untuk caption
+  category_id: string | null; // FK ke flex_params (type_param = CONTENT_CATEGORIES), hanya untuk caption
   prompt: string; // kosong pada konten jadwal tanpa tema: diisi ide dari AI saat dibuat
   brand_colors: string[]; // salinan warna brand saat dibuat: gambar memakai warna ini, bukan warna referensi
   status: MarketingContentStatus;
   media_type: ContentMediaType;
+  slide_count: number | null; // hanya slide
+  slides: ContentSlide[]; // hanya slide, urut; result_url berisi salinan slide pertama sebagai sampul
   duration_sec: number | null; // hanya video
   story_template: StoryTemplate | null; // hanya video
   consistency_guide: ConsistencyGuide | null; // hanya video, dibuat AI bersama rencana adegan
@@ -57,6 +72,7 @@ export interface MarketingContentAttributes {
   music_prompt: string | null; // video: suasana backsound dari storyboard (bahasa Inggris, untuk AI musik)
   music_file_id: string | null; // video: file backsound, disimpan supaya menyambung ulang tidak membuat musik lagi
   music_url: string | null;
+  evaluation: string | null; // pelajaran dari hasil postingan sebelumnya, dipakai AI untuk konten ini
   style_notes: string | null; // gaya editing yang dibaca AI dari referensi (tanpa warna)
   image_prompt: string | null;
   image_model: string | null;
@@ -72,8 +88,12 @@ export interface MarketingContentAttributes {
   reviewed_by: string | null;
   schedule_id: string | null; // jadwal tayang yang membuat konten ini
   scheduled_at: Date | null; // jam tayang konten ini
+  mcp_connection_id: string | null; // AI milik Owner yang membuatnya lewat Luma MCP; null = AI Luma
+  mcp_called_at: Date | null; // kapan AI itu dipanggil
+  is_manual: boolean; // gambarnya diunggah pengguna, dibuat di AI mana saja di luar Luma
   user_id: string;
   owner_id: string;
+  company_id: string | null; // cabang pemilik
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -89,6 +109,8 @@ export interface MarketingContentCreationAttributes
     | 'brand_colors'
     | 'status'
     | 'media_type'
+    | 'slide_count'
+    | 'slides'
     | 'duration_sec'
     | 'story_template'
     | 'consistency_guide'
@@ -99,6 +121,7 @@ export interface MarketingContentCreationAttributes
     | 'music_url'
     | 'thumbnail_file_id'
     | 'thumbnail_url'
+    | 'evaluation'
     | 'style_notes'
     | 'image_prompt'
     | 'image_model'
@@ -112,6 +135,9 @@ export interface MarketingContentCreationAttributes
     | 'reviewed_by'
     | 'schedule_id'
     | 'scheduled_at'
+    | 'mcp_connection_id'
+    | 'mcp_called_at'
+    | 'is_manual'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -121,15 +147,17 @@ class MarketingContent
   implements MarketingContentAttributes
 {
   declare id: string;
-  declare brief_id: string;
-  declare brief_version: number;
+  declare brief_id: string | null;
+  declare brief_version: number | null;
   declare platform_id: string;
   declare format_id: string;
-  declare category_id: string;
+  declare category_id: string | null;
   declare prompt: string;
   declare brand_colors: string[];
   declare status: MarketingContentStatus;
   declare media_type: ContentMediaType;
+  declare slide_count: number | null;
+  declare slides: ContentSlide[];
   declare duration_sec: number | null;
   declare story_template: StoryTemplate | null;
   declare consistency_guide: ConsistencyGuide | null;
@@ -140,6 +168,7 @@ class MarketingContent
   declare music_url: string | null;
   declare thumbnail_file_id: string | null;
   declare thumbnail_url: string | null;
+  declare evaluation: string | null;
   declare style_notes: string | null;
   declare image_prompt: string | null;
   declare image_model: string | null;
@@ -153,8 +182,12 @@ class MarketingContent
   declare reviewed_by: string | null;
   declare schedule_id: string | null;
   declare scheduled_at: Date | null;
+  declare mcp_connection_id: string | null;
+  declare mcp_called_at: Date | null;
+  declare is_manual: boolean;
   declare user_id: string;
   declare owner_id: string;
+  declare company_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -175,6 +208,7 @@ class MarketingContent
       constraints: false,
     });
     MarketingContent.belongsTo(models['MarketingSchedule'], { foreignKey: 'schedule_id', targetKey: 'id', as: 'schedule', constraints: false });
+    MarketingContent.belongsTo(models['McpConnection'], { foreignKey: 'mcp_connection_id', targetKey: 'id', as: 'maker', constraints: false });
     MarketingContent.hasMany(models['MarketingContentScene'], { foreignKey: 'content_id', sourceKey: 'id', as: 'scenes', constraints: false });
     MarketingContent.hasMany(models['MarketingPublication'], {
       foreignKey: 'content_id',
@@ -194,14 +228,11 @@ MarketingContent.init(
     },
     brief_id: {
       type: DataTypes.UUID,
-      allowNull: false,
-      validate: {
-        notNull: { msg: 'Brief wajib dipilih' },
-      },
+      allowNull: true,
     },
     brief_version: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
     },
     platform_id: {
       type: DataTypes.UUID,
@@ -219,10 +250,7 @@ MarketingContent.init(
     },
     category_id: {
       type: DataTypes.UUID,
-      allowNull: false,
-      validate: {
-        notNull: { msg: 'Kategori wajib dipilih' },
-      },
+      allowNull: true,
     },
     prompt: {
       type: DataTypes.TEXT,
@@ -251,6 +279,16 @@ MarketingContent.init(
       validate: {
         isIn: { args: [CONTENT_MEDIA_TYPES], msg: `Jenis konten harus salah satu dari: ${CONTENT_MEDIA_TYPES.join(', ')}` },
       },
+    },
+    slide_count: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    slides: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [],
     },
     duration_sec: {
       type: DataTypes.INTEGER,
@@ -301,6 +339,10 @@ MarketingContent.init(
       type: DataTypes.TEXT,
       allowNull: true,
       defaultValue: null,
+    },
+    evaluation: {
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     style_notes: {
       type: DataTypes.TEXT,
@@ -367,6 +409,21 @@ MarketingContent.init(
       allowNull: true,
       defaultValue: null,
     },
+    mcp_connection_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    mcp_called_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null,
+    },
+    is_manual: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
     user_id: {
       type: DataTypes.UUID,
       allowNull: false,
@@ -380,6 +437,10 @@ MarketingContent.init(
       validate: {
         notNull: { msg: 'Owner ID wajib diisi' },
       },
+    },
+    company_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
     },
     created_by: {
       type: DataTypes.STRING(255),
@@ -409,7 +470,10 @@ MarketingContent.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
-    indexes: [{ name: 'mkt_content_owner_status_idx', fields: ['owner_id', 'status', 'created_at'] }],
+    indexes: [
+      { name: 'mkt_content_owner_status_idx', fields: ['owner_id', 'status', 'created_at'] },
+      { name: 'mkt_content_company_status_idx', fields: ['company_id', 'status', 'created_at'] },
+    ],
   }
 );
 

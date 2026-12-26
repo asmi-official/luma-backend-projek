@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import { verifyToken, JwtPayload } from '../utils/jwt';
 import { sendUnauthorized } from '../utils/api-response';
+import { handleError } from '../utils/app-error';
+import { authenticateApiKey } from '../services/api-keys/service';
 
 // extend Request agar bisa akses req.user di controller
 declare global {
@@ -11,8 +13,21 @@ declare global {
   }
 }
 
-export const authenticate = (req: Request, res: Response, next: NextFunction): void => {
+/** Login Luma (Bearer), atau x-api-key dari aplikasi luar yang izinnya diperiksa per router (req.baseUrl) */
+export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const authHeader = req.headers.authorization;
+  const apiKey = req.get('x-api-key')?.trim();
+
+  if (!authHeader && apiKey) {
+    try {
+      req.user = await authenticateApiKey(apiKey, req);
+    } catch (err) {
+      handleError(err, res);
+      return;
+    }
+    next();
+    return;
+  }
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     sendUnauthorized(res, 'Token tidak ditemukan', [
