@@ -326,7 +326,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
