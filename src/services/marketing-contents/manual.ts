@@ -33,7 +33,7 @@ const imageRequest = ({ content, platform, format }: GenerationContext): string 
   const size = `ukuran ${aspectLabel(format)}`;
   if (content.media_type === 'story') return `Buatkan 1 gambar Story ${platform}, ${size}.`;
   if (content.media_type !== 'carousel') return `Buatkan 1 gambar postingan ${platform}, ${size}.`;
-  return `Buatkan ${content.slide_count} gambar slide ${platform} yang bersambung, ${size}. Buat satu per satu sebagai gambar terpisah, dengan gaya dan warna latar yang sama di semua slide. Slide pertama memancing orang menggeser, slide terakhir berisi ajakan dan logo.`;
+  return `Buatkan ${content.slide_count} gambar slide ${platform} yang bersambung, ${size}. Buat satu per satu sebagai gambar terpisah, dengan gaya dan warna latar yang sama di semua slide, kecuali aturan di bawah meminta lain. Slide pertama memancing orang menggeser, slide terakhir berisi ajakan dan logo.`;
 };
 
 const promptOf = (context: GenerationContext, detail: BriefDetail): string => {
