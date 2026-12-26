@@ -1577,6 +1577,34 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     for (const ids of [[], ['bukan-uuid'], 'x']) assert.equal((await owner('POST', '/notifications/read', { ids })).status, 400);
   });
 
+  it('menu pelanggan terbuka tanpa login: harga promo, stok habis, tanpa data rahasia', async () => {
+    const { owner, pusat, cabang, produk } = await setupKasir('MenuPelanggan');
+    const [nasi, teh, lama] = [await produk('Nasi Goreng', 20000, 5), await produk('Es Teh', 5000, 0), await produk('Menu Lama', 9000, 5)];
+    assert.equal((await owner('PUT', `/products/${lama}`, { active: false })).status, 200);
+    const promo = await owner('POST', '/promos', {
+      name: 'Hemat', discount_type: 'percentage', discount_value: 20, start_date: wibDate(new Date()), end_date: '2099-01-01', status: 'Aktif',
+      company_id: pusat, products: [{ id: nasi }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+
+    const buka = async (id: string) => {
+      const res = await fetch(`${URL}/api/customer-menus/${id}`);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const { status, body } = await buka(pusat);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(Object.keys(body.data.branch).sort(), ['address', 'close_time', 'name', 'open_time', 'tax_rate']);
+    assert.equal(body.data.branch.tax_rate, 10);
+    const base = { category: 'Makanan', description: null, photo_url: null };
+    assert.deepEqual(body.data.products, [
+      { ...base, id: teh, name: 'Es Teh', normal_price: 5000, price: 5000, is_available: false },
+      { ...base, id: nasi, name: 'Nasi Goreng', normal_price: 20000, price: 16000, is_available: true },
+    ]);
+
+    assert.deepEqual((await buka(await cabang('Kosong'))).body.data.products, []);
+    for (const id of [crypto.randomUUID(), 'bukan-uuid']) assert.equal((await buka(id)).status, 404);
+  });
+
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {
     const { owner, account, pusat, cabang, role, karyawan, produk } = await setupKasir('NotifWorker');
     const nasi = await produk('Nasi', 10000, 50);

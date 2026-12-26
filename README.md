@@ -74,6 +74,7 @@ luma-backend-projek/
 │       ├── inventory/                  # Stok masuk (belanja)
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
+│       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
@@ -552,6 +553,14 @@ Aturan:
 - `start_date` tidak boleh mundur ke belakang, `end_date` tidak boleh sebelum `start_date`
 - Promo berstatus `Selesai` tidak bisa diupdate
 - Status tidak berpindah sendiri seiring waktu — ditangani worker terpisah
+
+### Menu pelanggan — `/api/customer-menus`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:company_id` | Tanpa login | Nama, alamat, jam buka, dan produk aktif satu cabang. Dibuka dari QR code di menu Cabang |
+
+- `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
+- Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
 
 ### Bantuan & Masukan — `/api/feedbacks`
 | Method | URL | Auth | Keterangan |
