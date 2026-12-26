@@ -639,15 +639,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const { account, token } = await register(name);
     const owner = api(token);
 
-    // menu tidak dibuat oleh migration, jadi disiapkan di sini (nama grup dan menunya sama seperti di aplikasi)
-    const menu = async (value_param: string, header_id?: string): Promise<string> => {
-      const list = await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100');
-      const found = list.body.data.find((row: any) => row.value_param === value_param);
-      return found?.id ?? createMaster('MENU_APP_LUMA', value_param, header_id);
-    };
-    const dataMaster = await menu('Data Master', await menu('BISNIS'));
-    await menu('Kategori', dataMaster);
-    await menu('Role Pengguna', dataMaster);
+    const menus = (await owner('GET', '/flex-params/type/MENU_APP_LUMA?limit=100')).body.data;
+    const menu = (value_param: string): string => menus.find((row: any) => row.value_param === value_param).id;
 
     const pusat: string = (await owner('GET', '/cabangs')).body.data[0].id;
     const cabang = async (company_name: string): Promise<string> => {
@@ -655,10 +648,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       assert.equal(res.status, 201, JSON.stringify(res.body));
       return res.body.data.id;
     };
-    const role = async (role_name: string, menus: string[]): Promise<string> => {
-      const ids: string[] = [];
-      for (const value of menus) ids.push(await menu(value));
-      const res = await owner('POST', '/role-menu-permissions', { role_name, flex_param_menu_id: ids });
+    const role = async (role_name: string, names: string[]): Promise<string> => {
+      const res = await owner('POST', '/role-menu-permissions', { role_name, flex_param_menu_id: names.map(menu) });
       assert.equal(res.status, 201, JSON.stringify(res.body));
       return res.body.data[0].flex_param_role_id;
     };
@@ -693,7 +684,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/mcp-connections', { name: 'x' })).status, 403);
 
     const profil = (await kasir.call('GET', '/users/profile')).body.data;
-    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Kasir', 'Kategori', 'Role Pengguna']);
+    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Role Pengguna']);
     assert.equal((await owner('GET', '/users/profile')).body.data.menus, null);
 
     // data yang dipakai layar Kasir tetap terbaca
@@ -1589,7 +1580,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {
     const { owner, account, pusat, cabang, role, karyawan, produk } = await setupKasir('NotifWorker');
     const nasi = await produk('Nasi', 10000, 50);
-    const staf = await karyawan(await role('Staf', ['Event & Promo', 'Bantuan & Feedback', 'Jadwal Tayang']), pusat);
+    const staf = await karyawan(await role('Staf', ['Event Promo', 'Bantuan & Feedback', 'Jadwal Tayang']), pusat);
     const besok = wibDate(new Date(Date.now() + 864e5));
     const promo = await owner('POST', '/promos', {
       name: 'Hemat', discount_type: 'fixed', discount_value: 1000, start_date: wibDate(new Date()), end_date: besok,
