@@ -222,11 +222,13 @@ const fakeSmtp = net.createServer((socket) => {
 // pengganti GOWA: satu perangkat per Owner, tertaut setelah tes memasangnya
 const WHATSAPP_PORT = 4992;
 const waDevices = new Map<string, { is_logged_in: boolean; is_connected: boolean; jid: string }>();
-const waMessages: { device: string; key: string; phone: string; message: string }[] = [];
+const waMessages: { device: string; key: string; phone: string; caption: string; file: File }[] = [];
 const fakeWhatsapp = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  const content = Buffer.concat(chunks);
+  const isFile = req.url === '/send/file';
+  const body = isFile ? {} : JSON.parse(content.toString() || '{}');
   const send = (status: number, results: object | null = null) =>
     res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'X', message: `balasan ${status}`, results }));
   if (req.headers.authorization !== `Basic ${Buffer.from('luma:sandi').toString('base64')}`) return void send(401);
@@ -236,11 +238,12 @@ const fakeWhatsapp = http.createServer(async (req, res) => {
     waDevices.set(body.device_id, { is_logged_in: false, is_connected: false, jid: '' });
     return void send(200, {});
   }
-  if (req.url === '/send/message') {
+  if (isFile) {
     const id = String(req.headers['x-device-id']);
     const device = waDevices.get(id);
     if (!device?.is_logged_in) return void send(device ? 409 : 404);
-    waMessages.push({ device: id, key: String(req.headers['idempotency-key']), ...body });
+    const form = await new Response(new Uint8Array(content), { headers: { 'Content-Type': String(req.headers['content-type']) } }).formData();
+    waMessages.push({ device: id, key: String(req.headers['idempotency-key']), ...(Object.fromEntries(form) as any) });
     return void send(200, { message_id: '1' });
   }
   const [, , id = '', action] = (req.url ?? '').split('/');
@@ -1713,7 +1716,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(banjir.filter((res) => res.status === 429).length, 2);
   });
 
-  it('invoice WhatsApp otomatis: nomor Owner ditautkan dengan kode, lalu invoice terkirim sekali saat pesanan lunas', async () => {
+  it('invoice WhatsApp otomatis: nomor Owner ditautkan dengan kode, lalu struk PDF terkirim sekali saat pesanan lunas', async () => {
     const { owner, account, pusat, role, karyawan, produk, metode } = await setupKasir('WaInvoice');
     const nasi = await produk('Nasi', 10000, 50);
     const staf = (await karyawan(await role('Staf', ['Metode Pembayaran']), pusat)).call;
@@ -1751,9 +1754,11 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(waMessages.length, 1);
     const [pesan] = waMessages;
     assert.deepEqual([pesan!.device, pesan!.phone, pesan!.key], [id, '6281311110002', `invoice-${terkirim.id}`]);
-    for (const isi of ['Halo Budi', 'Toko WaInvoice', terkirim.transaction_no, 'Rp11.000', `https://app.luma.test/pesanan/${terkirim.id}`]) {
-      assert.ok(pesan!.message.includes(isi), `${isi} tidak ada di: ${pesan!.message}`);
+    for (const isi of ['Halo Budi', 'Toko WaInvoice', terkirim.transaction_no.slice(-4), `https://app.luma.test/pesanan/${terkirim.id}`]) {
+      assert.ok(pesan!.caption.includes(isi), `${isi} tidak ada di: ${pesan!.caption}`);
     }
+    assert.deepEqual([pesan!.file.name, pesan!.file.type], [`Struk-${terkirim.transaction_no}.pdf`, 'application/pdf']);
+    assert.match(Buffer.from(await pesan!.file.arrayBuffer()).toString('latin1'), /^%PDF-/);
 
     // dikeluarkan dari HP Owner: pesanannya tetap lunas dan alasannya terlihat
     device!.is_logged_in = false;

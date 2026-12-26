@@ -94,7 +94,7 @@ export const getCustomerOrderService = async (id: string) => {
     created_at: order.created_at,
     paid_at: order.paid_at,
     customer: { name: order.customer_name, phone: maskPhone(order.customer_phone) },
-    branch: { id: order.company_id, name: branch?.company_name ?? '-', address: branch?.address ?? null, phone: branch?.phone ?? null },
+    branch: { id: order.company_id, name: branch?.company_name ?? '-', address: branch?.address ?? null },
     items: items.map(({ product_name, quantity, price }) => ({ name: product_name, quantity, price: Number(price) })),
     subtotal: Number(order.subtotal),
     discount: Number(order.discount),

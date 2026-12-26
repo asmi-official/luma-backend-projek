@@ -11,7 +11,7 @@
 5. Jalankan migration dengan image baru. Gagal = deploy berhenti, versi lama tetap jalan.
 6. Nyalakan versi baru dan tunggu healthcheck. Tidak sehat = versi sebelumnya dinyalakan lagi, run tetap merah.
 
-Container `<prefix>-whatsapp` mengirim invoice lewat WhatsApp milik Owner. Nomor yang tertaut ada di volume `whatsapp`:
+Container `<prefix>-whatsapp` mengirim struk PDF lewat WhatsApp milik Owner. Nomor yang tertaut ada di volume `whatsapp`:
 jangan dihapus, karena semua Owner harus menghubungkan ulang. Versinya dikunci di `docker-compose.yml`; kalau WhatsApp
 berhenti menerima versi lama, naikkan versinya di sana.
 

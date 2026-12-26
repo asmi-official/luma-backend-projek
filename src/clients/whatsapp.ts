@@ -10,6 +10,8 @@ import { AppError, ConflictError, NotFoundError } from '../utils/app-error';
  */
 
 const REQUEST_TIMEOUT_MS = 10_000;
+// filenya diunggah dulu ke server WhatsApp
+const FILE_TIMEOUT_MS = 20_000;
 
 interface DeviceStatus {
   is_connected: boolean;
@@ -29,13 +31,15 @@ const toWhatsappError = (err: unknown): AppError => {
   return new AppError(`Ditolak WhatsApp: ${response.data?.message ?? 'tidak diketahui'}`, 502);
 };
 
-const request = async <T>(method: Method, path: string, data?: object, headers?: Record<string, string>): Promise<T> => {
+type RequestOptions = { headers?: Record<string, string>; timeout?: number };
+
+const request = async <T>(method: Method, path: string, data?: object, options?: RequestOptions): Promise<T> => {
   const [baseURL, auth] = [process.env.WHATSAPP_GATEWAY_URL?.trim(), process.env.WHATSAPP_GATEWAY_AUTH?.trim()];
   if (!baseURL || !auth) throw new AppError('Pengiriman WhatsApp belum aktif di server', 503);
   try {
     const res = await axios.request<{ results: T }>({
-      method, baseURL, url: path, data, timeout: REQUEST_TIMEOUT_MS,
-      headers: { Authorization: `Basic ${Buffer.from(auth).toString('base64')}`, ...headers },
+      method, baseURL, url: path, data, timeout: options?.timeout ?? REQUEST_TIMEOUT_MS,
+      headers: { Authorization: `Basic ${Buffer.from(auth).toString('base64')}`, ...options?.headers },
     });
     return res.data.results;
   } catch (err) {
@@ -70,7 +74,20 @@ export const removeWhatsappDevice = async (deviceId: string): Promise<void> => {
   await request('DELETE', `/devices/${deviceId}`);
 };
 
-/** `key` yang sama tidak pernah terkirim dua kali */
-export const sendWhatsappMessage = async (deviceId: string, phone: string, message: string, key: string): Promise<void> => {
-  await request('POST', '/send/message', { phone: toInternational(phone), message }, { 'X-Device-Id': deviceId, 'Idempotency-Key': key });
+interface WhatsappFile {
+  phone: string;
+  content: Buffer;
+  name: string;
+  type: string;
+  caption: string;
+  /** Kunci yang sama tidak pernah terkirim dua kali */
+  key: string;
+}
+
+export const sendWhatsappFile = async (deviceId: string, { phone, content, name, type, caption, key }: WhatsappFile): Promise<void> => {
+  const form = new FormData();
+  form.set('phone', toInternational(phone));
+  form.set('caption', caption);
+  form.set('file', new Blob([new Uint8Array(content)], { type }), name);
+  await request('POST', '/send/file', form, { headers: { 'X-Device-Id': deviceId, 'Idempotency-Key': key }, timeout: FILE_TIMEOUT_MS });
 };

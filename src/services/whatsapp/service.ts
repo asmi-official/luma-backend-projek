@@ -4,13 +4,14 @@ import {
   getWhatsappDevice,
   getWhatsappPairCode,
   removeWhatsappDevice,
-  sendWhatsappMessage,
+  sendWhatsappFile,
 } from '../../clients/whatsapp';
 import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError } from '../../utils/app-error';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { findCompanyById } from '../company/repository';
 import type SalesTransaction from '../transactions/model';
-import { recordInvoice } from '../transactions/repository';
+import { renderReceipt } from '../transactions/receipt';
+import { findTransactionById, recordInvoice } from '../transactions/repository';
 import { parsePhone } from '../transactions/validation';
 import { OWNER_ROLE } from '../users/model';
 import { findUserById } from '../users/repository';
@@ -57,31 +58,42 @@ const invoiceUrl = (id: string): string => {
   return `${frontendUrl}/pesanan/${id}`;
 };
 
-const invoiceText = ({ id, customer_name, transaction_no, total }: SalesTransaction, branch: string): string =>
+/** Pesan yang menyertai struknya; rincian harganya ada di PDF */
+const receiptCaption = ({ id, customer_name, transaction_no }: SalesTransaction, branch: string): string =>
   [
-    `Halo ${customer_name}, pembayaran pesanan Anda di *${branch}* sudah kami terima.`,
+    `Halo ${customer_name}, pembayaran pesanan Anda di *${branch}* sudah kami terima. Ini struknya.`,
     '',
     `No. Pesanan: *${transaction_no.slice(-4)}*`,
-    `No. Invoice: ${transaction_no}`,
-    `Total: Rp${Number(total).toLocaleString('id-ID')}`,
-    '',
-    'Rincian dan bukti pesanan:',
-    invoiceUrl(id),
+    `Bukti pesanan: ${invoiceUrl(id)}`,
   ].join('\n');
+
+const sendReceipt = async (id: string): Promise<void> => {
+  const order = await findTransactionById(id);
+  if (!order?.customer_phone) return;
+  const branch = await findCompanyById(order.company_id);
+  const company_name = branch?.company_name ?? 'toko kami';
+  await sendWhatsappFile(order.owner_id, {
+    phone: order.customer_phone,
+    content: await renderReceipt(order, { company_name, address: branch?.address }),
+    name: `Struk-${order.transaction_no}.pdf`,
+    type: 'application/pdf',
+    caption: receiptCaption(order, company_name),
+    key: `invoice-${id}`,
+  });
+};
 
 const MAX_ERROR = 255;
 
 /**
- * Mengirim invoice begitu pesanan pelanggan lunas. Tidak pernah melempar error: pembayarannya sudah tercatat, dan
+ * Mengirim struk PDF begitu pesanan pelanggan lunas. Tidak pernah melempar error: pembayarannya sudah tercatat, dan
  * invoice yang gagal masih bisa dikirim dari tombol di Riwayat Transaksi.
  */
 export const sendPaidInvoice = async (order: SalesTransaction): Promise<void> => {
-  const { id, owner_id, company_id, customer_phone, transaction_no } = order;
+  const { id, customer_phone, transaction_no } = order;
   // server tanpa layanan WhatsApp tetap bisa menerima pesanan
   if (!customer_phone || !process.env.WHATSAPP_GATEWAY_URL) return;
   try {
-    const branch = await findCompanyById(company_id);
-    await sendWhatsappMessage(owner_id, customer_phone, invoiceText(order, branch?.company_name ?? 'toko kami'), `invoice-${id}`);
+    await sendReceipt(id);
     await recordInvoice(id, { invoice_sent_at: new Date(), invoice_error: null });
   } catch (err) {
     // usaha yang belum menghubungkan WhatsApp bukan kegagalan

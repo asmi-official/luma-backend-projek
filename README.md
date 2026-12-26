@@ -76,7 +76,7 @@ luma-backend-projek/
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
-│       ├── whatsapp/                  # Nomor WhatsApp usaha dan invoice otomatis (tanpa tabel; sambungannya di container whatsapp)
+│       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
@@ -576,7 +576,7 @@ Aturan:
 - `phone` khusus OVO kalau nomornya berbeda dari `customer_phone`
 - Id-nya acak dan menjadi link bukti pesanan. Nomor HP disamarkan, dan transaksi Kasir tidak bisa dibuka dari sini
 - Maksimal 5 pesanan per menit per nomor HP dan 60 per cabang (429)
-- Begitu lunas, invoice dikirim ke WhatsApp pelanggan kalau nomor usahanya terhubung. Hasilnya di `transactions.invoice_sent_at` dan `invoice_error`
+- Begitu lunas, struk PDF (`transactions/receipt.ts`) dikirim ke WhatsApp pelanggan kalau nomor usahanya terhubung. Hasilnya di `transactions.invoice_sent_at` dan `invoice_error`
 
 ### WhatsApp usaha — `/api/whatsapp`
 Nomor pengirim invoice, yaitu nomor HP Owner di Profil. **Hanya role `Owner`**.
