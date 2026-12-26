@@ -15,6 +15,9 @@ export interface McpConnectionAttributes {
   secret_hash: string; // SHA-256 dari key, atau dari kode/refresh token yang sedang berlaku
   key_prefix: string | null; // awal key, supaya Owner bisa mengenali key-nya
   access: ApiKeyAccess | null; // izin per data; null di sambungan MCP = hanya membaca
+  callback_id: string | null; // tugas terjadwal di AI itu yang dipanggil Luma; null = Owner menyuruhnya sendiri lewat chat
+  callback_token: string | null; // terenkripsi
+  callback_error: string | null; // sebab panggilan terakhir gagal, dibaca Owner di menu Luma MCP
   last_used_at: Date | null;
   expires_at: Date | null; // null = berlaku sampai diputuskan
   user_id: string;
@@ -28,7 +31,7 @@ export interface McpConnectionAttributes {
 }
 
 export interface McpConnectionCreationAttributes
-  extends Optional<McpConnectionAttributes, 'id' | 'key_prefix' | 'access' | 'last_used_at' | 'expires_at'> {}
+  extends Optional<McpConnectionAttributes, 'id' | 'key_prefix' | 'access' | 'callback_id' | 'callback_token' | 'callback_error' | 'last_used_at' | 'expires_at'> {}
 
 class McpConnection
   extends Model<McpConnectionAttributes, McpConnectionCreationAttributes>
@@ -40,6 +43,9 @@ class McpConnection
   declare secret_hash: string;
   declare key_prefix: string | null;
   declare access: ApiKeyAccess | null;
+  declare callback_id: string | null;
+  declare callback_token: string | null;
+  declare callback_error: string | null;
   declare last_used_at: Date | null;
   declare expires_at: Date | null;
   declare user_id: string;
@@ -60,6 +66,9 @@ McpConnection.init(
     secret_hash: { type: DataTypes.STRING(64), allowNull: false },
     key_prefix: { type: DataTypes.STRING(16), allowNull: true, defaultValue: null },
     access: { type: DataTypes.JSONB, allowNull: true, defaultValue: null },
+    callback_id: { type: DataTypes.STRING(100), allowNull: true, defaultValue: null },
+    callback_token: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+    callback_error: { type: DataTypes.STRING(255), allowNull: true, defaultValue: null },
     last_used_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     expires_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     user_id: { type: DataTypes.UUID, allowNull: false },
@@ -76,8 +85,9 @@ McpConnection.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
-    // hash rahasia tidak pernah ikut terbaca, apalagi terkirim ke FE
-    defaultScope: { attributes: { exclude: ['secret_hash'] } },
+    // rahasia tidak pernah ikut terbaca, apalagi terkirim ke FE
+    defaultScope: { attributes: { exclude: ['secret_hash', 'callback_token'] } },
+    scopes: { withCallbackToken: { attributes: { exclude: ['secret_hash'] } } },
     indexes: [
       { name: 'mcp_connections_secret_unique', unique: true, fields: ['secret_hash'] },
       { name: 'mcp_connections_owner_idx', fields: ['owner_id'], where: { deleted_at: null } },

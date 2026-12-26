@@ -693,6 +693,8 @@ Semua sambungan ada di satu tabel, `mcp_connections` (dipakai bersama API integr
 | `luma_api_write` | POST, PUT, PATCH, DELETE satu alamat API | Ada data yang boleh diubah |
 | `luma_preview_images` | Menggambar SVG buatan AI dan mengembalikan gambarnya, tanpa disimpan | Pemasaran boleh diubah |
 | `luma_post_images` | Menggambar SVG lalu menjadwalkannya sebagai postingan, slide, atau Story. Tidak memakai pembuat gambar AI. `publish_at` wajib | Pemasaran boleh diubah |
+| `luma_content_requests` | Konten yang menunggu dibuat AI ini, lengkap dengan brief, momen, hasil postingan sebelumnya, dan gambar contoh gaya | Pemasaran boleh diubah |
+| `luma_submit_content` | Mengirim gambar (SVG) dan caption satu permintaan | Pemasaran boleh diubah |
 
 Tool itu memanggil `/api` backend ini sendiri dengan tiket 60 detik yang tidak pernah keluar, jadi izin, validasi, dan batas 120 permintaan per menit sama dengan API integrasi. Perubahannya tercatat sebagai `AI: <nama sambungan>`. Font untuk SVG ada di `assets/fonts` (Inter dan Gochi Hand); `<image>` hanya menerima file yang sudah ada di Luma.
 
@@ -701,12 +703,17 @@ Tool itu memanggil `/api` backend ini sendiri dengan tiket 60 detik yang tidak p
 | GET | `/api/mcp-connections` | `url` (alamat MCP, null bila server belum lengkap), `modules` yang bisa dipilih, dan `connections` milik usaha ini. Khusus Owner, begitu juga yang di bawah |
 | POST | `/api/mcp-connections` | Buat key `{ "name", "modules"?: { "marketing": "write" } }`. Key utuh hanya ada di respons ini |
 | PUT | `/api/mcp-connections/:id/access` | Ganti izin `{ "modules" }`, langsung berlaku tanpa menyambungkan ulang |
+| PUT | `/api/mcp-connections/:id/callback` | `{ "url", "token" }` dari pemicu API tugas terjadwal Claude; `url` kosong = tidak dipanggil lagi. Token disimpan terenkripsi |
 | DELETE | `/api/mcp-connections/:id` | Putuskan sambungan, langsung berlaku |
 | GET | `/api/mcp-connections/authorization?request=` | Nama dan alamat aplikasi AI yang minta izin, untuk halaman Izinkan |
 | POST | `/api/mcp-connections/authorization` | `{ "request", "allow": true/false, "modules"? }` → `redirect_url` untuk kembali ke aplikasi AI |
 | POST | `/mcp` | Pesan MCP (Streamable HTTP tanpa sesi): tool backend dijawab di sini, sisanya diteruskan ke luma-mcp |
 | GET | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server` | Petunjuk login untuk aplikasi AI |
 | POST / GET / POST | `/oauth/register`, `/oauth/authorize`, `/oauth/token` | Pendaftaran aplikasi, permintaan izin (membuka `FRONTEND_URL/hubungkan-ai`), dan penukaran token |
+
+**Konten dibuat AI milik Owner.** Buat Konten dan Jadwal Tayang menerima `mcp_connection_id` (kosong = AI Luma; video selalu AI Luma). Kontennya menunggu dengan status `queued`, dan worker `marketing-content-maker` memanggil AI itu (`clients/claude-routine.ts`) sekali untuk semua permintaan yang terkumpul. AI mengambil bahannya lewat `luma_content_requests` dan mengirim hasilnya lewat `luma_submit_content`; sesudah itu alurnya sama dengan konten buatan AI Luma. Sambungan tanpa alamat panggilan menunggu Owner mengetik `/agent-luma-konten` di chat AI-nya (juga tersedia sebagai prompt MCP). AI Luma mengambil alih bila panggilannya gagal, 2 jam tanpa hasil, atau 45 menit tanpa hasil saat jam tayangnya kurang dari 3 jam lagi; sebabnya ada di `callback_error`.
+
+**Konten manual.** `is_manual: true` membuat kontennya menunggu gambar dari pengguna: brief-nya disalin ke AI mana saja (`GET /marketing-contents/:id/brief`), lalu hasilnya diunggah (`POST /marketing-contents/:id/result`). Konten yang gagal dibuat AI bisa diselesaikan dengan cara yang sama. AI Luma mengambil alih sejam sebelum tayang; konten tanpa waktu tayang menunggu sampai diunggah.
 
 Error 401 dari luma-mcp (key backend salah) dikembalikan sebagai **502**, supaya aplikasi AI tidak mengira login Luma habis. Domain backend harus meneruskan `/mcp`, `/oauth`, dan `/.well-known` ke backend, bukan hanya `/api`.
 
@@ -776,6 +783,9 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 | Method | Endpoint | Fungsi |
 |---|---|---|
 | POST | `/api/marketing-contents/upload` | Multipart: `images` (1 sampai 10, JPG/PNG/WEBP, maks. 10 MB per gambar), `placement` (`feed` / `story`), `account_ids[]`, `caption?`, `publish_at?`, `company_id?`. Tanpa AI dan tanpa brief, langsung disetujui |
+| GET | `/api/marketing-contents/makers` | AI milik Owner yang bisa dipilih sebagai pembuat (`mcp_connection_id`) |
+| GET | `/api/marketing-contents/:id/brief` | Perintah siap tempel dan gambar lampirannya, untuk mengerjakan konten ini di AI mana saja |
+| POST | `/api/marketing-contents/:id/result` | Multipart: `images` (sebanyak slidenya) dan `caption`, hasil kerja manual |
 | POST | `/api/marketing-contents/generate` | Dibuat AI: `media_type: "carousel"` + `slide_count` (3, 4, 5), atau `media_type: "story"`. Jadwal tayang menerima field yang sama |
 | POST, PUT | `/api/marketing-schedules` | Konten rutin dibuat AI. `categories: [{category_id} atau {category_name}]` bergantian tiap hari tayang, `prepare_weekly` membuat konten Senin sampai Minggu sejak Sabtu sebelumnya, `with_story` menambah Story bertopik sama 30 menit setelah postingan (Instagram dan Facebook), `facebook_single_image` membuat jadwal slide memakai satu gambar di Facebook |
 | POST | `/api/marketing-contents/:id/resume` | Lanjutkan video atau slide yang berhenti di tengah; yang sudah jadi tidak dibuat ulang |

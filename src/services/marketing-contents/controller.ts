@@ -4,6 +4,7 @@ import {
   generateContentService,
   getAllContentsService,
   getContentByIdService,
+  getContentMakersService,
   updateContentService,
   reviewContentService,
   regenerateContentService,
@@ -28,6 +29,20 @@ export const generateContent = async (req: Request, res: Response): Promise<void
 
     await t.commit();
     sendCreated(res, result, 'Konten masuk antrean AI');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+// pilihan "Dibuat oleh": AI milik Owner yang bisa dipanggil lewat Luma MCP
+export const getContentMakers = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await getContentMakersService(req.user!, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Berhasil mengambil pembuat konten');
   } catch (err) {
     await t.rollback();
     handleError(err, res);

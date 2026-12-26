@@ -88,6 +88,9 @@ export interface MarketingContentAttributes {
   reviewed_by: string | null;
   schedule_id: string | null; // jadwal tayang yang membuat konten ini
   scheduled_at: Date | null; // jam tayang konten ini
+  mcp_connection_id: string | null; // AI milik Owner yang membuatnya lewat Luma MCP; null = AI Luma
+  mcp_called_at: Date | null; // kapan AI itu dipanggil
+  is_manual: boolean; // gambarnya diunggah pengguna, dibuat di AI mana saja di luar Luma
   user_id: string;
   owner_id: string;
   company_id: string | null; // cabang pemilik
@@ -132,6 +135,9 @@ export interface MarketingContentCreationAttributes
     | 'reviewed_by'
     | 'schedule_id'
     | 'scheduled_at'
+    | 'mcp_connection_id'
+    | 'mcp_called_at'
+    | 'is_manual'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -176,6 +182,9 @@ class MarketingContent
   declare reviewed_by: string | null;
   declare schedule_id: string | null;
   declare scheduled_at: Date | null;
+  declare mcp_connection_id: string | null;
+  declare mcp_called_at: Date | null;
+  declare is_manual: boolean;
   declare user_id: string;
   declare owner_id: string;
   declare company_id: string | null;
@@ -199,6 +208,7 @@ class MarketingContent
       constraints: false,
     });
     MarketingContent.belongsTo(models['MarketingSchedule'], { foreignKey: 'schedule_id', targetKey: 'id', as: 'schedule', constraints: false });
+    MarketingContent.belongsTo(models['McpConnection'], { foreignKey: 'mcp_connection_id', targetKey: 'id', as: 'maker', constraints: false });
     MarketingContent.hasMany(models['MarketingContentScene'], { foreignKey: 'content_id', sourceKey: 'id', as: 'scenes', constraints: false });
     MarketingContent.hasMany(models['MarketingPublication'], {
       foreignKey: 'content_id',
@@ -398,6 +408,21 @@ MarketingContent.init(
       type: DataTypes.DATE,
       allowNull: true,
       defaultValue: null,
+    },
+    mcp_connection_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    mcp_called_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null,
+    },
+    is_manual: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
     user_id: {
       type: DataTypes.UUID,

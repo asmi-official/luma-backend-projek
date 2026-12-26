@@ -38,6 +38,8 @@ export const findBriefById = async (id: string, t?: Transaction) => {
 };
 
 // nama brand yang sama (tanpa beda huruf besar/kecil) dalam satu cabang, kecuali id tertentu (untuk update)
+export const findBriefsByIds = (ids: string[]) => MarketingBrief.findAll({ where: { id: ids } });
+
 export const findBriefByName = async (brand_name: string, company_id: string | null, t?: Transaction, excludeId?: string) => {
   return MarketingBrief.findOne({
     where: {

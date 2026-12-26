@@ -13,6 +13,8 @@ export interface GenerateContentInput {
   prompt?: string | null;
   reference_asset_ids?: unknown;
   publish_at?: string | null;
+  mcp_connection_id?: string | null; // AI pembuat gambarnya lewat Luma MCP; kosong = AI Luma
+  is_manual?: boolean; // gambarnya diunggah sendiri (bawaan false)
   media_type?: string; // image (bawaan) | carousel | story | video
   slide_count?: number; // carousel: 3, 4, atau 5
   duration_sec?: number; // video: 30, 45, atau 60

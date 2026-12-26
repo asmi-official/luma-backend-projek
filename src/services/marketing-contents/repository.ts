@@ -1,9 +1,10 @@
-import { Op, QueryTypes, Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
+import { Op, QueryTypes, Transaction, WhereOptions, OrderItem, fn, col, literal } from 'sequelize';
 import sequelize from '../../databases';
 import MarketingContent, { MarketingContentCreationAttributes, MarketingContentStatus } from './model';
 import MarketingContentReference from '../marketing-content-references/model';
 import MarketingAsset from '../marketing-assets/model';
 import MarketingBrief from '../marketing-briefs/model';
+import McpConnection from '../mcp-connections/model';
 import FlexParam from '../flex-params/model';
 import MarketingSchedule from '../marketing-schedules/model';
 import MarketingPublication from '../marketing-publications/model';
@@ -36,6 +37,7 @@ const includeDetail = [
     ],
   },
   { model: MarketingSchedule, as: 'schedule', attributes: ['id', 'name', 'require_approval', 'with_story'], required: false, paranoid: false },
+  { model: McpConnection, as: 'maker', attributes: ['id', 'name'], required: false },
   {
     model: MarketingContentScene,
     as: 'scenes',
@@ -140,15 +142,15 @@ export const requeueFailedScheduleContents = async (failedBefore: Date, createdA
 
 /**
  * Ambil satu konten antrean (jam tayang paling dekat, lalu paling lama; stok mingguan jadwal paling akhir supaya
- * tidak menahan konten yang sedang ditunggu pengguna) dan tandai "generating" dalam satu perintah. SKIP LOCKED: bila
- * ada beberapa instance server, konten yang sama tidak dikerjakan dua kali.
+ * tidak menahan konten yang sedang ditunggu pengguna; yang dibuat di luar AI Luma
+ * tidak ikut) dan tandai "generating" dalam satu perintah. SKIP LOCKED: bila ada beberapa instance server, konten yang sama tidak dikerjakan dua kali.
  */
 export const claimNextQueuedContent = async (): Promise<string | null> => {
   const rows = await sequelize.query<{ id: string }>(
     `UPDATE marketing_contents SET status = 'generating', started_at = now(), updated_at = now()
      WHERE id = (
        SELECT id FROM marketing_contents
-       WHERE status = 'queued' AND deleted_at IS NULL
+       WHERE status = 'queued' AND mcp_connection_id IS NULL AND NOT is_manual AND deleted_at IS NULL
        ORDER BY (schedule_id IS NOT NULL AND scheduled_at > now() + interval '24 hours'), scheduled_at NULLS LAST, created_at
        LIMIT 1
        FOR UPDATE SKIP LOCKED
@@ -172,3 +174,67 @@ export const failStaleGeneratingContents = async (startedBefore: Date) => {
   );
   return count;
 };
+
+/** AI yang permintaannya belum disampaikan, dikumpulkan per AI. Yang baru saja masuk ditunggu, supaya seminggu konten cukup satu panggilan */
+export const findMakersToCall = async (quietSeconds: number): Promise<string[]> => {
+  const rows = await sequelize.query<{ mcp_connection_id: string }>(
+    `SELECT mcp_connection_id FROM marketing_contents
+     WHERE status = 'queued' AND mcp_connection_id IS NOT NULL AND mcp_called_at IS NULL AND deleted_at IS NULL
+     GROUP BY mcp_connection_id
+     HAVING max(updated_at) < now() - make_interval(secs => :quietSeconds)`,
+    { replacements: { quietSeconds }, type: QueryTypes.SELECT }
+  );
+  return rows.map((row) => row.mcp_connection_id);
+};
+
+/** Ditandai sebelum memanggil, supaya dua server tidak memanggil AI yang sama dua kali */
+export const markMakerCalled = async (mcp_connection_id: string): Promise<string[]> => {
+  const [, rows] = await MarketingContent.update(
+    { mcp_called_at: new Date() },
+    { where: { mcp_connection_id, status: 'queued', mcp_called_at: null }, returning: ['id'] }
+  );
+  return rows.map((row) => row.id);
+};
+
+/** AI Luma mengambil alih konten yang masih menunggu AI milik Owner */
+export const releaseFromMaker = (ids: string[]) =>
+  MarketingContent.update({ mcp_connection_id: null, mcp_called_at: null }, { where: { id: ids, status: 'queued' } });
+
+/**
+ * Sudah diminta tetapi hasilnya belum datang. Yang jam tayangnya masih lama ditunggu lebih lama; AI yang tidak bisa
+ * dipanggil menunggu pemiliknya membuka chat, jadi baru diambil alih saat jam tayangnya dekat.
+ */
+export const releaseOverdueFromMakers = async (): Promise<string[]> => {
+  const rows = await sequelize.query<{ mcp_connection_id: string }>(
+    `UPDATE marketing_contents c SET mcp_connection_id = NULL, mcp_called_at = NULL, updated_at = now()
+     FROM marketing_contents old LEFT JOIN mcp_connections m ON m.id = old.mcp_connection_id AND m.deleted_at IS NULL
+     WHERE old.id = c.id AND c.status = 'queued' AND c.mcp_connection_id IS NOT NULL AND c.deleted_at IS NULL
+       AND CASE
+         WHEN c.scheduled_at > now() + interval '3 hours' THEN m.callback_id IS NOT NULL AND c.mcp_called_at < now() - interval '2 hours'
+         ELSE c.mcp_called_at < now() - interval '45 minutes'
+       END
+     RETURNING old.mcp_connection_id`,
+    { type: QueryTypes.SELECT }
+  );
+  return [...new Set(rows.map((row) => row.mcp_connection_id))];
+};
+
+/** Yang belum diunggah sampai sejam sebelum tayang dibuat AI Luma. "Segera setelah jadi" menunggu pengunggahnya */
+export const releaseOverdueManual = () =>
+  sequelize.query(
+    `UPDATE marketing_contents SET is_manual = false, updated_at = now()
+     WHERE status = 'queued' AND is_manual AND deleted_at IS NULL
+       AND scheduled_at < now() + interval '1 hour' AND updated_at < now() - interval '45 minutes'`
+  );
+
+/** Konten usaha ini yang menunggu gambar dari AI milik Owner */
+export const findContentsForMakers = (owner_id: string, limit: number) =>
+  MarketingContent.findAll({
+    where: { owner_id, status: 'queued', mcp_connection_id: { [Op.ne]: null } },
+    include: includeDetail,
+    order: [literal('"MarketingContent"."scheduled_at" ASC NULLS FIRST'), ['created_at', 'ASC']],
+    limit,
+  });
+
+export const lockContents = (ids: string[], t: Transaction) =>
+  MarketingContent.findAll({ where: { id: ids }, order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });

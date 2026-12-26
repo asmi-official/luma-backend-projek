@@ -22,7 +22,7 @@ import { postsAutomatically } from '../marketing-publications/channels';
  */
 
 // konten dibuat sejauh ini sebelum jam tayang: jadwal dengan akun manual (konten harus disetujui dulu)
-// diberi waktu untuk ditinjau; jadwal yang semua akunnya otomatis cukup sebentar sebelum tayang
+// diberi waktu untuk ditinjau, begitu juga yang dikerjakan di luar AI Luma; sisanya cukup sebentar sebelum tayang
 const APPROVAL_LEAD_MS = 24 * 60 * 60 * 1000;
 const AUTO_LEAD_MS = 2 * 60 * 60 * 1000;
 
@@ -72,6 +72,8 @@ const createSlotContent = async (schedule: MarketingSchedule, slot: PlatformSlot
       story_template: slot.media_type === 'video' ? schedule.story_template : null,
       with_text_overlay: schedule.with_text_overlay,
       with_music: schedule.with_music,
+      mcp_connection_id: schedule.mcp_connection_id,
+      is_manual: schedule.is_manual,
       status: 'queued',
       schedule_id: schedule.id,
       scheduled_at: slot.scheduledAt,
@@ -154,7 +156,8 @@ const missingPlatformSlots = async (schedule: MarketingSchedule, slots: Schedule
 };
 
 const horizonOf = (schedule: MarketingSchedule, now: Date): Date => {
-  const lead = activeAccounts(schedule).some((account) => !postsAutomatically(account)) ? APPROVAL_LEAD_MS : AUTO_LEAD_MS;
+  const needsTime = schedule.is_manual || schedule.mcp_connection_id || activeAccounts(schedule).some((account) => !postsAutomatically(account));
+  const lead = needsTime ? APPROVAL_LEAD_MS : AUTO_LEAD_MS;
   const nearest = new Date(now.getTime() + lead);
   const weekly = schedule.prepare_weekly ? weeklyHorizon(now) : nearest;
   return weekly > nearest ? weekly : nearest;

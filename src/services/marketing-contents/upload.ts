@@ -3,7 +3,7 @@ import { resolveBranch, resolveOwnerId } from '../access/service';
 import { uploadDocumentService } from '../documents/service';
 import { resolvePostingAccounts } from '../marketing-publications/service';
 import { invalid } from '../../utils/app-error';
-import { feedCanvas, fitToCanvas, STORY_CANVAS } from './canvas';
+import { feedCanvas, fitToCanvas, STORY_CANVAS, type Canvas } from './canvas';
 import { generatedFile } from './context';
 import { formatIdFor } from './formats';
 import { MARKETING_CONTENT_FILE_REF_TYPE, MAX_CAPTION_LENGTH, type ContentMediaType, type ContentSlide } from './model';
@@ -20,17 +20,17 @@ const parseCaption = (value: unknown): string | null => {
   return caption || null;
 };
 
-const prepareImages = async (files: Express.Multer.File[], isStory: boolean): Promise<Buffer[]> => {
-  const read = async <T>(index: number, task: Promise<T>): Promise<T> => {
-    try {
-      return await task;
-    } catch {
-      throw invalid('images', `Gambar ke-${index + 1} tidak bisa dibaca, pilih file lain`);
-    }
-  };
-  const canvas = isStory ? STORY_CANVAS : await read(0, feedCanvas(files[0]!.buffer));
+const readImage = async <T>(index: number, task: Promise<T>): Promise<T> => {
+  try {
+    return await task;
+  } catch {
+    throw invalid('images', `Gambar ke-${index + 1} tidak bisa dibaca, pilih file lain`);
+  }
+};
+
+export const fitUploads = async (files: Express.Multer.File[], canvas: Canvas): Promise<Buffer[]> => {
   const images: Buffer[] = [];
-  for (const [index, file] of files.entries()) images.push(await read(index, fitToCanvas(file.buffer, canvas)));
+  for (const [index, file] of files.entries()) images.push(await readImage(index, fitToCanvas(file.buffer, canvas)));
   return images;
 };
 
@@ -63,7 +63,7 @@ export const uploadContentService = async (
   assertAccountsAccept(accounts, media_type);
   const caption = isStory ? null : parseCaption(input.caption);
   const publishAt = parsePublishAt(input.publish_at);
-  const images = await prepareImages(files, isStory);
+  const images = await fitUploads(files, isStory ? STORY_CANVAS : await readImage(0, feedCanvas(files[0]!.buffer)));
 
   const now = new Date();
   const createOne = async (group: ReturnType<typeof groupByPlatform>[number], pictures: Buffer[], scheduledAt: Date): Promise<string> => {

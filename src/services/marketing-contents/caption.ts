@@ -11,17 +11,22 @@ const RECENT_IDEAS = 10;
 const formatScheduleDate = (at: Date): string =>
   new Intl.DateTimeFormat('id-ID', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(at);
 
-/** Ide konten untuk jadwal tanpa tema: AI memilih sendiri dari brief, kategori, tanggal tayang & ide sebelumnya */
-export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationContext): Promise<string> => {
-  const { content, brief, platform, category, product } = context;
-  const recent = await MarketingContent.findAll({
-    where: { brief_id: brief.id, id: { [Op.ne]: content.id }, prompt: { [Op.ne]: '' } },
+export const recentIdeas = async (brief_id: string, exceptId: string): Promise<string[]> => {
+  const rows = await MarketingContent.findAll({
+    where: { brief_id, id: { [Op.ne]: exceptId }, prompt: { [Op.ne]: '' } },
     attributes: ['prompt'],
     // satu ide dipakai beberapa konten (platform lain dan Story-nya), jadi dihitung sekali
     group: ['prompt'],
     order: [[fn('max', col('created_at')), 'DESC']],
     limit: RECENT_IDEAS,
   });
+  return rows.map((row) => row.prompt);
+};
+
+/** Ide konten untuk jadwal tanpa tema: AI memilih sendiri dari brief, kategori, tanggal tayang & ide sebelumnya */
+export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationContext): Promise<string> => {
+  const { content, brief, platform, category, product } = context;
+  const recent = await recentIdeas(brief.id, content.id);
   const moments = upcomingMoments(content.scheduled_at ?? new Date());
   const system = [
     `Kamu perencana konten media sosial. Usulkan SATU ide konten ${platform} untuk brand berikut dalam bahasa Indonesia, 1-2 kalimat: apa yang ditampilkan di gambar dan pesan utamanya.`,
@@ -35,7 +40,7 @@ export const proposeIdea = async (auth: MiddlewareAuth, context: GenerationConte
     moments.length > 0 &&
       `Momen di Indonesia sekitar tanggal itu: ${moments.join(', ')}. Utamakan ide yang terkait momen terdekat bila cocok dengan brand dan belum dipakai di ide sebelumnya; jangan dipaksakan. Hormati momen keagamaan, dan jangan menulis tanggal pastinya.`,
     evaluationNote(context),
-    recent.length > 0 && `Ide yang sudah pernah dipakai (jangan diulang, cari sudut lain):\n${recent.map((row) => `- ${row.prompt}`).join('\n')}`,
+    recent.length > 0 && `Ide yang sudah pernah dipakai (jangan diulang, cari sudut lain):\n${recent.map((idea) => `- ${idea}`).join('\n')}`,
     'Jangan mengarang harga, diskon, atau promo yang tidak disebut di brief. Jawab hanya dengan ide itu, tanpa judul, tanpa tanda kutip, tanpa penjelasan.',
   ]
     .filter(Boolean)

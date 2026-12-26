@@ -22,6 +22,8 @@ export interface MarketingScheduleAttributes {
   prepare_weekly: boolean; // konten Senin sampai Minggu dibuat hari Sabtu sebelumnya, bukan menjelang tayang
   with_story: boolean; // setiap postingan disusul Story bertopik sama di Instagram & Facebook
   facebook_single_image: boolean; // jadwal slide: Facebook memakai satu gambar saja
+  mcp_connection_id: string | null; // AI milik Owner yang membuat kontennya lewat Luma MCP; null = AI Luma
+  is_manual: boolean; // gambar setiap kontennya diunggah pengguna
   repeat_type: ScheduleRepeatType;
   days_of_week: number[]; // 0 = Minggu ... 6 = Sabtu (hanya weekly)
   publish_times: string[]; // "HH:MM" WIB, urut
@@ -43,7 +45,7 @@ export interface MarketingScheduleAttributes {
 export interface MarketingScheduleCreationAttributes
   extends Optional<
     MarketingScheduleAttributes,
-    'id' | 'theme' | 'media_type' | 'slide_count' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'category_ids' | 'prepare_weekly' | 'with_story' | 'facebook_single_image' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
+    'id' | 'theme' | 'media_type' | 'slide_count' | 'duration_sec' | 'story_template' | 'with_text_overlay' | 'with_music' | 'category_ids' | 'prepare_weekly' | 'with_story' | 'facebook_single_image' | 'mcp_connection_id' | 'is_manual' | 'days_of_week' | 'end_date' | 'require_approval' | 'is_active' | 'deleted_at' | 'deleted_by'
   > {}
 
 class MarketingSchedule
@@ -65,6 +67,8 @@ class MarketingSchedule
   declare prepare_weekly: boolean;
   declare with_story: boolean;
   declare facebook_single_image: boolean;
+  declare mcp_connection_id: string | null;
+  declare is_manual: boolean;
   declare repeat_type: ScheduleRepeatType;
   declare days_of_week: number[];
   declare publish_times: string[];
@@ -86,6 +90,7 @@ class MarketingSchedule
     // constraints: false → asosiasi hanya untuk include/query, foreign key dikelola lewat migration
     MarketingSchedule.belongsTo(models['MarketingBrief'], { foreignKey: 'brief_id', targetKey: 'id', as: 'brief', constraints: false });
     MarketingSchedule.belongsTo(models['FlexParam'], { foreignKey: 'category_id', targetKey: 'id', as: 'category', constraints: false });
+    MarketingSchedule.belongsTo(models['McpConnection'], { foreignKey: 'mcp_connection_id', targetKey: 'id', as: 'maker', constraints: false });
     MarketingSchedule.hasMany(models['MarketingScheduleAccount'], {
       foreignKey: 'schedule_id',
       sourceKey: 'id',
@@ -175,6 +180,16 @@ MarketingSchedule.init(
       defaultValue: false,
     },
     facebook_single_image: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    mcp_connection_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    is_manual: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
       defaultValue: false,

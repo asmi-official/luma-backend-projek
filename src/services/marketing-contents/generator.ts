@@ -1,17 +1,12 @@
-import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { AppError } from '../../utils/app-error';
 import { withBusinessMiddleware } from '../ai-connector/service';
-import { deleteDocumentService, uploadDocumentService } from '../documents/service';
 import { findBriefById } from '../marketing-briefs/repository';
-import { contentNeedsApproval, countActivePublicationsForContent } from '../marketing-publications/repository';
 import { OWNER_ROLE } from '../users/model';
 import { proposeIdea, writeCaption } from './caption';
 import {
   errorMessage,
-  generatedFile,
   loadContext,
-  SYSTEM_FILE,
   type GeneratedContent,
   type GenerationContext,
   type MiddlewareAuth,
@@ -20,8 +15,8 @@ import { canvasOf, fitToCanvas } from './canvas';
 import { makeCarousel } from './carousel';
 import { ensureEvaluation } from './evaluation';
 import { makeImage } from './image';
-import { MARKETING_CONTENT_FILE_REF_TYPE } from './model';
 import { findContentById, updateContent } from './repository';
+import { saveResult } from './result';
 import { siblingImage, siblingTopic } from './siblings';
 import { makeVideo } from './video';
 
@@ -76,48 +71,6 @@ const generate = async (auth: MiddlewareAuth, context: GenerationContext): Promi
   }
   return { ...image, caption: await writeCaption(auth, context) };
 };
-
-const saveResult = (id: string, result: GeneratedContent): Promise<void> =>
-  sequelize.transaction(async (t) => {
-    // konten bisa dihapus selama AI bekerja: hasilnya tidak disimpan
-    const current = await findContentById(id, t);
-    if (!current) return;
-
-    const saveFile = (name: string, mimetype: string, buffer: Buffer) =>
-      uploadDocumentService(
-        generatedFile(name, mimetype, buffer),
-        { ...SYSTEM_FILE, user_id: current.user_id, ref_id: id, ref_type: MARKETING_CONTENT_FILE_REF_TYPE },
-        t
-      );
-    const document = await saveFile(`konten-${id}${result.media.extension}`, result.media.mimeType, result.media.buffer);
-    const thumbnail = result.thumbnail ? await saveFile(`konten-${id}-pratinjau.jpg`, 'image/jpeg', result.thumbnail) : null;
-    // hasil dari pembuatan sebelumnya (buat ulang) diganti
-    if (current.result_file_id) await deleteDocumentService(current.result_file_id, 'system', t);
-    if (current.thumbnail_file_id) await deleteDocumentService(current.thumbnail_file_id, 'system', t);
-
-    // punya tujuan tayang & semuanya akun otomatis (dari jadwal atau Buat Konten): langsung disetujui & diposting
-    // saat jam tayang. Ada akun manual: tunggu disetujui pemilik
-    const autoApprove = (await countActivePublicationsForContent(id, t)) > 0 && !(await contentNeedsApproval(id, t));
-    await updateContent(
-      id,
-      {
-        status: autoApprove ? 'approved' : 'draft',
-        ...(autoApprove && { reviewed_at: new Date(), reviewed_by: 'system' }),
-        style_notes: result.style_notes,
-        image_prompt: result.prompt,
-        image_model: result.media.model,
-        result_file_id: document.id,
-        result_url: document.file_url,
-        thumbnail_file_id: thumbnail?.id ?? null,
-        thumbnail_url: thumbnail?.file_url ?? null,
-        caption: result.caption,
-        error: null,
-        finished_at: new Date(),
-        updated_by: 'system',
-      },
-      t
-    );
-  });
 
 export const processContent = async (id: string): Promise<void> => {
   const content = await findContentById(id);
