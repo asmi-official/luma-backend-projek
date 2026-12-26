@@ -98,6 +98,16 @@ export const requireActivePaymentMethod = async (owner_id: string, value_param: 
   return param;
 };
 
+const CUSTOMER_METHODS = [QRIS_VALUE_PARAM, EWALLET_VALUE_PARAM, VA_VALUE_PARAM];
+
+/** Metode yang bisa dipilih pelanggan di menu QR: yang aktif dan lewat Midtrans. Tunai dibayar lewat Kasir */
+export const getCustomerPaymentMethods = async (owner_id: string, t: Transaction) => {
+  const gateway = await findActivePaymentGateway(owner_id, 'MIDTRANS', t);
+  if (!gateway?.is_connected) return [];
+  const active = (await findActivePaymentMethodParams(owner_id, t)).map((param) => param.value_param.trim().toUpperCase());
+  return CUSTOMER_METHODS.filter((method) => getPaymentMethodNames(method).some((name) => active.includes(name)));
+};
+
 export const createPaymentMethodService = async (
   input: CreatePaymentMethodInput,
   requester: { user_id: string; role: string; email: string },

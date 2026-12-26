@@ -19,12 +19,13 @@ import { OWNER_ROLE } from '../users/model';
 import { findUserById } from '../users/repository';
 import { assertModuleAccess, mcpAccessOf, moduleOptions, parseModules, type ApiRequest } from './access';
 import { API_MODULES, type ApiModuleKey } from './modules';
-import { hitRateLimit, REQUESTS_PER_MINUTE } from './rate-limit';
+import { hitRateLimit } from '../../utils/rate-limit';
 import type { ApiKeyAccess, ApiKeyView, CreateApiKeyInput } from './types';
 
 const KEY_START = 'luma_api_';
 const TEST_KEY_START = 'luma_test_';
 const KEY_PREFIX_LENGTH = 16;
+const REQUESTS_PER_MINUTE = 120;
 const MAX_EXPIRY_DAYS = 3650;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -129,7 +130,7 @@ export const authenticateApiKey = async (key: string, request: ApiRequest): Prom
   }
 
   const { connection, access, actor } = found;
-  const wait = hitRateLimit(connection.id);
+  const wait = hitRateLimit(connection.id, REQUESTS_PER_MINUTE);
   if (wait > 0) throw new TooManyRequestsError(`Maksimal ${REQUESTS_PER_MINUTE} permintaan per menit. Coba lagi dalam ${wait} detik.`, wait);
 
   assertModuleAccess(access, request);

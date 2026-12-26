@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { collectPdf, withoutEmoji } from '../../../utils/pdf';
 import { inline, numericColumns, plain, type Block } from './markdown';
 
 // Docker: fonts-noto-core. Helvetica bawaan PDF hanya untuk komputer tanpa font ini
@@ -14,19 +15,11 @@ const HEADER_FILL = '#edeffb';
 const MARGIN = 48;
 const PADDING = 5;
 
-// font teks tidak punya emoji: tanpa ini tampil sebagai kotak kosong
-const clean = (text: string) => text.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, '').replace(/ {2,}/g, ' ');
-
 export const renderPdf = async (blocks: Block[]): Promise<Buffer> => {
   const { default: PDFDocument } = await import('pdfkit');
   const isWide = blocks.some((block) => block.type === 'table' && block.header.length > 6);
   const doc = new PDFDocument({ size: 'A4', layout: isWide ? 'landscape' : 'portrait', margin: MARGIN, bufferPages: true, info: { Creator: 'Luma' } });
-  const chunks: Buffer[] = [];
-  const done = new Promise<Buffer>((resolve, reject) => {
-    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
-  });
+  const done = collectPdf(doc);
 
   const [regular, bold] = FONTS.find((pair) => pair.every((file) => fs.existsSync(file))) ?? ['Helvetica', 'Helvetica-Bold'];
   doc.registerFont('regular', regular).registerFont('bold', bold);
@@ -38,7 +31,7 @@ export const renderPdf = async (blocks: Block[]): Promise<Buffer> => {
   };
 
   const write = (text: string, x: number, size: number) => {
-    const parts = inline(clean(text));
+    const parts = inline(withoutEmoji(text));
     doc.fontSize(size).fillColor(TEXT);
     parts.forEach((part, i) => {
       const options = { width: width - (x - MARGIN), lineGap: 2, continued: i < parts.length - 1 };
@@ -51,8 +44,8 @@ export const renderPdf = async (blocks: Block[]): Promise<Buffer> => {
   const table = (block: Extract<Block, { type: 'table' }>) => {
     const size = block.header.length > 8 ? 7.5 : 9;
     const isNumeric = numericColumns(block);
-    const header = block.header.map((cell) => plain(clean(cell)));
-    const rows = block.rows.map((row) => row.map((cell) => plain(clean(cell))));
+    const header = block.header.map((cell) => plain(withoutEmoji(cell)));
+    const rows = block.rows.map((row) => row.map((cell) => plain(withoutEmoji(cell))));
     // baris total biasanya ditulis **tebal**
     const isBold = block.rows.map((row) => row.some((cell) => /^\*\*.+\*\*$/.test(cell)));
 
@@ -107,7 +100,7 @@ export const renderPdf = async (blocks: Block[]): Promise<Buffer> => {
       const size = [18, 14, 12][Math.min(block.level, 3) - 1];
       if (doc.y > MARGIN) doc.y += 8;
       ensure(size + 50); // judul tidak tertinggal sendirian di bawah halaman
-      doc.font('bold').fontSize(size).fillColor(DARK).text(plain(clean(block.text)), MARGIN, doc.y, { width });
+      doc.font('bold').fontSize(size).fillColor(DARK).text(plain(withoutEmoji(block.text)), MARGIN, doc.y, { width });
       doc.y += 6;
     } else if (block.type === 'paragraph') {
       block.text.split('\n').forEach((line) => write(line, MARGIN, 10.5));

@@ -27,3 +27,4 @@ Thumbs.db
 
 # konfigurasi container di VPS (lihat .env.docker.example)
 .env.docker
+.env.whatsapp

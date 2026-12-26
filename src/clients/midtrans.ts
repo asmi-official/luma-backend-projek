@@ -90,6 +90,7 @@ export interface MidtransPayment {
 export interface MidtransQris {
   qr_url: string;
   expires_at: Date;
+  proof: PaymentProof;
 }
 
 /** Bank yang nomor VA-nya bisa diminta; `min` = batas terkecil dari banknya */
@@ -222,7 +223,7 @@ export const createMidtransQris = async (
   const qr_url = getActionUrl(body, 'generate-qr-code');
   if (!qr_url) throw fail();
 
-  return { qr_url, expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + DEFAULT_EXPIRY_MS)) };
+  return { qr_url, expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + DEFAULT_EXPIRY_MS)), proof: toProof(body) };
 };
 
 // tiap bank menaruh nomornya di kolom yang berbeda

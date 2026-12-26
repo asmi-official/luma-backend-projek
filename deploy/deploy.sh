@@ -139,9 +139,19 @@ sync_mail() {
   if [ -n "${SMTP_PASSWORD:-}" ]; then set_env SMTP_PASSWORD "$SMTP_PASSWORD" || return 1; fi
 }
 
+# Sandi antara backend dan container whatsapp, dibuat sekali di VPS. Harus ada sebelum perintah `docker compose` apa pun.
+ensure_whatsapp_env() {
+  if [ -s .env.whatsapp ]; then return 0; fi
+  local auth
+  auth="luma:$(openssl rand -hex 24)" || return 1
+  printf 'APP_BASIC_AUTH=%s\nWHATSAPP_GATEWAY_AUTH=%s\n' "$auth" "$auth" > .env.whatsapp
+  echo "Sandi layanan WhatsApp dibuat"
+}
+
 export IMAGE_TAG CONTAINER_PREFIX BACKEND_PORT
 for net in proxy-net data-net; do docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null; done
 
+ensure_whatsapp_env || stop_deploy "Sandi layanan WhatsApp tidak bisa dibuat"
 echo "Deploy $IMAGE_TAG (sekarang: ${PREVIOUS_TAG:-belum ada})"
 if [ -n "${GHCR_TOKEN:-}" ]; then
   echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
