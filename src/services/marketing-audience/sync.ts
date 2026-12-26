@@ -90,3 +90,14 @@ export const syncAccountAudience = async (accountId: string): Promise<void> => {
   });
   await syncPosts(account.id, accessToken, source);
 };
+
+/** Akun yang baru dihubungkan langsung dibaca ulang, supaya status izinnya tidak menunggu jadwal 6 jam. Kegagalan dicoba lagi oleh worker */
+export const syncConnectedAccounts = async (accountIds: string[]): Promise<void> => {
+  for (const id of accountIds) {
+    try {
+      await syncAccountAudience(id);
+    } catch (err) {
+      logger.warn(`[marketing-audience] akun ${id}: ${errorMessage(err)}`);
+    }
+  }
+};

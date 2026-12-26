@@ -776,7 +776,7 @@ Brief, folder & aset, akun sosial media, konten, jadwal, tayang, dan kategori ko
 
 ## Audiens (`/api/marketing-audience`)
 
-Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. Worker `marketing-audience` membaca platform tiap 6 jam per akun dan menyimpan satu baris per akun per hari di `marketing_audience_snapshots`; hasil postingan 30 hari terakhir disimpan di `marketing_publications.insights`.
+Siapa audiens akun Instagram dan Facebook usaha ini, dan hasil tiap postingan. Worker `marketing-audience` membaca platform tiap 6 jam per akun (dan langsung setelah akun dihubungkan lewat login) dan menyimpan satu baris per akun per hari di `marketing_audience_snapshots`; hasil postingan 30 hari terakhir disimpan di `marketing_publications.insights`.
 
 | Method | Endpoint | Fungsi |
 |---|---|---|
