@@ -29,8 +29,10 @@ export const parseQuantity = (value: unknown, field: string, { positive = false 
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID_PATTERN.test(value);
+
 export const assertUuid = (value: unknown, field: string, label: string): string => {
-  if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+  if (!isUuid(value)) {
     throw new BadRequestError('Validasi gagal', [{ field, message: `${label} tidak valid` }]);
   }
   return value;

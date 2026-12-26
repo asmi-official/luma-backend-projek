@@ -219,6 +219,40 @@ const fakeSmtp = net.createServer((socket) => {
   });
 });
 
+// pengganti GOWA: satu perangkat per Owner, tertaut setelah tes memasangnya
+const WHATSAPP_PORT = 4992;
+const waDevices = new Map<string, { is_logged_in: boolean; is_connected: boolean; jid: string }>();
+const waMessages: { device: string; key: string; phone: string; caption: string; file: File }[] = [];
+const fakeWhatsapp = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const content = Buffer.concat(chunks);
+  const isFile = req.url === '/send/file';
+  const body = isFile ? {} : JSON.parse(content.toString() || '{}');
+  const send = (status: number, results: object | null = null) =>
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'X', message: `balasan ${status}`, results }));
+  if (req.headers.authorization !== `Basic ${Buffer.from('luma:sandi').toString('base64')}`) return void send(401);
+
+  if (req.url === '/devices') {
+    if (waDevices.has(body.device_id)) return void send(409);
+    waDevices.set(body.device_id, { is_logged_in: false, is_connected: false, jid: '' });
+    return void send(200, {});
+  }
+  if (isFile) {
+    const id = String(req.headers['x-device-id']);
+    const device = waDevices.get(id);
+    if (!device?.is_logged_in) return void send(device ? 409 : 404);
+    const form = await new Response(new Uint8Array(content), { headers: { 'Content-Type': String(req.headers['content-type']) } }).formData();
+    waMessages.push({ device: id, key: String(req.headers['idempotency-key']), ...(Object.fromEntries(form) as any) });
+    return void send(200, { message_id: '1' });
+  }
+  const [, , id = '', action] = (req.url ?? '').split('/');
+  const device = waDevices.get(id);
+  if (!device) return void send(404);
+  if (req.method === 'DELETE') return void (waDevices.delete(id), send(200));
+  send(200, action === 'status' ? device : { pair_code: `KODE-${body.phone}` });
+});
+
 // pengganti Graph API Meta: satu akun Instagram dengan 200 pengikut
 const META_PORT = 4994;
 const metaRequests: string[] = [];
@@ -259,6 +293,8 @@ const aiEnv = {
   LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
   LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
   FRONTEND_URL: 'https://app.luma.test/',
+  WHATSAPP_GATEWAY_URL: `http://127.0.0.1:${WHATSAPP_PORT}`,
+  WHATSAPP_GATEWAY_AUTH: 'luma:sandi',
   MIDTRANS_SANDBOX_URL: `http://127.0.0.1:${MIDTRANS_PORT}/sandbox`,
   MIDTRANS_PRODUCTION_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
   PUBLIC_BASE_URL: 'https://api.luma.test/',
@@ -349,6 +385,7 @@ before(async () => {
   assertTestDatabase();
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
+  fakeWhatsapp.listen(WHATSAPP_PORT, '127.0.0.1');
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
   fakeClaude.listen(CLAUDE_PORT, '127.0.0.1');
   fakeMeta.listen(META_PORT, '127.0.0.1');
@@ -372,6 +409,7 @@ after(() => {
   server?.kill();
   fakeMiddleware.close();
   fakeMidtrans.close();
+  fakeWhatsapp.close();
   fakeLumaMcp.close();
   fakeClaude.close();
   fakeMeta.close();
@@ -1575,6 +1613,161 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     await owner('POST', '/notifications/read');
     assert.deepEqual([(await lihat()).count_unread, (await lihat(gudang.call)).count_unread], [0, 2]);
     for (const ids of [[], ['bukan-uuid'], 'x']) assert.equal((await owner('POST', '/notifications/read', { ids })).status, 400);
+  });
+
+  it('menu pelanggan terbuka tanpa login: harga promo, stok habis, tanpa data rahasia', async () => {
+    const { owner, pusat, cabang, produk } = await setupKasir('MenuPelanggan');
+    const [nasi, teh, lama] = [await produk('Nasi Goreng', 20000, 5), await produk('Es Teh', 5000, 0), await produk('Menu Lama', 9000, 5)];
+    assert.equal((await owner('PUT', `/products/${lama}`, { active: false })).status, 200);
+    const promo = await owner('POST', '/promos', {
+      name: 'Hemat', discount_type: 'percentage', discount_value: 20, start_date: wibDate(new Date()), end_date: '2099-01-01', status: 'Aktif',
+      company_id: pusat, products: [{ id: nasi }],
+    });
+    assert.equal(promo.status, 201, JSON.stringify(promo.body));
+
+    const buka = async (id: string) => {
+      const res = await fetch(`${URL}/api/customer-menus/${id}`);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const { status, body } = await buka(pusat);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(Object.keys(body.data.branch).sort(), ['address', 'close_time', 'name', 'open_time', 'tax_rate']);
+    assert.equal(body.data.branch.tax_rate, 10);
+    const base = { category: 'Makanan', description: null, photo_url: null };
+    assert.deepEqual(body.data.products, [
+      { ...base, id: teh, name: 'Es Teh', normal_price: 5000, price: 5000, is_available: false },
+      { ...base, id: nasi, name: 'Nasi Goreng', normal_price: 20000, price: 16000, is_available: true },
+    ]);
+
+    assert.deepEqual((await buka(await cabang('Kosong'))).body.data.products, []);
+    for (const id of [crypto.randomUUID(), 'bukan-uuid']) assert.equal((await buka(id)).status, 404);
+  });
+
+  it('pesanan pelanggan dari menu QR: dibayar lewat Midtrans tanpa login, dan invoice-nya bisa dibuka dari link', async () => {
+    const { owner, pusat, produk, metode, stok } = await setupKasir('PesanQR');
+    const nasi = await produk('Nasi', 10000, 5);
+    const publik = async (method: string, path: string, body?: object) => {
+      const res = await fetch(`${URL}/api${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const metodeMenu = async () => (await publik('GET', `/customer-menus/${pusat}`)).body.data.payment_methods;
+    const [tunai, qris, va, ewallet] = [await metode('TUNAI'), await metode('QRIS'), await metode('Virtual Account'), await metode('E-Wallet')];
+    await tunai(true);
+    assert.deepEqual(await metodeMenu(), [], 'tanpa Midtrans pelanggan hanya melihat menu');
+    assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
+    for (const aktif of [qris, va, ewallet]) assert.equal((await aktif(true)).status, 200);
+    assert.deepEqual(await metodeMenu(), ['QRIS', 'E-WALLET', 'VA'], 'tunai lewat Kasir');
+
+    let nomor = 0;
+    const pesan = (isian: object) =>
+      publik('POST', '/customer-orders', {
+        company_id: pusat, customer_name: ' Budi  Santoso ', customer_phone: `+62 812-0000-${String(1000 + nomor++)}`,
+        payment_method: 'QRIS', total: 22000, items: [{ product_id: nasi, quantity: 2 }], ...isian,
+      });
+
+    for (const [isian, status, pola] of [
+      [{ customer_name: ' ' }, 400, /Nama wajib diisi/],
+      [{ customer_phone: '123' }, 400, /Nomor WhatsApp wajib diisi/],
+      [{ payment_method: 'TUNAI' }, 400, /langsung di kasir/],
+      [{ total: 1 }, 409, /baru saja berubah/],
+      [{ items: [{ product_id: nasi, quantity: 6 }], total: 66000 }, 409, /tersisa 5/],
+      [{ company_id: crypto.randomUUID() }, 404, /tidak ditemukan/],
+    ] as [object, number, RegExp][]) {
+      const res = await pesan(isian);
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      assert.match(JSON.stringify(res.body), pola);
+    }
+    assert.equal((await owner('GET', '/transactions')).body.meta.total, 0);
+
+    nomor = 0;
+    const dibuat = await pesan({});
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const order = dibuat.body.data;
+    assert.deepEqual([order.status, order.total, order.customer, order.payment.method, order.payment.qr_url, order.payment.expires_at],
+      ['pending', 22000, { name: 'Budi Santoso', phone: '0812****1000' }, 'QRIS', `http://qr.test/${order.invoice_no}`, '2030-01-01T03:15:00.000Z']);
+
+    // link-nya bisa dibuka lagi dengan cara membayar yang sama, tanpa data internal usaha
+    const buka = async (id: string) => publik('GET', `/customer-orders/${id}`);
+    const { body } = await buka(order.id);
+    assert.deepEqual(body.data, order);
+    for (const rahasia of ['SERVER-KEY', 'cost_price', 'owner_id', '081200001000']) assert.ok(!JSON.stringify(body).includes(rahasia), rahasia);
+
+    qrisOrders.set(order.invoice_no, 'settlement');
+    assert.equal((await publik('POST', `/transactions/${order.id}/midtrans-callback`, {})).status, 200);
+    const lunas = (await buka(order.id)).body.data;
+    assert.deepEqual([lunas.status, lunas.paid_at, lunas.payment.qr_url, await stok(nasi)], ['paid', '2026-12-24T03:15:00.000Z', null, 3]);
+
+    const { data } = (await owner('GET', '/transactions?search=081200001000')).body;
+    assert.deepEqual([data.length, data[0].customer_name, data[0].customer_phone, data[0].source.value_param], [1, 'Budi Santoso', '081200001000', 'QR MENU']);
+
+    const lewatVa = (await pesan({ payment_method: 'VA', bank: 'mandiri' })).body.data.payment;
+    assert.deepEqual([lewatVa.bank, lewatVa.va_number, lewatVa.biller_code], ['mandiri', '778347787706', '70012']);
+    const lewatGopay = (await pesan({ payment_method: 'E-WALLET', ewallet: 'gopay' })).body.data.payment;
+    assert.deepEqual([lewatGopay.pay_url, lewatGopay.qr_url], ['https://gopay.test/bayar', 'https://gopay.test/qr']);
+    // OVO menagih nomor WhatsApp-nya kalau nomor OVO tidak diisi
+    assert.equal((await pesan({ payment_method: 'E-WALLET', ewallet: 'ovo', customer_phone: '081234567890' })).status, 201);
+
+    // transaksi Kasir tidak bisa dibuka lewat link pelanggan
+    const kasirTx = await owner('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+    assert.equal((await buka(kasirTx.body.data.transaction.id)).status, 404);
+    assert.equal((await buka('bukan-uuid')).status, 404);
+
+    const banjir = await Promise.all(Array.from({ length: 7 }, () => pesan({ customer_phone: '081299999999', total: 1 })));
+    assert.equal(banjir.filter((res) => res.status === 429).length, 2);
+  });
+
+  it('invoice WhatsApp otomatis: nomor Owner ditautkan dengan kode, lalu struk PDF terkirim sekali saat pesanan lunas', async () => {
+    const { owner, account, pusat, role, karyawan, produk, metode } = await setupKasir('WaInvoice');
+    const nasi = await produk('Nasi', 10000, 50);
+    const staf = (await karyawan(await role('Staf', ['Metode Pembayaran']), pusat)).call;
+    assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
+    await (await metode('QRIS'))(true);
+
+    const bayar = async (customer_phone: string) => {
+      const res = await post('/api/customer-orders', {
+        company_id: pusat, customer_name: 'Budi', customer_phone, payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }],
+      });
+      const { data } = (await res.json()) as any;
+      assert.equal(res.status, 201, JSON.stringify(data));
+      qrisOrders.set(data.invoice_no, 'settlement');
+      await Promise.all([1, 2].map(() => post(`/api/transactions/${data.id}/midtrans-callback`, {})));
+      return (await owner('GET', `/transactions/${data.id}`)).body.data;
+    };
+
+    const status = async () => (await owner('GET', '/whatsapp')).body.data;
+    assert.equal((await staf('GET', '/whatsapp')).status, 403);
+    assert.equal((await staf('POST', '/whatsapp/link')).status, 403);
+    assert.deepEqual(await status(), { is_linked: false, is_online: false, sender: null, phone: account.phone });
+    const belum = await bayar('081311110001');
+    assert.deepEqual([belum.status, belum.invoice_sent_at, belum.invoice_error], ['paid', null, null], 'belum dihubungkan bukan kegagalan');
+
+    const internasional = account.phone.replace(/^0/, '62');
+    const { body } = await owner('POST', '/whatsapp/link');
+    assert.deepEqual(body.data, { phone: account.phone, code: `KODE-${internasional}` });
+    const [[id, device]] = [...waDevices];
+    Object.assign(device!, { is_logged_in: true, is_connected: true, jid: `${internasional}:12@s.whatsapp.net` });
+    assert.deepEqual(await status(), { is_linked: true, is_online: true, sender: account.phone, phone: account.phone });
+    assert.equal((await owner('POST', '/whatsapp/link')).status, 409);
+
+    const terkirim = await bayar('081311110002');
+    assert.ok(terkirim.invoice_sent_at);
+    assert.equal(waMessages.length, 1);
+    const [pesan] = waMessages;
+    assert.deepEqual([pesan!.device, pesan!.phone, pesan!.key], [id, '6281311110002', `invoice-${terkirim.id}`]);
+    for (const isi of ['Halo Budi', 'Toko WaInvoice', terkirim.transaction_no.slice(-4), `https://app.luma.test/pesanan/${terkirim.id}`]) {
+      assert.ok(pesan!.caption.includes(isi), `${isi} tidak ada di: ${pesan!.caption}`);
+    }
+    assert.deepEqual([pesan!.file.name, pesan!.file.type], [`Struk-${terkirim.transaction_no}.pdf`, 'application/pdf']);
+    assert.match(Buffer.from(await pesan!.file.arrayBuffer()).toString('latin1'), /^%PDF-/);
+
+    // dikeluarkan dari HP Owner: pesanannya tetap lunas dan alasannya terlihat
+    device!.is_logged_in = false;
+    const putus = await bayar('081311110003');
+    assert.deepEqual([putus.status, putus.invoice_sent_at], ['paid', null]);
+    assert.match(putus.invoice_error, /terputus/);
+
+    assert.equal((await owner('DELETE', '/whatsapp')).status, 200);
+    assert.equal((await owner('DELETE', '/whatsapp')).status, 404);
   });
 
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {

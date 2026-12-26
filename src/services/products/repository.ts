@@ -139,6 +139,16 @@ export const findBranchProducts = async (company_id: string, ids: string[] | und
   });
 };
 
+/** Produk yang dijual satu cabang, untuk menu pelanggan */
+export const findMenuProducts = async (company_id: string, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id, active: true },
+    attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'promo_id', 'promo_discount'],
+    order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
 /** Yang diperlukan untuk mengenali produk yang sudah ada di beberapa cabang */
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
