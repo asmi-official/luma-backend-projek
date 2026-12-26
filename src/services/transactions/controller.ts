@@ -7,6 +7,7 @@ import {
   getTransactionByIdService,
   midtransCallbackService,
   refundTransactionService,
+  sendReceiptService,
 } from './service';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
@@ -51,6 +52,15 @@ export const getAllTransactions = async (req: Request, res: Response): Promise<v
 export const getTransactionById = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await getTransactionByIdService(req.params['id'] as string, req.user!), 'Berhasil mengambil detail transaksi');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const sendReceipt = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await sendReceiptService(req.params['id'] as string, req.body, req.user!);
+    sendSuccess(res, null, 'Struk terkirim ke WhatsApp pembeli');
   } catch (err) {
     handleError(err, res);
   }

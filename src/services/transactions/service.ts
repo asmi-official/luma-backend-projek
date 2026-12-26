@@ -14,7 +14,7 @@ import {
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
-import { sendPaidInvoice } from '../whatsapp/service';
+import { sendCashierReceipt, sendPaidInvoice } from '../whatsapp/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import {
@@ -141,6 +141,13 @@ const readOwnTransaction = async (id: string, requester: Requester, t: Transacti
 const findOwnTransaction = (id: string, requester: Requester) => sequelize.transaction((t) => readOwnTransaction(id, requester, t));
 
 export const getTransactionByIdService = findOwnTransaction;
+
+/** Mengirim struk PDF ke WhatsApp pembeli dari nomor usahanya */
+export const sendReceiptService = async (id: string, input: { phone?: unknown } | undefined, requester: Requester): Promise<void> => {
+  const transaction = await findOwnTransaction(id, requester);
+  if (transaction.status !== 'paid') throw new ConflictError('Struk hanya untuk transaksi lunas');
+  await sendCashierReceipt(transaction, input?.phone);
+};
 
 /**
  * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan dan stok produknya kembali.

@@ -457,6 +457,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
 | GET | `/:id` | Detail |
 | POST | `/:id/check-payment` | Cocokkan QRIS, VA, atau e-wallet yang belum lunas dengan Midtrans |
+| POST | `/:id/receipt` | Kirim struk PDF ke WhatsApp pembeli dari nomor usahanya `{ phone }`. Hanya transaksi lunas; 409 kalau WhatsApp usaha belum terhubung, 429 kalau lebih dari 20 struk per menit. Nomornya tidak disimpan |
 | POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
 | POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
 | POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason }`. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir` |

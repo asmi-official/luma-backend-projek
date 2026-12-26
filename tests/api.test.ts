@@ -1722,6 +1722,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const staf = (await karyawan(await role('Staf', ['Metode Pembayaran']), pusat)).call;
     assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
     await (await metode('QRIS'))(true);
+    await (await metode('TUNAI'))(true);
 
     const bayar = async (customer_phone: string) => {
       const res = await post('/api/customer-orders', {
@@ -1760,6 +1761,16 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([pesan!.file.name, pesan!.file.type], [`Struk-${terkirim.transaction_no}.pdf`, 'application/pdf']);
     assert.match(Buffer.from(await pesan!.file.arrayBuffer()).toString('latin1'), /^%PDF-/);
 
+    // struk Kasir dikirim ke nomor yang disebutkan pembeli; ketukan ganda memakai kunci yang sama
+    const jual = await owner('POST', '/transactions', { company_id: pusat, payment_method: 'TUNAI', total: 11000, cash_received: 20000, items: [{ product_id: nasi, quantity: 1 }] });
+    assert.equal(jual.status, 201, JSON.stringify(jual.body));
+    const struk = (phone: string) => owner('POST', `/transactions/${jual.body.data.transaction.id}/receipt`, { phone });
+    assert.equal((await struk('123')).status, 400);
+    assert.equal((await struk('+62 813-1111-0009')).status, 200);
+    const kasir = waMessages[waMessages.length - 1]!;
+    assert.deepEqual([kasir.phone, kasir.file.name], ['6281311110009', `Struk-${jual.body.data.transaction.transaction_no}.pdf`]);
+    assert.match(kasir.caption, /Toko WaInvoice/);
+
     // dikeluarkan dari HP Owner: pesanannya tetap lunas dan alasannya terlihat
     device!.is_logged_in = false;
     const putus = await bayar('081311110003');
@@ -1768,6 +1779,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     assert.equal((await owner('DELETE', '/whatsapp')).status, 200);
     assert.equal((await owner('DELETE', '/whatsapp')).status, 404);
+    assert.equal((await struk('081311110009')).status, 409, 'WhatsApp usaha belum terhubung');
   });
 
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {
