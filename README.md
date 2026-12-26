@@ -76,6 +76,7 @@ luma-backend-projek/
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
+│       ├── whatsapp/                  # Nomor WhatsApp usaha dan invoice otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
@@ -575,6 +576,20 @@ Aturan:
 - `phone` khusus OVO kalau nomornya berbeda dari `customer_phone`
 - Id-nya acak dan menjadi link bukti pesanan. Nomor HP disamarkan, dan transaksi Kasir tidak bisa dibuka dari sini
 - Maksimal 5 pesanan per menit per nomor HP dan 60 per cabang (429)
+- Begitu lunas, invoice dikirim ke WhatsApp pelanggan kalau nomor usahanya terhubung. Hasilnya di `transactions.invoice_sent_at` dan `invoice_error`
+
+### WhatsApp usaha — `/api/whatsapp`
+Nomor pengirim invoice, yaitu nomor HP Owner di Profil. **Hanya role `Owner`**.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Owner | `{ is_linked, is_online, sender, phone }`. `sender` = nomor yang tertaut, `phone` = nomor di Profil |
+| POST | `/link` | Owner | Kode 8 huruf untuk **Perangkat Tertaut** di WhatsApp Owner `{ phone, code }`. 409 kalau sudah terhubung, 429 kalau lebih dari 3 kali per menit |
+| DELETE | `/` | Owner | Putuskan dan hapus data sambungannya |
+
+- Pengirimnya container `whatsapp` ([GOWA](https://github.com/aldinokemal/go-whatsapp-web-multidevice)), satu perangkat per Owner dengan id Owner. Ini klien tidak resmi: WhatsApp bisa memblokir nomornya, jadi pakai hanya untuk pesan yang ditunggu penerimanya
+- Container itu ikut menyimpan chat nomor yang tertaut di volume `whatsapp`; Luma tidak pernah membacanya
+- Satu pesanan hanya dikirim sekali, dan pesanan tetap lunas walaupun invoice-nya gagal terkirim
 
 ### Bantuan & Masukan — `/api/feedbacks`
 | Method | URL | Auth | Keterangan |

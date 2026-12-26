@@ -62,6 +62,8 @@ export interface TransactionAttributes {
   user_id: string;             // kasir; Owner untuk pesanan pelanggan dari menu QR
   customer_name?: string | null;  // pemesan dari menu QR; kosong untuk transaksi Kasir
   customer_phone?: string | null; // nomor WhatsApp-nya, 08xx
+  invoice_sent_at?: Date | null;  // invoice terkirim otomatis lewat WhatsApp ke pelanggan
+  invoice_error?: string | null;  // alasan invoice otomatisnya gagal
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -69,7 +71,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -99,6 +101,8 @@ class SalesTransaction
   declare user_id: string;
   declare customer_name: string | null;
   declare customer_phone: string | null;
+  declare invoice_sent_at: Date | null;
+  declare invoice_error: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -141,6 +145,8 @@ SalesTransaction.init(
     user_id: { type: DataTypes.UUID, allowNull: false },
     customer_name: { type: DataTypes.STRING(100), allowNull: true },
     customer_phone: { type: DataTypes.STRING(20), allowNull: true },
+    invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
+    invoice_error: { type: DataTypes.STRING(255), allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },

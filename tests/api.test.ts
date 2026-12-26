@@ -219,6 +219,37 @@ const fakeSmtp = net.createServer((socket) => {
   });
 });
 
+// pengganti GOWA: satu perangkat per Owner, tertaut setelah tes memasangnya
+const WHATSAPP_PORT = 4992;
+const waDevices = new Map<string, { is_logged_in: boolean; is_connected: boolean; jid: string }>();
+const waMessages: { device: string; key: string; phone: string; message: string }[] = [];
+const fakeWhatsapp = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  const send = (status: number, results: object | null = null) =>
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'X', message: `balasan ${status}`, results }));
+  if (req.headers.authorization !== `Basic ${Buffer.from('luma:sandi').toString('base64')}`) return void send(401);
+
+  if (req.url === '/devices') {
+    if (waDevices.has(body.device_id)) return void send(409);
+    waDevices.set(body.device_id, { is_logged_in: false, is_connected: false, jid: '' });
+    return void send(200, {});
+  }
+  if (req.url === '/send/message') {
+    const id = String(req.headers['x-device-id']);
+    const device = waDevices.get(id);
+    if (!device?.is_logged_in) return void send(device ? 409 : 404);
+    waMessages.push({ device: id, key: String(req.headers['idempotency-key']), ...body });
+    return void send(200, { message_id: '1' });
+  }
+  const [, , id = '', action] = (req.url ?? '').split('/');
+  const device = waDevices.get(id);
+  if (!device) return void send(404);
+  if (req.method === 'DELETE') return void (waDevices.delete(id), send(200));
+  send(200, action === 'status' ? device : { pair_code: `KODE-${body.phone}` });
+});
+
 // pengganti Graph API Meta: satu akun Instagram dengan 200 pengikut
 const META_PORT = 4994;
 const metaRequests: string[] = [];
@@ -259,6 +290,8 @@ const aiEnv = {
   LUMA_MCP_URL: `http://127.0.0.1:${LUMA_MCP_PORT}/mcp`,
   LUMA_MCP_API_KEY: 'key-backend-ke-luma-mcp',
   FRONTEND_URL: 'https://app.luma.test/',
+  WHATSAPP_GATEWAY_URL: `http://127.0.0.1:${WHATSAPP_PORT}`,
+  WHATSAPP_GATEWAY_AUTH: 'luma:sandi',
   MIDTRANS_SANDBOX_URL: `http://127.0.0.1:${MIDTRANS_PORT}/sandbox`,
   MIDTRANS_PRODUCTION_URL: `http://127.0.0.1:${MIDTRANS_PORT}`,
   PUBLIC_BASE_URL: 'https://api.luma.test/',
@@ -349,6 +382,7 @@ before(async () => {
   assertTestDatabase();
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
+  fakeWhatsapp.listen(WHATSAPP_PORT, '127.0.0.1');
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
   fakeClaude.listen(CLAUDE_PORT, '127.0.0.1');
   fakeMeta.listen(META_PORT, '127.0.0.1');
@@ -372,6 +406,7 @@ after(() => {
   server?.kill();
   fakeMiddleware.close();
   fakeMidtrans.close();
+  fakeWhatsapp.close();
   fakeLumaMcp.close();
   fakeClaude.close();
   fakeMeta.close();
@@ -1676,6 +1711,58 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     const banjir = await Promise.all(Array.from({ length: 7 }, () => pesan({ customer_phone: '081299999999', total: 1 })));
     assert.equal(banjir.filter((res) => res.status === 429).length, 2);
+  });
+
+  it('invoice WhatsApp otomatis: nomor Owner ditautkan dengan kode, lalu invoice terkirim sekali saat pesanan lunas', async () => {
+    const { owner, account, pusat, role, karyawan, produk, metode } = await setupKasir('WaInvoice');
+    const nasi = await produk('Nasi', 10000, 50);
+    const staf = (await karyawan(await role('Staf', ['Metode Pembayaran']), pusat)).call;
+    assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
+    await (await metode('QRIS'))(true);
+
+    const bayar = async (customer_phone: string) => {
+      const res = await post('/api/customer-orders', {
+        company_id: pusat, customer_name: 'Budi', customer_phone, payment_method: 'QRIS', total: 11000, items: [{ product_id: nasi, quantity: 1 }],
+      });
+      const { data } = (await res.json()) as any;
+      assert.equal(res.status, 201, JSON.stringify(data));
+      qrisOrders.set(data.invoice_no, 'settlement');
+      await Promise.all([1, 2].map(() => post(`/api/transactions/${data.id}/midtrans-callback`, {})));
+      return (await owner('GET', `/transactions/${data.id}`)).body.data;
+    };
+
+    const status = async () => (await owner('GET', '/whatsapp')).body.data;
+    assert.equal((await staf('GET', '/whatsapp')).status, 403);
+    assert.equal((await staf('POST', '/whatsapp/link')).status, 403);
+    assert.deepEqual(await status(), { is_linked: false, is_online: false, sender: null, phone: account.phone });
+    const belum = await bayar('081311110001');
+    assert.deepEqual([belum.status, belum.invoice_sent_at, belum.invoice_error], ['paid', null, null], 'belum dihubungkan bukan kegagalan');
+
+    const internasional = account.phone.replace(/^0/, '62');
+    const { body } = await owner('POST', '/whatsapp/link');
+    assert.deepEqual(body.data, { phone: account.phone, code: `KODE-${internasional}` });
+    const [[id, device]] = [...waDevices];
+    Object.assign(device!, { is_logged_in: true, is_connected: true, jid: `${internasional}:12@s.whatsapp.net` });
+    assert.deepEqual(await status(), { is_linked: true, is_online: true, sender: account.phone, phone: account.phone });
+    assert.equal((await owner('POST', '/whatsapp/link')).status, 409);
+
+    const terkirim = await bayar('081311110002');
+    assert.ok(terkirim.invoice_sent_at);
+    assert.equal(waMessages.length, 1);
+    const [pesan] = waMessages;
+    assert.deepEqual([pesan!.device, pesan!.phone, pesan!.key], [id, '6281311110002', `invoice-${terkirim.id}`]);
+    for (const isi of ['Halo Budi', 'Toko WaInvoice', terkirim.transaction_no, 'Rp11.000', `https://app.luma.test/pesanan/${terkirim.id}`]) {
+      assert.ok(pesan!.message.includes(isi), `${isi} tidak ada di: ${pesan!.message}`);
+    }
+
+    // dikeluarkan dari HP Owner: pesanannya tetap lunas dan alasannya terlihat
+    device!.is_logged_in = false;
+    const putus = await bayar('081311110003');
+    assert.deepEqual([putus.status, putus.invoice_sent_at], ['paid', null]);
+    assert.match(putus.invoice_error, /terputus/);
+
+    assert.equal((await owner('DELETE', '/whatsapp')).status, 200);
+    assert.equal((await owner('DELETE', '/whatsapp')).status, 404);
   });
 
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {

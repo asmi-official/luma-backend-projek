@@ -1,6 +1,7 @@
 # Backend Luma (Express + Sequelize) di Docker.
 #
 #   cp .env.docker.example .env.docker      # isi password & secret
+#   cp .env.whatsapp.example .env.whatsapp  # di VPS dibuat otomatis oleh deploy.sh
 #
 # VPS (Postgres & Redis SUDAH ADA sebagai container lain, tersambung ke network `data-net`):
 #   docker compose up -d                    # dijalankan CI/CD (lihat .github/workflows)
@@ -34,13 +35,14 @@ services:
     image: ghcr.io/asmi-official/luma-backend-projek:${IMAGE_TAG:-dev}
     container_name: ${CONTAINER_PREFIX:-luma}-backend
     restart: unless-stopped
-    env_file: .env.docker
+    env_file: [.env.docker, .env.whatsapp]
     # Nilai ini selalu menang atas .env.docker: di server struktur tabel hanya berubah lewat migration.
     environment:
       NODE_ENV: production
       DB_SYNC_ALTER: "false"
       PORT: "4000"
       PATH_FILE_UPLOAD: files
+      WHATSAPP_GATEWAY_URL: http://whatsapp:3000
     # `host.docker.internal` = mesin host (VPS) — untuk service yang port-nya dibuka di host.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -61,12 +63,37 @@ services:
           # (transisi + backsound) ikut dihitung di batas ini
           memory: 1g
     logging: *default-logging
-    # proxy-net: dijangkau Nginx Proxy Manager. data-net: menjangkau Postgres & Redis.
-    networks: [proxy-net, data-net]
+    # proxy-net: dijangkau Nginx Proxy Manager. data-net: menjangkau Postgres & Redis. default: menjangkau whatsapp.
+    networks: [proxy-net, data-net, default]
+
+  # Pengirim invoice lewat nomor WhatsApp milik tiap usaha (github.com/aldinokemal/go-whatsapp-web-multidevice).
+  # Hanya bisa dijangkau backend, dan tidak menerima .env.docker supaya rahasia Luma tidak ikut masuk ke sana.
+  whatsapp:
+    image: aldinokemal2104/go-whatsapp-web-multidevice:v10.9.0@sha256:6e0f8cdf62596cfa805449dca3e90175cb94d99256f448510e8ddf823269523c
+    container_name: ${CONTAINER_PREFIX:-luma}-whatsapp
+    restart: unless-stopped
+    env_file: .env.whatsapp
+    environment:
+      # nama yang dilihat Owner di Perangkat Tertaut
+      APP_OS: Luma
+      APP_UI_ENABLED: "false"
+      MCP_ENABLED: "false"
+      # Luma hanya mengirim, jadi foto dan file dari chat Owner tidak diunduh
+      WHATSAPP_AUTO_DOWNLOAD_MEDIA: "false"
+    volumes:
+      # nomor yang sudah tertaut; kalau hilang, semua Owner harus menghubungkan ulang
+      - whatsapp:/app/storages
+    deploy:
+      resources:
+        limits:
+          memory: 192m
+    logging: *default-logging
+    networks: [default]
 
 volumes:
   uploads:
   logs:
+  whatsapp:
 
 # Network dipakai bersama aplikasi lain di VPS — dibuat sekali (CI/CD membuatnya otomatis):
 #   docker network create proxy-net && docker network create data-net

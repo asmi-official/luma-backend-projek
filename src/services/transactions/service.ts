@@ -14,6 +14,7 @@ import {
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
+import { sendPaidInvoice } from '../whatsapp/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import {
@@ -80,21 +81,19 @@ export const createTransactionService = async (input: CreateTransactionInput, re
 const EXPIRED_NOTE = 'Tidak dibayar sampai batas waktunya';
 const CANCELLED_NOTE = 'Dibatalkan di Kasir';
 
-/** Mencatat hasil dari Midtrans. Aman dipanggil berkali-kali: hanya transaksi yang masih pending yang berubah */
-const applyPayment = async (id: string, payment: MidtransPayment, updated_by: string): Promise<void> => {
-  if (payment.status === 'pending') return;
-
-  await sequelize.transaction(async (t) => {
+/** Balasannya transaksi yang baru saja lunas, atau null kalau tidak ada yang berubah menjadi lunas */
+const recordPayment = (id: string, payment: MidtransPayment, updated_by: string): Promise<SalesTransaction | null> =>
+  sequelize.transaction(async (t) => {
     const transaction = await lockTransaction(id, t);
-    if (transaction?.status !== 'pending') return;
+    if (transaction?.status !== 'pending') return null;
 
     if (payment.status === 'closed') {
       await updateTransaction(id, { status: 'cancelled', status_note: transaction.status_note ?? EXPIRED_NOTE, payment_proof: payment.proof, updated_by }, t);
-      return;
+      return null;
     }
     if (transaction.is_test) {
       await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
-      return;
+      return transaction;
     }
     // uangnya sudah diterima, jadi transaksinya tetap lunas walaupun stoknya ternyata kurang
     const products = await reduceProductStock(id, updated_by, t);
@@ -112,7 +111,15 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
     );
     await notifyPayment(transaction, short, t);
     await notifySale(transaction, products, t);
+    return transaction;
   });
+
+/** Mencatat hasil dari Midtrans. Aman dipanggil berkali-kali: hanya transaksi yang masih pending yang berubah */
+const applyPayment = async (id: string, payment: MidtransPayment, updated_by: string): Promise<void> => {
+  if (payment.status === 'pending') return;
+  const paid = await recordPayment(id, payment, updated_by);
+  // sesudah commit, supaya kunci stok tidak menunggu WhatsApp
+  if (paid) await sendPaidInvoice(paid);
 };
 
 /** Mode asal transaksinya, karena owner bisa mengganti mode selagi pembayarannya masih ditunggu */

@@ -101,6 +101,9 @@ export const lockTransaction = async (id: string, t: Transaction) =>
 export const updateTransaction = async (id: string, data: Partial<TransactionAttributes>, t: Transaction) =>
   SalesTransaction.update(data, { where: { id }, transaction: t });
 
+export const recordInvoice = async (id: string, data: Pick<TransactionAttributes, 'invoice_sent_at' | 'invoice_error'>) =>
+  SalesTransaction.update(data, { where: { id } });
+
 export const markPendingTransaction = async (id: string, status_note: string) =>
   SalesTransaction.update({ status_note }, { where: { id, status: 'pending' } });
 
