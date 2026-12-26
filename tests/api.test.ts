@@ -2087,8 +2087,15 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual(dipakai.map((row) => row.media_type), ['image']);
     await query("UPDATE marketing_contents SET status = 'failed', finished_at = now() - interval '2 hours' WHERE schedule_id = :id", { id: jadwal.id });
     await runServices(
-      "const n = await require('./dist/services/marketing-contents/repository').requeueFailedScheduleContents(new Date(Date.now() - 36e5), new Date(Date.now() - 864e5)); if (!(n > 0)) throw new Error('tidak ada yang dicoba lagi: ' + n);"
+      "await require('./dist/services/marketing-contents/repository').requeueFailedScheduleContents(new Date(Date.now() - 36e5), new Date(Date.now() - 864e5));"
     );
+    // worker server tes bisa lebih dulu mencobanya lagi, jadi yang diperiksa keadaannya, bukan jumlah yang diubah panggilan di atas
+    const [tertinggal] = await query(
+      `SELECT c.id FROM marketing_contents c JOIN marketing_publications p ON p.content_id = c.id AND p.status = 'pending' AND p.deleted_at IS NULL
+        WHERE c.schedule_id = :id AND c.deleted_at IS NULL AND c.scheduled_at > now() AND c.status = 'failed' AND c.finished_at < now() - interval '1 hour'`,
+      { id: jadwal.id }
+    );
+    assert.deepEqual(tertinggal, []);
   });
 
   it('data Pemasaran milik satu cabang', async () => {

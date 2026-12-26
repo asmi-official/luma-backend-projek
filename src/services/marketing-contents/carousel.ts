@@ -11,14 +11,14 @@ const carouselTask = (count: number): string =>
   [
     `This post is a CAROUSEL of exactly ${count} images that people swipe through in order. Every rule above applies to each image separately.`,
     'STORY: image 1 makes people stop and want to swipe; the images between explain one point each, in a logical order; the last image is a clear call to action. Never repeat the same headline or scene.',
-    'CONSISTENCY: describe the same background treatment, typography, decorations and margins in every prompt, so the images look like one set. Do not write slide numbers.',
+    'CONSISTENCY: choose ONE background color for the whole carousel and name that same color in every prompt; never change it between images, even when the samples or the brand have several. Describe the same background treatment, typography, decorations and margins in every prompt, so the images look like one set. Do not write slide numbers.',
     'LOGO: when the business attached its real logo, only the last image shows it. Never mention a logo in the other prompts.',
     'SHAPES: never ask for an empty button, label or text box. Every such shape holds one of the listed texts; if there is no text for it, leave the shape out. Illustrated screens and cards show icons only, no words and no numbers.',
     `Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompts": [<exactly ${count} strings, one detailed English prompt per image, each complete on its own, with colors named in words and never as hex codes>]}`,
   ].join('\n\n');
 
 const SAME_SET =
-  'After the files above, one more image is attached: image 1 of the same carousel. Match its background treatment, typography, decorations and margins, but do not copy its text, its layout or its scene.';
+  'After the files above, one more image is attached: image 1 of the same carousel. Use exactly its background color, and match its background treatment, typography, decorations and margins, but do not copy its text, its layout or its scene.';
 
 /** Logo asli hanya menutup slide terakhir; slide lain tidak menerima filenya, supaya pembuat gambar tidak menempelkannya */
 const slideContext = (context: GenerationContext, index: number, count: number): GenerationContext =>
