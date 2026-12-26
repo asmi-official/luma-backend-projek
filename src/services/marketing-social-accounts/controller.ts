@@ -11,6 +11,7 @@ import {
   startSocialOAuthService,
   completeSocialOAuthService,
 } from './service';
+import { syncConnectedAccounts } from '../marketing-audience/sync';
 import { sendSuccess, sendCreated, sendPaginated, parsePagination } from '../../utils/api-response';
 import { AppError, handleError } from '../../utils/app-error';
 import logger from '../../config/logger';
@@ -274,6 +275,8 @@ export const socialOAuthCallback = async (req: Request, res: Response): Promise<
     );
 
     await t.commit();
+    // halaman login tidak menunggu platform dibaca
+    void syncConnectedAccounts(accounts.map((account) => account.id));
     // Facebook bisa menghubungkan beberapa Halaman sekaligus
     const names = accounts.map((account) => account.account_name).join(', ');
     res.status(200).type('html').send(
