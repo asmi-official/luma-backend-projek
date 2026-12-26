@@ -48,13 +48,21 @@ const STORY_SAFE_AREA =
 
 // logo dan segel resmi yang dikarang AI bisa menyesatkan pembeli
 const NO_INVENTED_MARKS =
-  'Do not invent a logo, emblem or brand icon. Do not draw official certification marks or seals (halal certification logo, BPOM, SNI, award badges): a claim such as "Halal" is an ordinary word in the same font as the supporting text, with no icon, badge or Arabic script beside it.';
+  'No invented logo, brand icon, certification seal or award badge; a claim such as "Halal" is an ordinary word without an icon.';
+
+// perintah yang panjang dan penuh larangan membuat Gemini diam atau hanya membalas teks
+const SHORT_PROMPT =
+  'LENGTH: each image prompt is at most 110 words in plain sentences: background, main object, texts with their place, decorations. At most 5 texts per image, together at most 25 words. Say what to draw; do not repeat the rules above or list things to avoid.';
 
 // gambar yang masih bermasalah dibuat ulang satu kali; lebih dari itu hanya menghabiskan kuota gambar
 const MAX_IMAGE_ATTEMPTS = 2;
 
 // batas lampiran /v1/images/edits di middleware; yang dikurangi contoh gaya, bukan foto produk atau logo
 const MAX_INPUT_IMAGES = 6;
+
+// perancang melihat semua contoh gaya; pembuat gambar cukup satu, dan slide berikutnya cukup meniru slide pertama
+const styleSampleLimit = (materialCount: number, hasSetSample: boolean): number =>
+  hasSetSample ? 0 : Math.min(1, MAX_INPUT_IMAGES - materialCount);
 
 interface ImagePlan {
   style_notes: string | null;
@@ -79,6 +87,7 @@ const imageInstructions = (context: GenerationContext, task: string): string => 
     `COLORS: the background, typography and decorations must use ONLY this brand palette: ${palette}. Never use the colors of the reference images. Neutral white/black/grey may support the palette. The palette is an instruction only: never draw color swatches, palette circles or hex codes in the image.`,
     `Canvas: ${aspectLabel(format)} for ${platform}. Any text in the image must be short, in Indonesian, and spelled exactly.`,
     COPY_RULES,
+    SHORT_PROMPT,
     SCENE_RULES,
     platform.trim().toLowerCase() === 'tiktok' ? TIKTOK_SAFE_AREA : null,
     content.media_type === 'story' ? STORY_SAFE_AREA : null,
@@ -130,10 +139,10 @@ export const askArtDirector = async (auth: MiddlewareAuth, context: GenerationCo
 export const finishImagePrompt = ({ content, format, product }: GenerationContext, imagePrompt: string): string =>
   [
     imagePrompt.trim(),
-    `Color the background, typography and decorations only with these brand colors: ${content.brand_colors.join(', ')}. Do not show color swatches, palette samples or hex codes anywhere in the image.`,
+    `Brand colors: ${content.brand_colors.join(', ')}. Never print these codes or color swatches.`,
     authenticityRules(product),
-    product.logo ? NO_INVENTED_MARKS : `${NO_INVENTED_MARKS} Write the brand name as plain text.`,
-    `Image aspect ratio: ${aspectLabel(format)}. Fill the whole canvas. Do not draw app interface elements (icons, buttons, like/share symbols).`,
+    NO_INVENTED_MARKS,
+    `Aspect ratio ${aspectLabel(format)}, full canvas, no app interface elements.`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -186,7 +195,7 @@ export const createReviewedImage = async (
   // dengan gambar bahan, middleware memakai size sebagai rasio persis; tanpa bahan, hanya ukuran GPT Image yang diterima
   const create = (text: string, withSamples: boolean): Promise<ImageMedia> => {
     const setSample = withSamples ? sample : null;
-    const styles = withSamples ? context.styleSamples.slice(0, MAX_INPUT_IMAGES - materials.length - (setSample ? 1 : 0)) : [];
+    const styles = withSamples ? context.styleSamples.slice(0, styleSampleLimit(materials.length, setSample !== null)) : [];
     const inputs = [...materials, ...styles, ...(setSample ? [setSample.image] : [])];
     // AI_IMAGE_MODEL kosong: middleware memilih model gambar akun bisnis
     const request = {
