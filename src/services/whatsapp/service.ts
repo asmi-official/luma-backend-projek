@@ -67,19 +67,41 @@ const receiptCaption = ({ id, customer_name, transaction_no }: SalesTransaction,
     `Bukti pesanan: ${invoiceUrl(id)}`,
   ].join('\n');
 
-const sendReceipt = async (id: string): Promise<void> => {
-  const order = await findTransactionById(id);
-  if (!order?.customer_phone) return;
+type ReceiptMessage = { phone: string; caption: (branch: string) => string; key: string };
+
+const sendReceipt = async (order: SalesTransaction, { phone, caption, key }: ReceiptMessage): Promise<void> => {
   const branch = await findCompanyById(order.company_id);
   const company_name = branch?.company_name ?? 'toko kami';
   await sendWhatsappFile(order.owner_id, {
-    phone: order.customer_phone,
+    phone,
     content: await renderReceipt(order, { company_name, address: branch?.address }),
     name: `Struk-${order.transaction_no}.pdf`,
     type: 'application/pdf',
-    caption: receiptCaption(order, company_name),
-    key: `invoice-${id}`,
+    caption: caption(company_name),
+    key,
   });
+};
+
+// nomor yang tidak menunggu pesan membuat nomor usahanya cepat diblokir WhatsApp
+const RECEIPTS_PER_MINUTE = 20;
+
+/** Struk digital untuk pembeli di Kasir, dikirim ke nomor yang disebutkan pembelinya. Nomornya tidak disimpan */
+export const sendCashierReceipt = async (transaction: SalesTransaction, input: unknown): Promise<void> => {
+  const { id, owner_id } = transaction;
+  const phone = parsePhone(input, 'phone', 'Nomor WhatsApp');
+  const wait = hitRateLimit(`receipt:${owner_id}`, RECEIPTS_PER_MINUTE);
+  if (wait > 0) throw new TooManyRequestsError(`Terlalu banyak struk dikirim. Coba lagi dalam ${wait} detik.`, wait);
+  try {
+    await sendReceipt(transaction, {
+      phone,
+      caption: (branch) => `Terima kasih sudah berbelanja di *${branch}*. Ini struk pembayaran Anda.`,
+      // ketukan ganda tidak terkirim dua kali, tetapi struk yang hilang masih bisa dikirim ulang semenit kemudian
+      key: `receipt-${id}-${phone}-${Math.floor(Date.now() / 60_000)}`,
+    });
+  } catch (err) {
+    if (err instanceof NotFoundError) throw new ConflictError('WhatsApp usaha belum terhubung. Owner bisa menghubungkannya di Metode Pembayaran');
+    throw err;
+  }
 };
 
 const MAX_ERROR = 255;
@@ -93,7 +115,8 @@ export const sendPaidInvoice = async (order: SalesTransaction): Promise<void> =>
   // server tanpa layanan WhatsApp tetap bisa menerima pesanan
   if (!customer_phone || !process.env.WHATSAPP_GATEWAY_URL) return;
   try {
-    await sendReceipt(id);
+    const paid = (await findTransactionById(id))!;
+    await sendReceipt(paid, { phone: customer_phone, caption: (branch) => receiptCaption(paid, branch), key: `invoice-${id}` });
     await recordInvoice(id, { invoice_sent_at: new Date(), invoice_error: null });
   } catch (err) {
     // usaha yang belum menghubungkan WhatsApp bukan kegagalan

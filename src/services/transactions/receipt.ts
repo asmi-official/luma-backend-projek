@@ -5,7 +5,7 @@ import type TransactionItem from '../transaction-items/model';
 import type SalesTransaction from './model';
 
 type Branch = { company_name: string; address?: string | null };
-type Relations = { items: TransactionItem[]; payment_method: { description: string } | null };
+type Relations = { items: TransactionItem[]; payment_method: { value_param: string } | null; cashier: { full_name: string } | null };
 
 const fontPath = (weight: string) => path.resolve('assets', 'fonts', `Inter-${weight}.ttf`);
 
@@ -21,6 +21,8 @@ const ACCENT = '#4e5bd6';
 const LINE = '#c5cad5';
 
 type Style = { size?: number; bold?: boolean; color?: string; align?: 'left' | 'center' | 'right' };
+
+const METHOD_LABELS: Record<string, string> = { TUNAI: 'Tunai', VA: 'Virtual Account', 'E-WALLET': 'E-Wallet' };
 
 const rupiah = (amount: number | string): string => `Rp${Number(amount).toLocaleString('id-ID')}`;
 
@@ -46,7 +48,8 @@ const drawLine = (doc: PDFKit.PDFDocument) => {
   doc.y = y + 8;
 };
 
-const drawReceipt = (doc: PDFKit.PDFDocument, order: SalesTransaction & Relations, branch: Branch) => {
+/** Kepala struk: tempat, lalu nomor besar yang disebutkan pelanggan saat mengambil pesanannya */
+const drawHeader = (doc: PDFKit.PDFDocument, order: SalesTransaction, branch: Branch) => {
   doc.registerFont('regular', fontPath('Regular')).registerFont('bold', fontPath('Bold'));
   doc.y = MARGIN;
   drawText(doc, branch.company_name, { size: 12, bold: true, align: 'center' });
@@ -54,15 +57,22 @@ const drawReceipt = (doc: PDFKit.PDFDocument, order: SalesTransaction & Relation
   if (order.is_test) drawText(doc, 'PEMBAYARAN TES, BUKAN UANG ASLI', { size: 7.5, bold: true, align: 'center' });
   drawLine(doc);
 
+  if (!order.customer_name) return;
   drawText(doc, 'No. Pesanan', { size: 7.5, color: MUTED, align: 'center' });
   drawText(doc, order.transaction_no.slice(-4), { size: 20, bold: true, color: ACCENT, align: 'center' });
   drawLine(doc);
+};
+
+const drawReceipt = (doc: PDFKit.PDFDocument, order: SalesTransaction & Relations, branch: Branch) => {
+  drawHeader(doc, order, branch);
 
   const bank = order.payment_proof?.bank as VaBank | undefined;
+  const method = order.payment_method?.value_param ?? '-';
   drawRow(doc, 'No. Invoice', order.transaction_no);
   drawRow(doc, 'Dibayar', paidAtLabel(order.paid_at));
-  drawRow(doc, 'Pemesan', order.customer_name ?? '-');
-  drawRow(doc, 'Pembayaran', [order.payment_method?.description, bank && VA_BANKS[bank].label].filter(Boolean).join(' '));
+  if (order.customer_name) drawRow(doc, 'Pemesan', order.customer_name);
+  else drawRow(doc, 'Kasir', order.cashier?.full_name ?? '-');
+  drawRow(doc, 'Pembayaran', [METHOD_LABELS[method] ?? method, bank && VA_BANKS[bank].label].filter(Boolean).join(' '));
   drawLine(doc);
 
   for (const { product_name, quantity, price } of order.items) {
@@ -75,17 +85,21 @@ const drawReceipt = (doc: PDFKit.PDFDocument, order: SalesTransaction & Relation
   if (Number(order.discount) > 0) drawRow(doc, 'Hemat dari promo', rupiah(order.discount));
   if (Number(order.tax_rate) > 0) drawRow(doc, `Pajak ${Number(order.tax_rate).toLocaleString('id-ID')}%`, rupiah(order.tax));
   drawRow(doc, 'Total', rupiah(order.total), { size: 12, bold: true });
+  if (order.cash_received !== null) {
+    drawRow(doc, 'Uang diterima', rupiah(order.cash_received));
+    drawRow(doc, 'Kembalian', rupiah(Number(order.cash_received) - Number(order.total)));
+  }
   drawRow(doc, 'Status', 'LUNAS', { bold: true });
   drawLine(doc);
 
-  drawText(doc, 'Terima kasih sudah memesan.', { align: 'center' });
+  drawText(doc, 'Terima kasih.', { align: 'center' });
   drawText(doc, 'Dibuat dengan Luma', { size: 7, color: MUTED, align: 'center' });
 };
 
 // batas ukuran halaman PDF; hanya dipakai untuk mengukur
 const MAX_HEIGHT = 14_400;
 
-/** Struk pesanan yang sudah lunas dalam satu halaman PDF, sepanjang isinya seperti kertas kasir */
+/** Struk transaksi yang sudah lunas dalam satu halaman PDF, sepanjang isinya seperti kertas kasir */
 export const renderReceipt = async (order: SalesTransaction, branch: Branch): Promise<Buffer> => {
   const { default: PDFDocument } = await import('pdfkit');
   const open = (height: number) => new PDFDocument({ size: [WIDTH, height], margin: 0, info: { Title: `Struk ${order.transaction_no}`, Creator: 'Luma' } });
