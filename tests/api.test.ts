@@ -35,6 +35,9 @@ const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 // Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan satu rancangan bisa dibuat gagal sekali
 const imageRequests: any[] = [];
+// konten dari tes lain bisa ikut dibuat di antrean yang sama: tes slide dikenali dari warna brand-nya
+const SLIDE_COLOR = '#4e5bd7';
+const isSlideTest = ({ prompt }: any) => String(prompt).startsWith('Rancangan ') && String(prompt).includes(SLIDE_COLOR);
 let failImagePrompt: string | null = null;
 const marketingAnswer = (chat: any): string | null => {
   const system = String(chat.messages[0].content);
@@ -77,7 +80,7 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   }
   if (req.url?.startsWith('/v1/images/')) {
     imageRequests.push({ url: req.url, ...body });
-    if (failImagePrompt && String(body.prompt).startsWith(failImagePrompt)) {
+    if (failImagePrompt && isSlideTest(body) && String(body.prompt).startsWith(failImagePrompt)) {
       failImagePrompt = null;
       return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
     }
@@ -2296,7 +2299,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   it('slide buatan AI yang berhenti di tengah dilanjutkan tanpa mengulang slide yang sudah jadi', async () => {
     const { owner } = await setup('SlideAI');
     const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Slide');
-    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'] })).body.data;
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: [SLIDE_COLOR] })).body.data;
     const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
     const input = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips', prompt: 'Tips kasir', media_type: 'carousel' };
     assert.equal((await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 9 })).status, 400);
@@ -2324,8 +2327,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(jadi.slides[0].url, gagal.slides[0].url);
     assert.ok(jadi.slides.every((row: any) => row.url) && jadi.result_url && jadi.caption);
     // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
-    // konten dari tes lain bisa ikut dibuat di antrean yang sama
-    const slideRequests = imageRequests.filter(({ prompt }) => String(prompt).startsWith('Rancangan '));
+    const slideRequests = imageRequests.filter(isSlideTest);
     // slide 3 datang kotak, jadi dibuat ulang tanpa gambar contoh
     assert.deepEqual(
       slideRequests.map(({ url }) => url),
