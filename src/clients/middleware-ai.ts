@@ -445,9 +445,9 @@ const readGeneratedImage = async (data: ImagesResponse, requestedModel: string):
   return { buffer, mimeType, model: data.model || requestedModel };
 };
 
-// middleware mencoba akun Gemini bisnis (3 menit) lalu model cadangan (2 menit per model); batas yang lebih pendek
+// middleware mencoba akun Gemini bisnis lalu model cadangan, masing-masing sampai 10 menit; batas yang lebih pendek
 // membuang gambar cadangan yang sedang dibuat
-const IMAGE_TIMEOUT_MS = 6 * 60 * 1000;
+const IMAGE_TIMEOUT_MS = 21 * 60 * 1000;
 
 /**
  * Buat satu gambar (POST /v1/images/generations). Middleware memilih model gambar akun bisnis bila model

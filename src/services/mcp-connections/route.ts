@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate';
-import { createMcpKey, decideAuthorization, deleteMcpConnection, getAuthorization, getMcpConnections } from './controller';
+import { createMcpKey, decideAuthorization, deleteMcpConnection, getAuthorization, getMcpConnections, updateMcpAccess } from './controller';
 
 const router = Router();
 
@@ -14,6 +14,7 @@ router.post('/', createMcpKey);
 router.get('/authorization', getAuthorization);
 router.post('/authorization', decideAuthorization);
 
+router.put('/:id/access', updateMcpAccess);
 router.delete('/:id', deleteMcpConnection);
 
 export default router;

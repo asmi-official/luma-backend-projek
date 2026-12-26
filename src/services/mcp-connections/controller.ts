@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { sendCreated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import { decideAuthorizationService, getAuthorizationService } from './oauth';
-import { createMcpKeyService, deleteMcpConnectionService, getMcpConnectionsService } from './service';
+import { createMcpKeyService, deleteMcpConnectionService, getMcpConnectionsService, updateMcpAccessService } from './service';
 
 export const getMcpConnections = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -16,6 +16,15 @@ export const createMcpKey = async (req: Request, res: Response): Promise<void> =
   try {
     res.set('Cache-Control', 'no-store');
     sendCreated(res, await createMcpKeyService(req.body ?? {}, req.user!), 'Key berhasil dibuat');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const updateMcpAccess = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await updateMcpAccessService(req.params.id as string, req.body ?? {}, req.user!);
+    sendSuccess(res, null, 'Izin AI berhasil disimpan');
   } catch (err) {
     handleError(err, res);
   }

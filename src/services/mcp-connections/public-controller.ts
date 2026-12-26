@@ -1,8 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
-import { forwardToLumaMcp } from '../../clients/luma-mcp';
 import { AppError } from '../../utils/app-error';
 import logger from '../../config/logger';
 import { getPublicBaseUrl } from '../../utils/public-url';
+import { answerMcpMessage } from './messages';
 import { issueTokenService, OAuthError, registerClientService, startAuthorizationService } from './oauth';
 import { authenticateMcpCaller, getMcpUrl, MCP_PATH } from './service';
 
@@ -91,7 +91,7 @@ export const handleMcp = async (req: Request, res: Response): Promise<void> => {
       res.set('Allow', 'POST').status(405).end();
       return;
     }
-    const reply = await forwardToLumaMcp(req.body, req.headers, caller);
+    const reply = await answerMcpMessage(req.body, req.headers, caller);
     if (reply.contentType) res.set('Content-Type', reply.contentType);
     res.status(reply.status).send(reply.body);
   } catch (err) {

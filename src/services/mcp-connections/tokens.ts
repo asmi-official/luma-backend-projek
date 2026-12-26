@@ -8,10 +8,13 @@ interface TokenClaims {
   code: CodeClaims;
   access: AccessClaims;
   refresh: RefreshClaims;
+  api: AccessClaims;
 }
 
 export const CODE_TTL_SECONDS = 120;
 export const ACCESS_TTL_SECONDS = 60 * 60;
+// tiket internal: AI memanggil /api lewat backend ini sendiri, tidak pernah dikirim ke luar
+const API_TICKET_TTL_SECONDS = 60;
 export const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 // client_id tidak kedaluwarsa: aplikasi AI menyimpannya selama masih terpasang
@@ -21,6 +24,7 @@ const TTL_SECONDS: Record<keyof TokenClaims, number | null> = {
   code: CODE_TTL_SECONDS,
   access: ACCESS_TTL_SECONDS,
   refresh: REFRESH_TTL_SECONDS,
+  api: API_TICKET_TTL_SECONDS,
 };
 
 const ISSUER = 'luma-mcp-login';

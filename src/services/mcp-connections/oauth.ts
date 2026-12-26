@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import type { JwtPayload } from '../../utils/jwt';
 import { AppError, invalid } from '../../utils/app-error';
+import { moduleOptions } from '../api-keys/access';
 import { createConnection, deleteExpiredConnections, rotateSecret } from './repository';
-import { getMcpUrl, ownerOf } from './service';
+import { getMcpUrl, ownerOf, parseMcpAccess } from './service';
 import {
   ACCESS_TTL_SECONDS,
   CODE_TTL_SECONDS,
@@ -119,7 +120,7 @@ const readAuthorization = (request: unknown) => {
 export const getAuthorizationService = (request: unknown, requester: JwtPayload) => {
   const { client_name, redirect_uri } = readAuthorization(request);
   const url = new URL(redirect_uri);
-  return { client_name, redirect_host: url.host, is_local: isLoopback(url), account_email: requester.email };
+  return { client_name, redirect_host: url.host, is_local: isLoopback(url), account_email: requester.email, modules: moduleOptions() };
 };
 
 /** Owner menekan Izinkan atau Tolak → alamat untuk kembali ke aplikasi AI */
@@ -133,6 +134,7 @@ export const decideAuthorizationService = async (input: DecideAuthorizationInput
   }
 
   const owner_id = ownerOf(requester);
+  const access = parseMcpAccess(input.modules);
   await deleteExpiredConnections(owner_id);
   const connection_id = crypto.randomUUID();
   const code = signMcpToken('code', { connection_id, client_hash, redirect_uri, code_challenge });
@@ -141,6 +143,7 @@ export const decideAuthorizationService = async (input: DecideAuthorizationInput
     name: client_name,
     type: 'login',
     secret_hash: hashSecret(code),
+    access,
     expires_at: secondsFromNow(CODE_TTL_SECONDS),
     user_id: requester.user_id,
     owner_id,

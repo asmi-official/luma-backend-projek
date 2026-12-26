@@ -20,6 +20,8 @@ const UPLOAD_FOLDER = process.env.PATH_FILE_UPLOAD?.trim() ?? 'files';
 
 app.use(cors());
 app.use(httpLogger);
+// AI yang tersambung mengirim gambar konten sebagai SVG, beberapa slide sekaligus
+app.use('/mcp', express.json({ limit: '2mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
