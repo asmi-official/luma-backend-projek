@@ -78,12 +78,14 @@ export const summarizeTransactions = async (where: WhereOptions, t: Transaction)
   };
 };
 
-/** Kondisi pencarian: nomor transaksi, nama produk, atau nama kasir */
+/** Kondisi pencarian: nomor transaksi, nama produk, nama kasir, atau nama dan nomor pelanggan */
 export const searchCondition = (keyword: string): WhereOptions => {
   const pattern = sequelize.escape(`%${keyword.replace(/[\\%_]/g, '\\$&')}%`);
   return {
     [Op.or]: [
       literal(`"SalesTransaction"."transaction_no" ILIKE ${pattern}`),
+      literal(`"SalesTransaction"."customer_name" ILIKE ${pattern}`),
+      literal(`"SalesTransaction"."customer_phone" ILIKE ${pattern}`),
       literal(`EXISTS (SELECT 1 FROM transaction_items i WHERE i.transaction_id = "SalesTransaction"."id" AND i.product_name ILIKE ${pattern})`),
       literal(`EXISTS (SELECT 1 FROM users u WHERE u.id = "SalesTransaction"."user_id" AND u.full_name ILIKE ${pattern})`),
     ],

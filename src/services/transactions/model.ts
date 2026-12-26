@@ -25,6 +25,15 @@ export interface PaymentProof {
   biller_code?: string;
   /** Waktu WIB dari Midtrans */
   settlement_time: string | null;
+  /** Khusus pesanan pelanggan yang belum dibayar: cara membayarnya, supaya link pesanannya bisa dibuka lagi */
+  request?: PaymentInstructions;
+}
+
+export interface PaymentInstructions {
+  qr_url: string | null;
+  /** Membuka aplikasi e-wallet */
+  pay_url: string | null;
+  expires_at: string;
 }
 
 // kolom DECIMAL dikembalikan Sequelize sebagai string
@@ -50,7 +59,9 @@ export interface TransactionAttributes {
   refund_shift_id?: string | null; // cashier_shifts yang mengembalikan uangnya
   company_id: string;
   owner_id: string;
-  user_id: string;             // kasir
+  user_id: string;             // kasir; Owner untuk pesanan pelanggan dari menu QR
+  customer_name?: string | null;  // pemesan dari menu QR; kosong untuk transaksi Kasir
+  customer_phone?: string | null; // nomor WhatsApp-nya, 08xx
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -58,7 +69,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -86,6 +97,8 @@ class SalesTransaction
   declare company_id: string;
   declare owner_id: string;
   declare user_id: string;
+  declare customer_name: string | null;
+  declare customer_phone: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -126,6 +139,8 @@ SalesTransaction.init(
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: false },
+    customer_name: { type: DataTypes.STRING(100), allowNull: true },
+    customer_phone: { type: DataTypes.STRING(20), allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },

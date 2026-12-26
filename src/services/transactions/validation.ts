@@ -15,9 +15,9 @@ export type PaymentChoice =
   | { method: typeof EWALLET_VALUE_PARAM; ewallet: Ewallet; phone: string | null };
 
 /** Nomor HP Indonesia dalam bentuk 08xx, seperti yang diminta OVO */
-const parsePhone = (value: unknown): string => {
+export const parsePhone = (value: unknown, field: string, label: string): string => {
   const phone = typeof value === 'string' ? value.replace(/[\s-]/g, '').replace(/^\+?62/, '0') : '';
-  if (!/^08\d{7,11}$/.test(phone)) throw invalid('phone', 'Nomor HP yang terdaftar di OVO wajib diisi, mis. 081234567890');
+  if (!/^08\d{7,11}$/.test(phone)) throw invalid(field, `${label} wajib diisi, mis. 081234567890`);
   return phone;
 };
 
@@ -75,7 +75,7 @@ export const parsePayment = (input: CreateTransactionInput): PaymentChoice => {
       return { method, bank: input.bank };
     case EWALLET_VALUE_PARAM:
       if (!isEwallet(input.ewallet)) throw invalid('ewallet', `E-wallet harus salah satu dari: ${Object.keys(EWALLETS).join(', ')}`);
-      return { method, ewallet: input.ewallet, phone: input.ewallet === 'ovo' ? parsePhone(input.phone) : null };
+      return { method, ewallet: input.ewallet, phone: input.ewallet === 'ovo' ? parsePhone(input.phone, 'phone', 'Nomor HP yang terdaftar di OVO') : null };
     default:
       throw invalid('payment_method', 'Metode pembayaran harus TUNAI, QRIS, VA, atau E-WALLET');
   }

@@ -75,6 +75,7 @@ luma-backend-projek/
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
+│       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
 │       ├── feedback-status-histories/  # Riwayat perubahan status laporan
@@ -468,7 +469,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 - `bank` khusus VA: `bca` (minimal Rp10.000), `bni`, `bri`, `mandiri`, `permata`, `cimb`. Nomornya berlaku 1 jam. Mandiri memakai Bill Payment, jadi pelanggan juga mengisi `biller_code`. Baris flex_params-nya boleh bernama `VA` atau `Virtual Account`
 - `ewallet` khusus E-WALLET: `gopay`, `shopeepay`, `ovo`. `pay_url` membuka aplikasinya di HP pelanggan; GoPay juga memberi `qr_url`. OVO wajib mengirim `phone`, tagihannya muncul di aplikasi OVO dan hanya berlaku 65 detik. DANA belum bisa: Midtrans hanya menyediakannya lewat Snap atau BI-SNAP
 - `payment_proof` = bukti dari Midtrans: ID transaksi, nomor referensi, penerbit, dan waktu lunas
-- Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`, sekarang hanya `LUMA`. Marketplace ditambahkan lewat migration
+- Asal transaksi (`source_id`) menunjuk flex_params `TRANSACTION_SOURCE`: `LUMA` (Kasir) atau `QR MENU` (pesanan pelanggan). Marketplace ditambahkan lewat migration
 
 ### Buka & Tutup Kasir — `/api/cashier-shifts`
 
@@ -557,10 +558,23 @@ Aturan:
 ### Menu pelanggan — `/api/customer-menus`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/:company_id` | Tanpa login | Nama, alamat, jam buka, dan produk aktif satu cabang. Dibuka dari QR code di menu Cabang |
+| GET | `/:company_id` | Tanpa login | Nama, alamat, jam buka, produk aktif, dan `payment_methods` satu cabang. Dibuka dari QR code di menu Cabang |
 
 - `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
 - Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
+
+- `payment_methods` = metode aktif yang lewat Midtrans (`QRIS`, `E-WALLET`, `VA`). Kosong kalau Midtrans belum terhubung; tunai dibayar lewat Kasir
+
+### Pesanan pelanggan — `/api/customer-orders`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Tanpa login | Pesan `{ company_id, customer_name, customer_phone, payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, total, items: [{ product_id, quantity }] }`. Balasannya sama dengan `GET` |
+| GET | `/:id` | Tanpa login | Status, isi invoice, dan cara membayarnya (`payment`: `qr_url`, `pay_url`, `va_number`, `biller_code`, `expires_at`) |
+
+- Disimpan di `transactions` dengan asal `QR MENU`, `customer_name`, dan `customer_phone`. Harga, stok, pembayaran, dan callback-nya memakai aturan Transaksi
+- `phone` khusus OVO kalau nomornya berbeda dari `customer_phone`
+- Id-nya acak dan menjadi link bukti pesanan. Nomor HP disamarkan, dan transaksi Kasir tidak bisa dibuka dari sini
+- Maksimal 5 pesanan per menit per nomor HP dan 60 per cabang (429)
 
 ### Bantuan & Masukan — `/api/feedbacks`
 | Method | URL | Auth | Keterangan |

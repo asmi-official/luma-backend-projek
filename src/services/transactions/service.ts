@@ -1,4 +1,3 @@
-import { randomBytes, randomUUID } from 'node:crypto';
 import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
@@ -6,31 +5,23 @@ import { expireMidtransPayment, getMidtransPayment, type MidtransAccount, type M
 import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
-import type PaymentGateway from '../payment-gateway/model';
 import { findPaymentGatewayByEnvironment } from '../payment-gateway/repository';
 import {
   CASH_VALUE_PARAM,
   getPaymentMethodNames,
   PAYMENT_METHOD_TYPE_PARAM,
-  requireActivePaymentMethod,
-  requireConnectedGateway,
 } from '../payment-methods/service';
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
-import { findActivePromos } from '../promos/repository';
-import { BadRequestError, ConflictError, InternalServerError, NotFoundError } from '../../utils/app-error';
-import { decrypt } from '../../utils/encryption';
-import { getPublicBaseUrl } from '../../utils/public-url';
+import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
-import { wibDate } from '../../utils/time';
 import {
   createTransaction,
   findAllTransactions,
   findPendingTransaction,
   findPendingTransactions,
   findTransactionById,
-  lockProducts,
   lockTransaction,
   markPendingTransaction,
   reduceProductStock,
@@ -40,53 +31,11 @@ import {
   updateTransaction,
 } from './repository';
 import type SalesTransaction from './model';
-import { assertPayableAmount, requestPayment } from './payment';
-import { getPromoPrice, getTotals } from './pricing';
+import { createOnlineSale, prepareSale, requirePaymentAccount, toAccount } from './sale';
 import { assertEnoughCash, parseItems, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
 import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
 
-const LUMA_SOURCE = 'LUMA';
 const NOT_FOUND = 'Transaksi tidak ditemukan';
-
-// untuk QRIS nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
-const createTransactionNo = (): string => {
-  const day = wibDate(new Date()).replace(/-/g, '');
-  return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
-};
-
-/** Harga, promo, dan stok dibaca dari server; dari client hanya produk dan jumlahnya */
-const prepareItems = async (quantities: Map<string, number>, owner_id: string, company_id: string, t: Transaction) => {
-  const ids = [...quantities.keys()];
-  const products = await lockProducts(ids, company_id, t);
-  if (products.length !== ids.length) throw new NotFoundError('Ada produk yang tidak ditemukan di cabang ini');
-
-  const problems = products.flatMap((product) => {
-    if (!product.active) return [`${product.name} sedang tidak aktif`];
-    if (product.stock < quantities.get(product.id)!) return [`Stok ${product.name} tersisa ${product.stock}`];
-    return [];
-  });
-  if (problems.length > 0) throw new ConflictError(`Pembayaran dibatalkan: ${problems.join(', ')}`);
-
-  const promoIds = [...new Set(products.flatMap((product) => product.promo_id ?? []))];
-  const promos = promoIds.length > 0 ? await findActivePromos({ id: promoIds, owner_id, company_id }, t) : [];
-  const promoById = new Map(promos.map((promo) => [promo.id, promo]));
-
-  return products.map((product) => {
-    const normal_price = Number(product.sell_price);
-    const price = getPromoPrice(product, promoById.get(product.promo_id ?? ''));
-    return {
-      product_id: product.id,
-      product_name: product.name,
-      quantity: quantities.get(product.id)!,
-      normal_price,
-      price,
-      cost_price: Number(product.cost_price),
-      promo_id: price < normal_price ? product.promo_id : null,
-    };
-  });
-};
-
-const toAccount = ({ environment, server_key }: PaymentGateway): MidtransAccount => ({ environment, serverKey: decrypt(server_key) });
 
 /** Kunci stok dan koneksi database dilepas di sini, sebelum menunggu Midtrans */
 const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoice, requester: Requester) => {
@@ -95,37 +44,27 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
   return sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
     const { id: company_id, tax_rate } = await resolveBranch(requester, owner_id, input.company_id, t);
-    const paymentMethod = await requireActivePaymentMethod(owner_id, payment.method, t);
-    const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [LUMA_SOURCE], t);
-    if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
-
-    const items = await prepareItems(quantities, owner_id, company_id, t);
-    const totals = getTotals(items, Number(tax_rate));
-    if (totals.total !== input.total) {
-      throw new ConflictError('Harga, promo, atau pajak baru saja berubah. Periksa totalnya lalu coba lagi.');
-    }
-
+    const sale = await prepareSale(
+      { source: 'LUMA', method: payment.method, quantities, total: input.total },
+      { id: company_id, owner_id, tax_rate },
+      t
+    );
+    const { items } = sale;
     const data = {
-      transaction_no: createTransactionNo(),
-      source_id,
-      payment_method_id: paymentMethod.id,
-      ...totals,
+      ...sale.data,
       shift_id: await holdOwnShift(input.shift_id, company_id, requester, t),
-      company_id,
-      owner_id,
       user_id: requester.user_id,
       created_by: requester.email,
       updated_by: requester.email,
     };
     if (payment.method === CASH_VALUE_PARAM) {
       const { cash_received } = payment;
-      assertEnoughCash(cash_received, totals.total);
+      assertEnoughCash(cash_received, data.total);
       const transaction = await createTransaction({ ...data, cash_received, status: 'paid', paid_at: new Date() }, items, t);
       await notifySale(transaction, await reduceProductStock(transaction.id, requester.email, t), t);
       return { transaction: await findTransactionById(transaction.id, t) };
     }
-    assertPayableAmount(payment, totals.total);
-    return { data, items, payment, account: toAccount(await requireConnectedGateway(owner_id, t)) };
+    return { data, items, payment, account: await requirePaymentAccount(payment, data.total, owner_id, t) };
   });
 };
 
@@ -134,22 +73,8 @@ export const createTransactionService = async (input: CreateTransactionInput, re
   const draft = await prepareTransaction(input, parsePayment(input), requester);
   if ('transaction' in draft) return draft;
 
-  const { data, items, payment, account } = draft;
-  const id = randomUUID();
-  const base = getPublicBaseUrl();
-  const { proof, reply } = await requestPayment(payment, {
-    account,
-    transaction_no: data.transaction_no,
-    total: data.total,
-    callbackUrl: base && `${base}/api/transactions/${id}/midtrans-callback`,
-  });
-
-  // disimpan sebelum cara membayarnya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
-  const transaction = await sequelize.transaction(async (t) => {
-    await createTransaction({ ...data, id, status: 'pending', payment_proof: proof, is_test: account.environment === 'sandbox' }, items, t);
-    return findTransactionById(id, t);
-  });
-  return { transaction, ...reply };
+  const { id, reply } = await createOnlineSale(draft);
+  return { transaction: await findTransactionById(id), ...reply };
 };
 
 const EXPIRED_NOTE = 'Tidak dibayar sampai batas waktunya';

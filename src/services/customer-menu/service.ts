@@ -2,17 +2,24 @@ import type { Transaction } from 'sequelize';
 import { NotFoundError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
 import { findCompanyById } from '../company/repository';
+import { getCustomerPaymentMethods } from '../payment-methods/service';
 import { findMenuProducts } from '../products/repository';
 import { findActivePromos } from '../promos/repository';
 import { getPromoPrice } from '../transactions/pricing';
+
+/** Cabang dari QR code yang dipindai pelanggan */
+export const findMenuBranch = async (company_id: string, t: Transaction) => {
+  const branch = isUuid(company_id) ? await findCompanyById(company_id, t) : null;
+  if (!branch?.owner_id) throw new NotFoundError('Menu tidak ditemukan');
+  return { ...branch.get(), owner_id: branch.owner_id };
+};
 
 /**
  * Menu satu cabang untuk pelanggan. Siapa pun yang punya link-nya bisa membukanya, jadi kolomnya dipilih satu per satu:
  * harga modal, jumlah stok, SKU, dan pemilik usaha tidak pernah ikut.
  */
 export const getCustomerMenuService = async (company_id: string, t: Transaction) => {
-  const branch = isUuid(company_id) ? await findCompanyById(company_id, t) : null;
-  if (!branch) throw new NotFoundError('Menu tidak ditemukan');
+  const branch = await findMenuBranch(company_id, t);
 
   const products = await findMenuProducts(company_id, t);
   // harga promonya dihitung seperti di Kasir, supaya pelanggan membayar harga yang ia lihat
@@ -21,6 +28,8 @@ export const getCustomerMenuService = async (company_id: string, t: Transaction)
   const promoById = new Map(promos.map((promo) => [promo.id, promo]));
 
   return {
+    // kosong berarti belum bisa memesan dari HP, hanya melihat menu
+    payment_methods: await getCustomerPaymentMethods(branch.owner_id, t),
     branch: {
       name: branch.company_name,
       address: branch.address,

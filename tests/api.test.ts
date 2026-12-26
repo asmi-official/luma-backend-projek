@@ -1605,6 +1605,79 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     for (const id of [crypto.randomUUID(), 'bukan-uuid']) assert.equal((await buka(id)).status, 404);
   });
 
+  it('pesanan pelanggan dari menu QR: dibayar lewat Midtrans tanpa login, dan invoice-nya bisa dibuka dari link', async () => {
+    const { owner, pusat, produk, metode, stok } = await setupKasir('PesanQR');
+    const nasi = await produk('Nasi', 10000, 5);
+    const publik = async (method: string, path: string, body?: object) => {
+      const res = await fetch(`${URL}/api${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const metodeMenu = async () => (await publik('GET', `/customer-menus/${pusat}`)).body.data.payment_methods;
+    const [tunai, qris, va, ewallet] = [await metode('TUNAI'), await metode('QRIS'), await metode('Virtual Account'), await metode('E-Wallet')];
+    await tunai(true);
+    assert.deepEqual(await metodeMenu(), [], 'tanpa Midtrans pelanggan hanya melihat menu');
+    assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
+    for (const aktif of [qris, va, ewallet]) assert.equal((await aktif(true)).status, 200);
+    assert.deepEqual(await metodeMenu(), ['QRIS', 'E-WALLET', 'VA'], 'tunai lewat Kasir');
+
+    let nomor = 0;
+    const pesan = (isian: object) =>
+      publik('POST', '/customer-orders', {
+        company_id: pusat, customer_name: ' Budi  Santoso ', customer_phone: `+62 812-0000-${String(1000 + nomor++)}`,
+        payment_method: 'QRIS', total: 22000, items: [{ product_id: nasi, quantity: 2 }], ...isian,
+      });
+
+    for (const [isian, status, pola] of [
+      [{ customer_name: ' ' }, 400, /Nama wajib diisi/],
+      [{ customer_phone: '123' }, 400, /Nomor WhatsApp wajib diisi/],
+      [{ payment_method: 'TUNAI' }, 400, /langsung di kasir/],
+      [{ total: 1 }, 409, /baru saja berubah/],
+      [{ items: [{ product_id: nasi, quantity: 6 }], total: 66000 }, 409, /tersisa 5/],
+      [{ company_id: crypto.randomUUID() }, 404, /tidak ditemukan/],
+    ] as [object, number, RegExp][]) {
+      const res = await pesan(isian);
+      assert.equal(res.status, status, JSON.stringify(res.body));
+      assert.match(JSON.stringify(res.body), pola);
+    }
+    assert.equal((await owner('GET', '/transactions')).body.meta.total, 0);
+
+    nomor = 0;
+    const dibuat = await pesan({});
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const order = dibuat.body.data;
+    assert.deepEqual([order.status, order.total, order.customer, order.payment.method, order.payment.qr_url, order.payment.expires_at],
+      ['pending', 22000, { name: 'Budi Santoso', phone: '0812****1000' }, 'QRIS', `http://qr.test/${order.invoice_no}`, '2030-01-01T03:15:00.000Z']);
+
+    // link-nya bisa dibuka lagi dengan cara membayar yang sama, tanpa data internal usaha
+    const buka = async (id: string) => publik('GET', `/customer-orders/${id}`);
+    const { body } = await buka(order.id);
+    assert.deepEqual(body.data, order);
+    for (const rahasia of ['SERVER-KEY', 'cost_price', 'owner_id', '081200001000']) assert.ok(!JSON.stringify(body).includes(rahasia), rahasia);
+
+    qrisOrders.set(order.invoice_no, 'settlement');
+    assert.equal((await publik('POST', `/transactions/${order.id}/midtrans-callback`, {})).status, 200);
+    const lunas = (await buka(order.id)).body.data;
+    assert.deepEqual([lunas.status, lunas.paid_at, lunas.payment.qr_url, await stok(nasi)], ['paid', '2026-12-24T03:15:00.000Z', null, 3]);
+
+    const { data } = (await owner('GET', '/transactions?search=081200001000')).body;
+    assert.deepEqual([data.length, data[0].customer_name, data[0].customer_phone, data[0].source.value_param], [1, 'Budi Santoso', '081200001000', 'QR MENU']);
+
+    const lewatVa = (await pesan({ payment_method: 'VA', bank: 'mandiri' })).body.data.payment;
+    assert.deepEqual([lewatVa.bank, lewatVa.va_number, lewatVa.biller_code], ['mandiri', '778347787706', '70012']);
+    const lewatGopay = (await pesan({ payment_method: 'E-WALLET', ewallet: 'gopay' })).body.data.payment;
+    assert.deepEqual([lewatGopay.pay_url, lewatGopay.qr_url], ['https://gopay.test/bayar', 'https://gopay.test/qr']);
+    // OVO menagih nomor WhatsApp-nya kalau nomor OVO tidak diisi
+    assert.equal((await pesan({ payment_method: 'E-WALLET', ewallet: 'ovo', customer_phone: '081234567890' })).status, 201);
+
+    // transaksi Kasir tidak bisa dibuka lewat link pelanggan
+    const kasirTx = await owner('POST', '/transactions', { payment_method: 'TUNAI', total: 11000, items: [{ product_id: nasi, quantity: 1 }] });
+    assert.equal((await buka(kasirTx.body.data.transaction.id)).status, 404);
+    assert.equal((await buka('bukan-uuid')).status, 404);
+
+    const banjir = await Promise.all(Array.from({ length: 7 }, () => pesan({ customer_phone: '081299999999', total: 1 })));
+    assert.equal(banjir.filter((res) => res.status === 429).length, 2);
+  });
+
   it('notifikasi dari worker: promo berakhir besok, status laporan, tayang, dan pembersihan', async () => {
     const { owner, account, pusat, cabang, role, karyawan, produk } = await setupKasir('NotifWorker');
     const nasi = await produk('Nasi', 10000, 50);
