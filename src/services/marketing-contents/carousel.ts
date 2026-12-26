@@ -18,7 +18,7 @@ const carouselTask = (count: number): string =>
   ].join('\n\n');
 
 const SAME_SET =
-  'After the files above, one more image is attached: image 1 of the same carousel. Use its background color unless the instructions above name another one, and match its background treatment, typography, decorations and margins, but do not copy its text, its layout or its scene.';
+  'The last attached image is image 1 of the same carousel. Match its background color (unless another is named above), typography, decorations and margins, not its text, layout or scene.';
 
 /** Logo asli hanya menutup slide terakhir; slide lain tidak menerima filenya, supaya pembuat gambar tidak menempelkannya */
 const slideContext = (context: GenerationContext, index: number, count: number): GenerationContext =>

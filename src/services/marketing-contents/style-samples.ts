@@ -12,5 +12,5 @@ export const STYLE_SAMPLE_INSTRUCTIONS =
 export const styleSampleNote = (samples: InputImage[], before: number): string | null => {
   if (samples.length === 0) return null;
   const which = samples.length === 1 ? 'one attached image is an earlier post' : `${samples.length} attached images are earlier posts`;
-  return `${before > 0 ? `After the ${before === 1 ? 'first file' : `first ${before} files`}, the next ` : 'The first '}${which} of this brand. Make the new image look like part of the same series: same background treatment, typography, illustration style, decorative shapes and margins. Do not copy their text, numbers, main object or exact layout.`;
+  return `${before > 0 ? `After the ${before === 1 ? 'first file' : `first ${before} files`}, the next ` : 'The first '}${which} of this brand. Same series: match its typography, illustration style, shapes and margins, not its text, main object or layout.`;
 };

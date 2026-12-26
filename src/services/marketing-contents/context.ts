@@ -7,6 +7,7 @@ import type MarketingBriefAsset from '../marketing-brief-assets/model';
 import type MarketingBrief from '../marketing-briefs/model';
 import { readDocumentFile } from '../documents/service';
 import type MarketingContent from './model';
+import { countPostsBefore } from './repository';
 
 // gambar referensi/produk lebih besar dari ini dilewati (dikirim sebagai base64 di body chat, batas middleware 20 MB)
 const MAX_REFERENCE_BYTES = 5 * 1024 * 1024;
@@ -105,7 +106,15 @@ export interface GenerationContext {
   references: InputImage[];
   product: ProductAssets;
   styleSamples: InputImage[];
+  /** giliran warna latar postingan ini, dipakai hanya bila catatan brief meminta warnanya bergantian */
+  turnColor: string | null;
 }
+
+/** Dihitung Luma, bukan dipilih AI: AI tidak tahu warna yang dipakai postingan sebelumnya */
+const turnColorOf = async (content: MarketingContent): Promise<string | null> => {
+  const colors = content.brand_colors;
+  return colors.length > 1 ? colors[(await countPostsBefore(content)) % colors.length]! : null;
+};
 
 export const loadContext = async (content: MarketingContent, brief: MarketingBrief): Promise<GenerationContext> => {
   const assets = (await findAssetsByBriefId(brief.id)).filter((asset) => asset.is_active);
@@ -118,6 +127,7 @@ export const loadContext = async (content: MarketingContent, brief: MarketingBri
     references: referenceImages((content.get('references') as ContentReference[] | undefined) ?? []),
     product: productAssets(assets),
     styleSamples: styleSamples(assets),
+    turnColor: await turnColorOf(content),
   };
 };
 

@@ -47,6 +47,7 @@ const promptOf = (context: GenerationContext, detail: BriefDetail): string => {
     detail.target_audience && `Sasaran: ${detail.target_audience}`,
     `Warna brand: ${detail.brand_colors.join(', ')}`,
     detail.notes && `Aturan yang wajib diikuti:\n${detail.notes}`,
+    detail.notes && context.turnColor && `Bila aturan di atas meminta warna latar bergantian antar postingan, giliran postingan ini: ${context.turnColor}`,
     detail.moments.length > 0 && !content.prompt && `Momen terdekat: ${detail.moments.join(', ')}`,
     detail.recent_topics.length > 0 && !content.prompt && `Topik yang sudah dipakai, jangan diulang:\n${detail.recent_topics.map((topic) => `- ${topic}`).join('\n')}`,
     'Tiru gaya gambar contoh yang saya lampirkan, dan pakai logo aslinya. Jangan mengarang harga, diskon, atau promo.',
