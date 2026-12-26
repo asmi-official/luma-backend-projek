@@ -33,7 +33,7 @@ const topicGroup = (content: MarketingContent): string => {
   return `${content.schedule_id} ${content.scheduled_at.getTime() - (isFollowUp ? STORY_DELAY_MS : 0)}`;
 };
 
-const describeContent = ({ content, platform, format, category }: GenerationContext, group: number) => ({
+const describeContent = ({ content, platform, format, category, turnColor }: GenerationContext, group: number) => ({
   content_id: content.id,
   topic_group: group,
   platform,
@@ -42,6 +42,7 @@ const describeContent = ({ content, platform, format, category }: GenerationCont
   size: format,
   category: category && { name: category.value_param, direction: category.description },
   topic: content.prompt || null,
+  background_turn: turnColor,
   publish_at: wibTime(content.scheduled_at),
   needs_caption: content.media_type !== 'story',
 });

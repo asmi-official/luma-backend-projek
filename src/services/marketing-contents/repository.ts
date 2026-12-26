@@ -227,6 +227,24 @@ export const releaseOverdueManual = () =>
        AND scheduled_at < now() + interval '1 hour' AND updated_at < now() - interval '45 minutes'`
   );
 
+/**
+ * Urutan postingan ini di antara semua postingan brief yang sama (0 = pertama). Platform lain dan Story-nya dihitung
+ * satu postingan: jadwal dikenali dari tanggal tayangnya, yang dibuat langsung dari waktu dibuatnya.
+ */
+export const countPostsBefore = async (content: MarketingContent): Promise<number> => {
+  const [row] = await sequelize.query<{ total: number }>(
+    `WITH rows AS (
+       SELECT id, COALESCE(scheduled_at, created_at) AS at,
+              COALESCE(schedule_id::text || (scheduled_at AT TIME ZONE 'Asia/Jakarta')::date, date_trunc('second', created_at)::text) AS post
+         FROM marketing_contents WHERE brief_id = :brief_id AND deleted_at IS NULL
+     ), posts AS (SELECT post, MIN(at) AS at FROM rows GROUP BY post)
+     SELECT COUNT(*)::int AS total FROM posts, posts own
+      WHERE own.post = (SELECT post FROM rows WHERE id = :id) AND (posts.at, posts.post) < (own.at, own.post)`,
+    { replacements: { id: content.id, brief_id: content.brief_id }, type: QueryTypes.SELECT }
+  );
+  return row?.total ?? 0;
+};
+
 /** Konten usaha ini yang menunggu gambar dari AI milik Owner */
 export const findContentsForMakers = (owner_id: string, limit: number) =>
   MarketingContent.findAll({

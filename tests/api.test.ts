@@ -2075,6 +2075,19 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.ok(urutan.every((ids) => ids.length === 1));
     assert.ok(urutan.every((ids, i) => i === 0 || ids[0] !== urutan[i - 1]![0]));
 
+    // giliran warna latar: sama untuk semua konten sehari (platform lain dan Story), berurutan antar hari
+    await runServices(
+      `const { countPostsBefore } = require('./dist/services/marketing-contents/repository');
+       const Content = require('./dist/services/marketing-contents/model').default;
+       const giliran = {};
+       for (const row of await Content.findAll({ where: { schedule_id: '${jadwal.id}' }, order: [['scheduled_at', 'ASC']] })) {
+         const hari = new Date(row.scheduled_at).toISOString().slice(0, 10);
+         (giliran[hari] ??= new Set()).add(await countPostsBefore(row));
+       }
+       const hasil = JSON.stringify(Object.values(giliran).map((urutan) => [...urutan]));
+       if (hasil !== JSON.stringify(Object.keys(giliran).map((_, i) => [i]))) throw new Error('giliran salah: ' + hasil);`
+    );
+
     // stok yang sudah jadi diganti bila jenisnya diubah; yang gagal dicoba lagi setelah sejam
     await query("UPDATE marketing_contents SET status = 'draft' WHERE schedule_id = :id", { id: jadwal.id });
     assert.equal((await owner('PUT', `/marketing-schedules/${jadwal.id}`, { ...isi, media_type: 'image', with_story: false })).status, 200);
@@ -2181,7 +2194,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Platform Manual');
     for (const format of ['1080x1080', '1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
     const akun = (await owner('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
-    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Kopi', brand_colors: ['#4e5bd6'], hashtags: ['#kopi'], notes: 'Bahasa santai' })).body.data;
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Kopi', brand_colors: ['#4e5bd6', '#061530'], hashtags: ['#kopi'], notes: 'Bahasa santai' })).body.data;
     const buat = async (body: object) => {
       const res = await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, ...body });
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -2192,7 +2205,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, media_type: 'video' })).status, 400);
 
     const { prompt } = (await owner('GET', `/marketing-contents/${slide.id}/brief`)).body.data;
-    for (const isi of [/3 gambar slide/, /Bahasa santai/, /#4e5bd6/, /#kopi/, /Topik: pilih sendiri/]) assert.match(prompt, isi);
+    for (const isi of [/3 gambar slide/, /Bahasa santai/, /#4e5bd6/, /#kopi/, /giliran postingan ini: #4e5bd6/, /Topik: pilih sendiri/]) assert.match(prompt, isi);
 
     const gambar = await sharp({ create: { width: 900, height: 1200, channels: 3, background: '#4752e3' } }).png().toBuffer();
     const unggah = async (id: string, jumlah: number, caption: string) => {

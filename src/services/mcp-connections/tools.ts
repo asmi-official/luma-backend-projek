@@ -203,7 +203,7 @@ const TOOLS: LumaTool[] = [
       'past results, and pictures of the brand style and logo. Call it when Luma starts you, or when the user says "/agent-luma-konten". Then make every ' +
       'item: contents with the same topic_group share one topic; when topic is null, choose a new one that fits the category and publish date and is not in ' +
       'recent_topics. Follow the notes exactly and never invent prices, discounts or claims. Match the style pictures: same background treatment, typography, ' +
-      'illustrated objects and margins. Unless the notes say otherwise, all images of one carousel share one background color; vary it between posts. Check with luma_preview_images, then send each item with luma_submit_content.',
+      'illustrated objects and margins. Unless the notes say otherwise, all images of one carousel share one background color; when the notes ask posts to alternate background colors, use background_turn. Check with luma_preview_images, then send each item with luma_submit_content.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     isOpen: canWriteMarketing,

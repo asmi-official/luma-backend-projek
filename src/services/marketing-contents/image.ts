@@ -65,7 +65,7 @@ const singleImageTask =
   'Respond with JSON only, no other text: {"style_notes": "<the reference editing style in 3-6 short bullet sentences, without colors; null if no references>", "image_prompt": "<one detailed English prompt for the image generator that recreates that editing style with the brand palette (colors named in words such as deep red, never as hex codes, which the generator would print), the product, and the requested message>"}';
 
 const imageInstructions = (context: GenerationContext, task: string): string => {
-  const { content, brief, format, platform, references, product, styleSamples } = context;
+  const { content, brief, format, platform, references, product, styleSamples, turnColor } = context;
   const palette = content.brand_colors.join(', ');
   const hasProduct = product.photos.length > 0;
   return [
@@ -92,6 +92,7 @@ const imageInstructions = (context: GenerationContext, task: string): string => 
     brief.target_audience && `Target audience (let it guide the mood and the setting, never write it in the image): ${brief.target_audience}`,
     brief.notes &&
       `Brand notes for the AI. These are RULES to follow, not text to print: never copy their wording into the image. Something that must be mentioned becomes natural customer-facing copy (a note "wajib menyebut halal" becomes "Halal", never "Wajib halal"): ${brief.notes}`,
+    turnColor && `BACKGROUND TURN: only when the brand notes ask for background colors to alternate between posts, the background of this whole post is ${turnColor}.`,
     `Request from the business: ${content.prompt}`,
     evaluationNote(context),
     task,
