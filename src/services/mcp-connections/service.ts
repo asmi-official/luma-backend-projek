@@ -41,8 +41,9 @@ export const ownerOf = (requester: JwtPayload): string => {
 };
 
 const toView = (connection: McpConnection): McpConnectionView => {
-  const { id, name, type, key_prefix, last_used_at, created_at } = connection;
-  return { id, name, type, key_prefix, modules: mcpAccessOf(connection).modules, last_used_at, created_at };
+  const { id, name, type, key_prefix, callback_id, callback_error, last_used_at, created_at } = connection;
+  const { modules } = mcpAccessOf(connection);
+  return { id, name, type, key_prefix, modules, has_callback: callback_id !== null, callback_error, last_used_at, created_at };
 };
 
 /** Tidak dipilih = AI hanya bisa membaca */
@@ -114,5 +115,5 @@ export const authenticateMcpCaller = async (credential: string | undefined): Pro
   if (user?.role !== OWNER_ROLE) return null;
 
   await touchConnection(connection);
-  return { connectionId: connection.id, access: mcpAccessOf(connection), ownerId: connection.owner_id, email: user.email };
+  return { connectionId: connection.id, name: connection.name, access: mcpAccessOf(connection), ownerId: connection.owner_id, email: user.email };
 };

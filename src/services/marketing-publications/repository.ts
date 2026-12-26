@@ -24,7 +24,7 @@ const includeDetail = [
   {
     model: MarketingContent,
     as: 'content',
-    attributes: ['id', 'brief_id', 'status', 'prompt', 'media_type', 'slides', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id'],
+    attributes: ['id', 'brief_id', 'status', 'prompt', 'media_type', 'slides', 'duration_sec', 'result_url', 'thumbnail_url', 'caption', 'error', 'platform_id', 'category_id', 'is_manual'],
     required: false,
     paranoid: false,
   },
@@ -94,7 +94,8 @@ export const countActivePublicationsForContent = async (content_id: string, t?: 
 /**
  * Ambil satu tayang yang sudah jatuh tempo dan tandai "publishing" dalam satu perintah. SKIP LOCKED: bila
  * ada beberapa instance server, tayang yang sama tidak diposting dua kali. Tayang yang kontennya masih dibuat AI
- * ditunggu (mis. Buat Konten "segera setelah jadi"), paling lama 1 jam setelah jam tayang.
+ * ditunggu (mis. Buat Konten "segera setelah jadi"), paling lama 1 jam setelah jam tayang; yang gambarnya diunggah
+ * sendiri ditunggu sampai diunggah.
  */
 export const claimDuePublication = async (): Promise<string | null> => {
   const rows = await sequelize.query<{ id: string }>(
@@ -103,7 +104,7 @@ export const claimDuePublication = async (): Promise<string | null> => {
        SELECT p.id FROM marketing_publications p
        LEFT JOIN marketing_contents c ON c.id = p.content_id
        WHERE p.status = 'pending' AND p.scheduled_at <= now() AND p.deleted_at IS NULL
-         AND (c.status IS NULL OR c.status NOT IN ('queued', 'generating') OR p.scheduled_at < now() - interval '1 hour')
+         AND (c.status IS NULL OR c.status NOT IN ('queued', 'generating') OR (p.scheduled_at < now() - interval '1 hour' AND NOT c.is_manual))
        ORDER BY p.scheduled_at
        LIMIT 1
        FOR UPDATE OF p SKIP LOCKED
@@ -122,6 +123,10 @@ export const failStalePublishing = async (updatedBefore: Date, error: string) =>
   );
   return rows;
 };
+
+/** Konten "segera setelah jadi" baru selesai sekarang: jam tayangnya bukan lagi saat kontennya diminta */
+export const publishFromNow = (content_id: string, t: Transaction) =>
+  MarketingPublication.update({ scheduled_at: new Date() }, { where: { content_id, status: 'pending', scheduled_at: { [Op.lt]: new Date() } }, transaction: t });
 
 /**
  * Konten perlu disetujui bila salah satu tayangnya ke akun yang tidak diposting otomatis (cara tayang manual,

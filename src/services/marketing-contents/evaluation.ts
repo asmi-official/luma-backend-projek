@@ -87,6 +87,9 @@ export const comparePosts = (posts: MeasuredPost[]): string | null => {
   ].join('\n\n');
 };
 
+/** Perbandingan hasil postingan sebelumnya, apa adanya */
+export const postComparison = async (context: GenerationContext): Promise<string | null> => comparePosts(await findMeasuredPosts(context));
+
 const evaluationInstructions = (platform: string, comparison: string): string =>
   [
     `Kamu analis media sosial. Bandingkan hasil postingan ${platform} usaha ini, lalu tulis tepat 3 pelajaran untuk konten berikutnya: apa yang diteruskan, apa yang diubah, dan apa yang dicoba.`,
@@ -99,7 +102,7 @@ export const ensureEvaluation = async (auth: MiddlewareAuth, context: Generation
   const { content, platform } = context;
   if (content.evaluation) return;
   try {
-    const comparison = comparePosts(await findMeasuredPosts(context));
+    const comparison = await postComparison(context);
     if (!comparison) return;
     const answer = await chatCompletion(
       auth,

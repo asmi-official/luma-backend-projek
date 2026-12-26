@@ -1,4 +1,4 @@
-import { Op, type Order } from 'sequelize';
+import { Op, type Order, type Transaction } from 'sequelize';
 import type { ApiKeyAccess } from '../api-keys/types';
 import McpConnection, { McpConnectionCreationAttributes, McpConnectionType } from './model';
 
@@ -23,8 +23,24 @@ export const findConnectionByKeyHash = (secret_hash: string, type: 'key' | 'api'
 export const findLoginConnection = (id: string) =>
   McpConnection.findOne({ where: { type: 'login', id, ...notExpired() } });
 
-export const findMcpConnectionById = (id: string) =>
-  McpConnection.findOne({ where: { type: MCP_TYPES, id, ...notExpired() } });
+export const findMcpConnectionById = (id: string, t?: Transaction) =>
+  McpConnection.findOne({ where: { type: MCP_TYPES, id, ...notExpired() }, transaction: t });
+
+export const findMcpConnectionWithToken = (id: string) =>
+  McpConnection.scope('withCallbackToken').findOne({ where: { type: MCP_TYPES, id, ...notExpired() } });
+
+export const updateCallback = async (
+  id: string,
+  owner_id: string,
+  data: Pick<McpConnectionCreationAttributes, 'callback_id' | 'callback_token' | 'callback_error'>,
+  updated_by: string
+): Promise<boolean> => {
+  const [count] = await McpConnection.update({ ...data, updated_by }, { where: { id, owner_id, type: MCP_TYPES } });
+  return count === 1;
+};
+
+export const setCallbackError = (id: string, callback_error: string | null) =>
+  McpConnection.update({ callback_error }, { where: { id } });
 
 export const createConnection = (data: McpConnectionCreationAttributes) => McpConnection.create(data);
 

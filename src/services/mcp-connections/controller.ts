@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { sendCreated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
+import { updateCallbackService } from './callback';
 import { decideAuthorizationService, getAuthorizationService } from './oauth';
 import { createMcpKeyService, deleteMcpConnectionService, getMcpConnectionsService, updateMcpAccessService } from './service';
 
@@ -25,6 +26,15 @@ export const updateMcpAccess = async (req: Request, res: Response): Promise<void
   try {
     await updateMcpAccessService(req.params.id as string, req.body ?? {}, req.user!);
     sendSuccess(res, null, 'Izin AI berhasil disimpan');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const updateMcpCallback = async (req: Request, res: Response): Promise<void> => {
+  try {
+    await updateCallbackService(req.params.id as string, req.body ?? {}, req.user!);
+    sendSuccess(res, null, 'Panggilan AI berhasil disimpan');
   } catch (err) {
     handleError(err, res);
   }

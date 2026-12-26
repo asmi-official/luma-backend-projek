@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'http';
 import { forwardToLumaMcp, type LumaMcpReply } from '../../clients/luma-mcp';
+import { CONTENT_COMMAND, getLumaPrompt, listLumaPrompts } from './prompts';
 import { isLumaTool, listLumaTools, runLumaTool } from './tools';
 import type { McpCaller } from './types';
 
@@ -11,13 +12,16 @@ interface McpMessage {
 }
 
 interface McpAnswer {
-  result?: { tools?: unknown[]; instructions?: string };
+  result?: { tools?: unknown[]; instructions?: string; capabilities?: object };
 }
+
+const INVALID_PARAMS = -32602;
 
 const INSTRUCTIONS =
   '\n\nLuma API tools: luma_api_endpoints shows what this connection may read and change; luma_api_write appears only when the Owner allowed ' +
   'changes in Luma. Never claim something was changed or posted unless the tool confirmed it. For social media content you can design the images ' +
-  'yourself as SVG (luma_preview_images, then luma_post_images) instead of using the image AI connected to Luma.';
+  'yourself as SVG (luma_preview_images, then luma_post_images) instead of using the image AI connected to Luma. When the user sends ' +
+  `${CONTENT_COMMAND}, start with luma_content_requests.`;
 
 const jsonReply = (body: unknown): LumaMcpReply => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
@@ -40,12 +44,27 @@ const withLumaTools = (reply: LumaMcpReply, message: McpMessage, caller: McpCall
   const answer = readAnswer(reply);
   if (!answer?.result) return reply;
   if (message.method === 'initialize') {
-    return jsonReply({ ...answer, result: { ...answer.result, instructions: `${answer.result.instructions ?? ''}${INSTRUCTIONS}` } });
+    const { capabilities, instructions = '' } = answer.result;
+    return jsonReply({
+      ...answer,
+      result: { ...answer.result, capabilities: { ...capabilities, prompts: {} }, instructions: `${instructions}${INSTRUCTIONS}` },
+    });
   }
   return jsonReply({ ...answer, result: { ...answer.result, tools: [...(answer.result.tools ?? []), ...listLumaTools(caller)] } });
 };
 
-/** Tool milik backend dijawab di sini, sisanya diteruskan ke luma-mcp */
+// luma-mcp tidak punya perintah sendiri, jadi daftarnya cukup dari sini
+const answerPrompt = (message: McpMessage, caller: McpCaller): LumaMcpReply => {
+  const reply = { jsonrpc: '2.0', id: message.id ?? null };
+  if (message.method === 'prompts/list') return jsonReply({ ...reply, result: { prompts: listLumaPrompts(caller) } });
+  try {
+    return jsonReply({ ...reply, result: getLumaPrompt(message.params?.name, caller) });
+  } catch (err) {
+    return jsonReply({ ...reply, error: { code: INVALID_PARAMS, message: (err as Error).message } });
+  }
+};
+
+/** Tool dan perintah milik backend dijawab di sini, sisanya diteruskan ke luma-mcp */
 export const answerMcpMessage = async (body: unknown, headers: IncomingHttpHeaders, caller: McpCaller): Promise<LumaMcpReply> => {
   const message = (body ?? {}) as McpMessage;
   if (message.method === 'tools/call' && isLumaTool(message.params?.name)) {
@@ -53,6 +72,7 @@ export const answerMcpMessage = async (body: unknown, headers: IncomingHttpHeade
     const result = await runLumaTool(message.params!.name as string, args, caller);
     return jsonReply({ jsonrpc: '2.0', id: message.id ?? null, result });
   }
+  if (message.method === 'prompts/list' || message.method === 'prompts/get') return answerPrompt(message, caller);
   const reply = await forwardToLumaMcp(body, headers, caller);
   const isFirstToolPage = message.method === 'tools/list' && !message.params?.cursor;
   return message.method === 'initialize' || isFirstToolPage ? withLumaTools(reply, message, caller) : reply;

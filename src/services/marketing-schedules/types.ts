@@ -21,6 +21,8 @@ export interface ScheduleInput {
   prepare_weekly?: boolean; // siapkan konten seminggu tiap Sabtu (bawaan false)
   with_story?: boolean; // Story bertopik sama 30 menit setelah postingan (bawaan false)
   facebook_single_image?: boolean; // carousel: Facebook cukup satu gambar (bawaan false)
+  mcp_connection_id?: string | null; // AI pembuat gambarnya lewat Luma MCP; kosong = AI Luma
+  is_manual?: boolean; // gambarnya diunggah sendiri (bawaan false)
   repeat_type?: string;
   days_of_week?: unknown;
   publish_times?: unknown;

@@ -19,6 +19,7 @@ import { assertAccountsAccept } from '../marketing-contents/targets';
 import { deleteUnusedQueuedContents } from '../marketing-contents/repository';
 import { removeUpcomingPublications } from '../marketing-publications/repository';
 import { resolvePostingAccounts } from '../marketing-publications/service';
+import { resolveContentMaker } from '../mcp-connections/callback';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { NotFoundError, invalid } from '../../utils/app-error';
 import type { Requester, ScheduleInput } from './types';
@@ -88,6 +89,7 @@ const parseSchedule = async (input: ScheduleInput, requester: Requester, t: Tran
     theme: theme || null,
     ...media,
     ...parseWeeklyOptions(input, { repeat_type, media_type: media.media_type, publish_times }),
+    ...(await resolveContentMaker(input, owner_id, media.media_type, t)),
     repeat_type,
     days_of_week: repeat_type === 'weekly' ? parseDays(input.days_of_week) : [],
     publish_times,

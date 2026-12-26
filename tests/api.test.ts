@@ -35,6 +35,9 @@ const isChatAI = (chat: any) => /^Kamu Chat AI/.test(chat.messages[0].content);
 const isSummary = (chat: any) => /^Tulis ringkasan obrolan/.test(chat.messages[0].content);
 // Program Pemasaran: rancangan gambar & pemeriksaannya dijawab JSON, dan satu rancangan bisa dibuat gagal sekali
 const imageRequests: any[] = [];
+// konten dari tes lain bisa ikut dibuat di antrean yang sama: tes slide dikenali dari warna brand-nya
+const SLIDE_COLOR = '#4e5bd7';
+const isSlideTest = ({ prompt }: any) => String(prompt).startsWith('Rancangan ') && String(prompt).includes(SLIDE_COLOR);
 let failImagePrompt: string | null = null;
 const marketingAnswer = (chat: any): string | null => {
   const system = String(chat.messages[0].content);
@@ -77,7 +80,7 @@ const fakeMiddleware = http.createServer(async (req, res) => {
   }
   if (req.url?.startsWith('/v1/images/')) {
     imageRequests.push({ url: req.url, ...body });
-    if (failImagePrompt && String(body.prompt).startsWith(failImagePrompt)) {
+    if (failImagePrompt && isSlideTest(body) && String(body.prompt).startsWith(failImagePrompt)) {
       failImagePrompt = null;
       return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'kuota gambar habis' } }));
     }
@@ -233,7 +236,19 @@ const fakeMeta = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply));
 });
 
+// pengganti API Claude: mencatat panggilan ke tugas terjadwal milik Owner
+const CLAUDE_PORT = 4993;
+let claudeStatus = 200;
+const claudeCalls: { url: string; authorization: string | undefined; text: string }[] = [];
+const fakeClaude = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  claudeCalls.push({ url: req.url ?? '', authorization: req.headers.authorization, text: JSON.parse(Buffer.concat(chunks).toString()).text });
+  res.writeHead(claudeStatus, { 'Content-Type': 'application/json' }).end('{"type":"routine_fire"}');
+});
+
 const aiEnv = {
+  CLAUDE_API_URL: `http://127.0.0.1:${CLAUDE_PORT}`,
   META_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
   INSTAGRAM_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
   META_GRAPH_VERSION: 'v1',
@@ -299,6 +314,24 @@ const openDatabase = () => {
   return new Sequelize(DB_NAME!, DB_USER!, DB_PASSWORD, { host: DB_HOST, port: Number(DB_PORT), dialect: 'postgres', logging: false });
 };
 
+const query = async (sql: string, replacements: Record<string, unknown>) => {
+  const db = openDatabase();
+  try {
+    return await db.query(sql, { replacements });
+  } finally {
+    await db.close();
+  }
+};
+
+/** Menjalankan service hasil build di proses terpisah, seperti worker di server */
+const runServices = async (code: string): Promise<void> => {
+  const script = `(async () => { await require('./dist/databases').connectDB(); ${code} process.exit(0); })().catch((err) => { console.error(err); process.exit(1); })`;
+  await promisify(execFile)(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false' },
+  });
+};
+
 /** Data master bersama (menu, metode bayar, platform), yang di aplikasi diisi lewat migration atau database */
 const createMaster = async (type_param: string, value_param: string, header_id: string | null = null): Promise<string> => {
   const db = openDatabase();
@@ -317,6 +350,7 @@ before(async () => {
   fakeMiddleware.listen(AI_PORT, '127.0.0.1');
   fakeMidtrans.listen(MIDTRANS_PORT, '127.0.0.1');
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
+  fakeClaude.listen(CLAUDE_PORT, '127.0.0.1');
   fakeMeta.listen(META_PORT, '127.0.0.1');
   fakeSmtp.listen(SMTP_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
@@ -339,6 +373,7 @@ after(() => {
   fakeMiddleware.close();
   fakeMidtrans.close();
   fakeLumaMcp.close();
+  fakeClaude.close();
   fakeMeta.close();
   fakeSmtp.close();
 });
@@ -691,23 +726,6 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     return { status: res.status, body: { ...res.body, data: kabar.details?.results }, kabar };
   };
 
-  const query = async (sql: string, replacements: Record<string, unknown>) => {
-    const db = openDatabase();
-    try {
-      return await db.query(sql, { replacements });
-    } finally {
-      await db.close();
-    }
-  };
-
-  /** Menjalankan service hasil build di proses terpisah, seperti worker di server */
-  const runServices = async (code: string): Promise<void> => {
-    const script = `(async () => { await require('./dist/databases').connectDB(); ${code} process.exit(0); })().catch((err) => { console.error(err); process.exit(1); })`;
-    await promisify(execFile)(process.execPath, ['-e', script], {
-      cwd: path.join(__dirname, '..'),
-      env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false' },
-    });
-  };
 
   // usaha dengan Kasir yang siap dipakai: Tunai aktif dan satu produk
   const setupKasir = async (name: string) => {
@@ -2151,6 +2169,48 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await created('/marketing-briefs', { brand_name: 'Staf' }, staf.call)).company_id, b);
   });
 
+  it('konten manual: brief disalin, gambar diunggah kembali, dan diambil alih AI Luma bila terlambat', async () => {
+    const { owner, token } = await setup('Manual');
+    const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Platform Manual');
+    for (const format of ['1080x1080', '1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Kopi', brand_colors: ['#4e5bd6'], hashtags: ['#kopi'], notes: 'Bahasa santai' })).body.data;
+    const buat = async (body: object) => {
+      const res = await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, ...body });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data[0];
+    };
+    const kerja = () => runServices("await require('./dist/worker/marketing-contents/maker-worker').marketingContentMakerWorker.run();");
+    const slide = await buat({ media_type: 'carousel', slide_count: 3 });
+    assert.equal((await owner('POST', '/marketing-contents/generate', { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi M', is_manual: true, media_type: 'video' })).status, 400);
+
+    const { prompt } = (await owner('GET', `/marketing-contents/${slide.id}/brief`)).body.data;
+    for (const isi of [/3 gambar slide/, /Bahasa santai/, /#4e5bd6/, /#kopi/, /Topik: pilih sendiri/]) assert.match(prompt, isi);
+
+    const gambar = await sharp({ create: { width: 900, height: 1200, channels: 3, background: '#4752e3' } }).png().toBuffer();
+    const unggah = async (id: string, jumlah: number, caption: string) => {
+      const form = new FormData();
+      form.append('caption', caption);
+      for (let index = 0; index < jumlah; index += 1) form.append('images', new Blob([new Uint8Array(gambar)], { type: 'image/png' }), `${index}.png`);
+      const res = await fetch(`${URL}/api/marketing-contents/${id}/result`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    assert.equal((await unggah(slide.id, 2, 'Halo')).status, 400);
+    assert.equal((await unggah(slide.id, 3, '')).status, 400);
+    const jadi = await unggah(slide.id, 3, 'Halo');
+    assert.equal(jadi.status, 200, JSON.stringify(jadi.body));
+    assert.deepEqual([jadi.body.data.status, jadi.body.data.slides.length, jadi.body.data.caption], ['draft', 3, 'Halo']);
+    assert.equal((await unggah(slide.id, 3, 'Lagi')).status, 409);
+
+    // AI Luma mengambil alih menjelang tayang; yang "segera setelah jadi" tetap menunggu
+    const segera = await buat({});
+    const dekat = await buat({ publish_at: new Date(Date.now() + 30 * 60e3).toISOString() });
+    await query("UPDATE marketing_contents SET updated_at = now() - interval '2 hours' WHERE id IN (:ids)", { ids: [segera.id, dekat.id] });
+    await kerja();
+    const manual = async (id: string) => (await owner('GET', `/marketing-contents/${id}`)).body.data.is_manual;
+    assert.deepEqual([await manual(segera.id), await manual(dekat.id)], [true, false]);
+  });
+
   it('gambar sendiri diunggah sebagai slide atau Story, tanpa brief dan tanpa AI', async () => {
     const { owner, pusat, token } = await setup('Unggah');
     const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Unggah');
@@ -2239,7 +2299,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   it('slide buatan AI yang berhenti di tengah dilanjutkan tanpa mengulang slide yang sudah jadi', async () => {
     const { owner } = await setup('SlideAI');
     const platform = await createMaster('SOCIAL_PLATFORMS', 'Platform Slide');
-    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'] })).body.data;
+    const brief = (await owner('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: [SLIDE_COLOR] })).body.data;
     const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: platform, publish_mode: 'manual', account_name: 'Toko' })).body.data;
     const input = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Tips', prompt: 'Tips kasir', media_type: 'carousel' };
     assert.equal((await owner('POST', '/marketing-contents/generate', { ...input, slide_count: 9 })).status, 400);
@@ -2267,8 +2327,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(jadi.slides[0].url, gagal.slides[0].url);
     assert.ok(jadi.slides.every((row: any) => row.url) && jadi.result_url && jadi.caption);
     // slide berikutnya dibuat dengan melihat slide pertama, supaya tampilannya satu set
-    // konten dari tes lain bisa ikut dibuat di antrean yang sama
-    const slideRequests = imageRequests.filter(({ prompt }) => String(prompt).startsWith('Rancangan '));
+    const slideRequests = imageRequests.filter(isSlideTest);
     // slide 3 datang kotak, jadi dibuat ulang tanpa gambar contoh
     assert.deepEqual(
       slideRequests.map(({ url }) => url),
@@ -2925,6 +2984,98 @@ describe('Luma MCP', () => {
       assert.equal(hasil.isError, false, JSON.stringify(hasil.data));
       const [konten] = hasil.data.data;
       assert.deepEqual([konten.media_type, konten.slides.length, konten.caption, konten.created_by], ['carousel', 2, 'Halo', 'AI: Claude']);
+    });
+
+    it('membuat konten yang diminta Luma: dipanggil, mengirim hasil, dan diambil alih bila gagal', async () => {
+      const call = api((await register('McpPembuat')).token);
+      const { id, key } = (await call('POST', '/mcp-connections', { name: 'Claude' })).body.data;
+      const callback = { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_01Tes/fire', token: 'token-rahasia' };
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, { ...callback, url: 'https://jahat.test/trig_01Tes/fire' })).status, 400);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, callback)).status, 200);
+      assert.deepEqual((await call('GET', '/marketing-contents/makers')).body.data, []);
+      await call('PUT', `/mcp-connections/${id}/access`, { modules: { marketing: 'write' } });
+      assert.deepEqual((await call('GET', '/marketing-contents/makers')).body.data, [{ id, name: 'Claude', has_callback: true }]);
+      const list = await call('GET', '/mcp-connections');
+      assert.equal(list.body.data.connections[0].has_callback, true);
+      assert.ok(!JSON.stringify(list.body).includes('callback_token'));
+
+      for (const format of ['1080x1350', '1080x1920']) await createMaster('CONTENT_FORMATS', format);
+      const brief = (await call('POST', '/marketing-briefs', { brand_name: 'Luma', brand_colors: ['#4e5bd6'], notes: 'Bahasa santai' })).body.data;
+      const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Instagram');
+      const akun = (await call('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+      const isi = { brief_id: brief.id, account_ids: [akun.id], category_name: 'Edukasi P', mcp_connection_id: id, publish_at: new Date(Date.now() + 864e5).toISOString() };
+      const buat = async (body: object) => {
+        const res = await call('POST', '/marketing-contents/generate', { ...isi, ...body });
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+        return res.body.data[0];
+      };
+      const konten = async (contentId: string) => (await call('GET', `/marketing-contents/${contentId}`)).body.data;
+      const kerja = async () => {
+        await query("UPDATE marketing_contents SET updated_at = now() - interval '1 minute' WHERE status = 'queued' AND mcp_connection_id = :id", { id });
+        await runServices("await require('./dist/worker/marketing-contents/maker-worker').marketingContentMakerWorker.run();");
+      };
+      assert.equal((await call('POST', '/marketing-contents/generate', { ...isi, media_type: 'video' })).status, 400);
+
+      const slide = await buat({ media_type: 'carousel', slide_count: 3 });
+      const cerita = await buat({ media_type: 'story', prompt: 'Buka lebih pagi' });
+      assert.deepEqual([slide.status, slide.maker.name], ['queued', 'Claude']);
+      await kerja();
+      const calls = () => claudeCalls.filter(({ url }) => url === '/v1/claude_code/routines/trig_01Tes/fire');
+      assert.equal(calls().length, 1, JSON.stringify(calls()));
+      assert.equal(calls()[0]!.authorization, 'Bearer token-rahasia');
+      assert.match(calls()[0]!.text, /2 konten/);
+      await kerja();
+      assert.equal(calls().length, 1, JSON.stringify(calls()));
+
+      const [permintaan] = (await tool(key, 'luma_content_requests')).data;
+      assert.deepEqual([permintaan.brief.brand_name, permintaan.brief.notes], ['Luma', 'Bahasa santai']);
+      assert.deepEqual(permintaan.contents.map((row: any) => [row.media_type, row.images, row.topic]).sort(), [['carousel', 3, null], ['story', 1, 'Buka lebih pagi']]);
+
+      const kirim = (args: object) => tool(key, 'luma_submit_content', { content_id: slide.id, svgs: [SVG, SVG, SVG], caption: 'Halo #luma', topic: 'Catat stok', ...args });
+      assert.match(JSON.stringify((await kirim({ svgs: [SVG] })).data), /butuh 3 gambar/);
+      assert.match(JSON.stringify((await kirim({ caption: '' })).data), /Caption wajib/);
+      assert.match(JSON.stringify((await kirim({ topic: '' })).data), /topik/);
+      const lain = (await api((await register('McpPembuatLain')).token)('POST', '/mcp-connections', { name: 'X', modules: { marketing: 'write' } })).body.data;
+      assert.equal((await tool(lain.key, 'luma_submit_content', { content_id: slide.id, svgs: [SVG, SVG, SVG], caption: 'x', topic: 'x' })).isError, true);
+      assert.equal((await kirim({})).isError, false);
+      assert.equal((await kirim({})).isError, true);
+      const jadi = await konten(slide.id);
+      assert.deepEqual([jadi.status, jadi.slides.length, jadi.caption, jadi.prompt, jadi.image_model], ['draft', 3, 'Halo #luma', 'Catat stok', 'AI: Claude']);
+      assert.ok(jadi.result_url && jadi.slides.every((row: any) => row.url));
+
+      // dipanggil tetapi diam: AI Luma mengambil alih, dan sebabnya terlihat Owner
+      await query("UPDATE marketing_contents SET mcp_called_at = now() - interval '3 hours' WHERE id = :id", { id: cerita.id });
+      await kerja();
+      const alih = await konten(cerita.id);
+      assert.equal(alih.mcp_connection_id, null);
+      assert.match((await call('GET', '/mcp-connections')).body.data.connections[0].callback_error, /tidak mengirim hasil/);
+
+      claudeStatus = 401;
+      const ditolak = await buat({ prompt: 'Token salah' });
+      await kerja();
+      claudeStatus = 200;
+      assert.equal((await konten(ditolak.id)).mcp_connection_id, null);
+      assert.match((await call('GET', '/mcp-connections')).body.data.connections[0].callback_error, /Token panggilan ditolak/);
+
+      // tanpa alamat panggilan: menunggu disuruh Owner lewat chat
+      assert.equal((await call('PUT', `/mcp-connections/${id}/callback`, { url: null })).status, 200);
+      const tunggu = await buat({ prompt: 'Dikerjakan manual' });
+      const sebelum = claudeCalls.length;
+      await kerja();
+      await query("UPDATE marketing_contents SET mcp_called_at = now() - interval '3 hours' WHERE id = :id", { id: tunggu.id });
+      await kerja();
+      assert.equal(claudeCalls.length, sebelum);
+      assert.equal((await konten(tunggu.id)).mcp_connection_id, id);
+    });
+
+    it('menawarkan perintah /agent-luma-konten hanya kepada AI yang boleh membuat konten', async () => {
+      const call = api((await register('McpPerintah')).token);
+      const connect = async (modules?: object) => (await call('POST', '/mcp-connections', { name: 'Claude', modules })).body.data.key as string;
+      const baca = await connect();
+      assert.deepEqual((await rpc(baca, 'prompts/list')).prompts, []);
+      const key = await connect({ marketing: 'write' });
+      assert.deepEqual((await rpc(key, 'prompts/list')).prompts.map(({ name }: any) => name), ['agent-luma-konten']);
+      assert.match((await rpc(key, 'prompts/get', { name: 'agent-luma-konten' })).messages[0].content.text, /luma_content_requests/);
     });
   });
 

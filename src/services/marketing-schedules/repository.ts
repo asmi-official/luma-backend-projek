@@ -6,6 +6,7 @@ import MarketingSocialAccount from '../marketing-social-accounts/model';
 import MarketingAsset from '../marketing-assets/model';
 import MarketingBrief from '../marketing-briefs/model';
 import FlexParam from '../flex-params/model';
+import McpConnection from '../mcp-connections/model';
 
 // brief, kategori, akun yang boleh tayang (beserta platformnya) & referensi ikut di response.
 // separate: daftar akun & referensi diambil dengan query sendiri supaya limit/offset tidak terpotong
@@ -18,6 +19,8 @@ const includeDetail = [
     paranoid: false,
   },
   { model: FlexParam, as: 'category', attributes: ['id', 'value_param', 'description'], required: false, paranoid: false },
+  // AI yang sudah diputuskan tidak ikut: kontennya dibuat AI Luma
+  { model: McpConnection, as: 'maker', attributes: ['id', 'name'], required: false },
   {
     model: MarketingScheduleAccount,
     as: 'accounts',

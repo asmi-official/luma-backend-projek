@@ -18,6 +18,7 @@ import { deleteScenesByContent, findSceneById, findScenesByContent, updateScene 
 import { SCENE_MUSIC_LEVELS, type MarketingContentSceneCreationAttributes, type SceneMusicLevel } from '../marketing-content-scenes/model';
 import { resumePublicationsAwaitingApproval } from '../marketing-publications/repository';
 import { deleteDocumentService, deleteDocumentsService } from '../documents/service';
+import { listContentMakers, resolveContentMaker } from '../mcp-connections/callback';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { OWNER_ROLE } from '../users/model';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
@@ -99,8 +100,8 @@ export const generateContentService = async (input: GenerateContentInput, reques
 
   assertAccountsAccept(accounts, media.media_type);
   const publishAt = parsePublishAt(input.publish_at);
-
-  await assertAIReady(owner_id, requester);
+  const maker = await resolveContentMaker(input, owner_id, media.media_type, t);
+  if (!maker.mcp_connection_id && !maker.is_manual) await assertAIReady(owner_id, requester);
 
   const contentIds: string[] = [];
   for (const { platform_id, platformName, accounts: platformAccounts } of groupByPlatform(accounts)) {
@@ -116,6 +117,7 @@ export const generateContentService = async (input: GenerateContentInput, reques
         brand_colors: brief.brand_colors,
         status: 'queued',
         scheduled_at: publishAt,
+        ...maker,
         user_id: requester.user_id,
         owner_id,
         company_id,
@@ -135,6 +137,10 @@ export const generateContentService = async (input: GenerateContentInput, reques
 
   return Promise.all(contentIds.map((id) => findContentById(id, t)));
 };
+
+/** AI milik Owner yang bisa dipilih di "Dibuat oleh" */
+export const getContentMakersService = async (requester: Requester, t: Transaction) =>
+  listContentMakers(await resolveOwnerId(requester, t));
 
 export const getAllContentsService = async (
   requester: { user_id: string; role: string },
@@ -312,6 +318,8 @@ export const regenerateContentService = async (id: string, input: RegenerateCont
     {
       slides: [],
       evaluation: null,
+      // AI milik Owner dipanggil lagi
+      mcp_called_at: null,
       ...(input.prompt !== undefined && { prompt: parsePrompt(input.prompt) }),
       ...(content.media_type === 'video' && { consistency_guide: null, caption: null, music_prompt: null, music_file_id: null, music_url: null }),
       status: 'queued',

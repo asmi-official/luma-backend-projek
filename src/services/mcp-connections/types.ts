@@ -11,6 +11,12 @@ export interface UpdateAccessInput {
   modules?: unknown;
 }
 
+/** Pemicu API tugas terjadwal Claude; url kosong = tidak dipanggil lagi */
+export interface UpdateCallbackInput {
+  url?: unknown;
+  token?: unknown;
+}
+
 export interface DecideAuthorizationInput {
   request?: unknown;
   allow?: unknown;
@@ -24,6 +30,9 @@ export interface McpConnectionView {
   key_prefix: string | null;
   /** izin per data; semua data minimal bisa dibaca */
   modules: Partial<Record<ApiModuleKey, ApiAccessLevel>>;
+  /** Luma memanggil AI ini sendiri; false = Owner menyuruhnya lewat chat */
+  has_callback: boolean;
+  callback_error: string | null;
   last_used_at: Date | null;
   created_at: Date;
 }
@@ -39,6 +48,8 @@ export interface McpConnectionStatus {
 /** Pemilik sambungan yang sedang memanggil /mcp */
 export interface McpCaller {
   connectionId: string;
+  /** nama AI-nya di daftar sambungan */
+  name: string;
   access: ApiKeyAccess;
   ownerId: string;
   email: string;
