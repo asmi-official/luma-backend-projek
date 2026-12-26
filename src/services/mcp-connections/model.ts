@@ -14,7 +14,7 @@ export interface McpConnectionAttributes {
   type: McpConnectionType;
   secret_hash: string; // SHA-256 dari key, atau dari kode/refresh token yang sedang berlaku
   key_prefix: string | null; // awal key, supaya Owner bisa mengenali key-nya
-  access: ApiKeyAccess | null; // khusus type api
+  access: ApiKeyAccess | null; // izin per data; null di sambungan MCP = hanya membaca
   last_used_at: Date | null;
   expires_at: Date | null; // null = berlaku sampai diputuskan
   user_id: string;

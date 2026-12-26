@@ -37,6 +37,8 @@ COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 # logo bank Virtual Account
 COPY assets ./assets
+# font gambar konten yang digambar AI lewat Luma MCP (SVG)
+COPY assets/fonts /usr/share/fonts/truetype/luma
 # dipakai deploy.sh untuk backup database sebelum migration
 COPY deploy/pg-env.js ./deploy/pg-env.js
 

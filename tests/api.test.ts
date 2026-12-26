@@ -2727,6 +2727,7 @@ describe('Luma MCP', () => {
 
   const callMcp = (headers: Record<string, string>) =>
     fetch(`${URL}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(toolsList) });
+  const withKeyHeader = (key: string) => fetch(`${URL}/api/products`, { headers: { 'X-Api-Key': key } });
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
   const userIdOf = (token: string): string => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()).user_id;
   const contextOf = () => JSON.parse(Buffer.from((lastMcpRequest!.headers['x-luma-context'] as string).split('.')[1]!, 'base64url').toString());
@@ -2767,7 +2768,8 @@ describe('Luma MCP', () => {
     // header yang mengaku usaha lain tidak ikut diteruskan
     const res = await callMcp({ 'X-Api-Key': created.key, 'X-Luma-Context': 'palsu', 'X-Owner-Id': 'orang-lain', 'Mcp-Protocol-Version': '2025-11-25' });
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { jsonrpc: '2.0', id: 1, result: { tools: [] } });
+    // tool backend menyusul tool luma-mcp
+    assert.deepEqual(((await res.json()) as any).result.tools.map(({ name }: any) => name), ['luma_api_endpoints', 'luma_api_read']);
     assert.deepEqual(lastMcpRequest!.body, toolsList);
     assert.equal(lastMcpRequest!.headers['x-api-key'], aiEnv.LUMA_MCP_API_KEY);
     assert.equal(lastMcpRequest!.headers['x-owner-id'], undefined);
@@ -2810,13 +2812,15 @@ describe('Luma MCP', () => {
     assert.equal(status, 302);
     assert.ok(location!.startsWith('https://app.luma.test/hubungkan-ai?request='));
     const asked = await call('GET', `/mcp-connections/authorization?request=${request}`);
-    assert.deepEqual(asked.body.data, { client_name: 'Claude', redirect_host: 'claude.ai', is_local: false, account_email: account.email });
+    const { modules, ...app } = asked.body.data;
+    assert.ok(modules.some((row: any) => row.key === 'marketing' && row.writable));
+    assert.deepEqual(app, { client_name: 'Claude', redirect_host: 'claude.ai', is_local: false, account_email: account.email });
 
     const denied = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: false })).body.data.redirect_url);
     assert.equal(denied.searchParams.get('error'), 'access_denied');
     assert.equal((await call('GET', '/mcp-connections')).body.data.connections.length, 0);
 
-    const back = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: true })).body.data.redirect_url);
+    const back = new globalThis.URL((await call('POST', '/mcp-connections/authorization', { request, allow: true, modules: { promos: 'write' } })).body.data.redirect_url);
     assert.equal(`${back.origin}${back.pathname}`, CALLBACK);
     assert.equal(back.searchParams.get('state'), 'st&1');
     const code = back.searchParams.get('code')!;
@@ -2840,10 +2844,88 @@ describe('Luma MCP', () => {
     assert.equal((await refreshWith(first.refresh_token)).body.error, 'invalid_grant');
 
     const [connection] = (await call('GET', '/mcp-connections')).body.data.connections;
-    assert.deepEqual([connection.name, connection.type], ['Claude', 'login']);
+    assert.deepEqual([connection.name, connection.type, connection.modules.promos, connection.modules.products], ['Claude', 'login', 'write', 'read']);
     await call('DELETE', `/mcp-connections/${connection.id}`);
     assert.equal((await callMcp(bearer(second.body.access_token))).status, 401);
     assert.equal((await refreshWith(second.body.refresh_token)).body.error, 'invalid_grant');
+  });
+
+  describe('AI memakai API Luma', () => {
+    const rpc = async (key: string, method: string, params?: object) => {
+      const res = await fetch(`${URL}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': key },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }),
+      });
+      return ((await res.json()) as any).result;
+    };
+    const tool = async (key: string, name: string, args: object = {}) => {
+      const result = await rpc(key, 'tools/call', { name, arguments: args });
+      const [first] = result.content;
+      return { isError: Boolean(result.isError), content: result.content, data: first.type === 'text' ? JSON.parse(first.text.startsWith('[') || first.text.startsWith('{') ? first.text : JSON.stringify(first.text)) : null };
+    };
+    const toolNames = async (key: string) => (await rpc(key, 'tools/list')).tools.map(({ name }: any) => name);
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350"><rect width="1080" height="1350" fill="#4752e3"/><text x="90" y="300" font-family="Inter" font-weight="800" font-size="90" fill="#fff">Halo</text></svg>';
+
+    it('bawaannya hanya membaca; izin ubah berlaku per data dan langsung', async () => {
+      const call = api((await register('McpIzin')).token);
+      const { id, key, modules } = (await call('POST', '/mcp-connections', { name: 'Claude' })).body.data;
+      assert.deepEqual([modules.products, modules.marketing], ['read', 'read']);
+      assert.deepEqual(await toolNames(key), ['luma_api_endpoints', 'luma_api_read']);
+
+      const kategori = { method: 'POST', path: '/flex-params', body: { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' } };
+      assert.equal((await tool(key, 'luma_api_write', kategori)).isError, true);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/access`, { modules: { employees: 'write' } })).status, 400);
+      assert.equal((await call('PUT', `/mcp-connections/${id}/access`, { modules: { master: 'write' } })).status, 200);
+      assert.ok((await toolNames(key)).includes('luma_api_write'));
+      assert.ok(!(await toolNames(key)).includes('luma_post_images'));
+
+      const dibuat = await tool(key, 'luma_api_write', kategori);
+      assert.equal(dibuat.isError, false, JSON.stringify(dibuat.data));
+      assert.equal(dibuat.data.data.created_by, 'AI: Claude');
+      const dibaca = await tool(key, 'luma_api_read', { path: '/flex-params/type/CATEGORY_OWNER', query: { limit: 5 } });
+      assert.deepEqual(dibaca.data.data.map((row: any) => row.value_param), ['Minuman']);
+      const produk = await tool(key, 'luma_api_write', { method: 'POST', path: '/products', body: {} });
+      assert.match(produk.data.message, /hanya boleh membaca Produk/);
+      const izin = (await tool(key, 'luma_api_endpoints')).data;
+      assert.equal(izin.find((row: any) => row.module === 'master').access, 'write');
+      assert.ok(izin.find((row: any) => row.module === 'products').endpoints.every((line: string) => line.startsWith('GET ')));
+
+      const lain = api((await register('McpIzinLain')).token);
+      assert.equal((await lain('PUT', `/mcp-connections/${id}/access`, { modules: { master: 'write' } })).status, 404);
+      // key MCP sendiri tetap tidak laku di /api
+      assert.equal((await withKeyHeader(key)).status, 401);
+    });
+
+    it('tidak bisa membuka alamat di luar daftar', async () => {
+      const call = api((await register('McpTutup')).token);
+      const { key } = (await call('POST', '/mcp-connections', { name: 'Claude', modules: { products: 'write' } })).body.data;
+      for (const path of ['/users/profile', '/api-keys', '/products/../payment-gateway', 'http://jahat.test/', '//jahat.test/products', '']) {
+        assert.equal((await tool(key, 'luma_api_read', { path })).isError, true, path);
+      }
+      assert.equal((await tool(key, 'luma_api_read', { path: '/api/products?limit=1' })).isError, false);
+    });
+
+    it('menggambar SVG dan menjadwalkannya sebagai slide', async () => {
+      const { token: jwt } = await register('McpGambar');
+      const call = api(jwt);
+      const { key } = (await call('POST', '/mcp-connections', { name: 'Claude', modules: { marketing: 'write' } })).body.data;
+      const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Instagram');
+      const akun = (await call('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+
+      const preview = await tool(key, 'luma_preview_images', { svgs: [SVG], placement: 'feed' });
+      assert.deepEqual([preview.content[0].type, preview.content[0].mimeType], ['image', 'image/jpeg']);
+      const luar = SVG.replace('</svg>', '<image href="https://jahat.test/a.png" width="10" height="10"/></svg>');
+      assert.match(JSON.stringify((await tool(key, 'luma_preview_images', { svgs: [luar], placement: 'feed' })).data), /bukan file di Luma/);
+
+      const post = { svgs: [SVG, SVG], placement: 'feed', account_ids: [akun.id], caption: 'Halo' };
+      assert.match(JSON.stringify((await tool(key, 'luma_post_images', post)).data), /Waktu tayang wajib/);
+      const publish_at = new Date(Date.now() + 864e5).toISOString();
+      const hasil = await tool(key, 'luma_post_images', { ...post, publish_at });
+      assert.equal(hasil.isError, false, JSON.stringify(hasil.data));
+      const [konten] = hasil.data.data;
+      assert.deepEqual([konten.media_type, konten.slides.length, konten.caption, konten.created_by], ['carousel', 2, 'Halo', 'AI: Claude']);
+    });
   });
 
   it('menolak alamat kembali yang berbahaya, dan membolehkan port lokal yang berubah', async () => {

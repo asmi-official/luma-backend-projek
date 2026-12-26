@@ -1,4 +1,5 @@
 import { Op, type Order } from 'sequelize';
+import type { ApiKeyAccess } from '../api-keys/types';
 import McpConnection, { McpConnectionCreationAttributes, McpConnectionType } from './model';
 
 const LAST_USED_STEP_MS = 60_000;
@@ -22,7 +23,15 @@ export const findConnectionByKeyHash = (secret_hash: string, type: 'key' | 'api'
 export const findLoginConnection = (id: string) =>
   McpConnection.findOne({ where: { type: 'login', id, ...notExpired() } });
 
+export const findMcpConnectionById = (id: string) =>
+  McpConnection.findOne({ where: { type: MCP_TYPES, id, ...notExpired() } });
+
 export const createConnection = (data: McpConnectionCreationAttributes) => McpConnection.create(data);
+
+export const updateMcpAccess = async (id: string, owner_id: string, access: ApiKeyAccess, updated_by: string): Promise<boolean> => {
+  const [count] = await McpConnection.update({ access, updated_by }, { where: { id, owner_id, type: MCP_TYPES } });
+  return count === 1;
+};
 
 /**
  * Mengganti rahasia sambungan login. Hanya berhasil kalau rahasia lamanya masih yang berlaku, jadi kode dan

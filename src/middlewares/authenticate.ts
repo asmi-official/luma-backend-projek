@@ -20,7 +20,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
   if (!authHeader && apiKey) {
     try {
-      req.user = await authenticateApiKey(apiKey, req.baseUrl, req.method);
+      req.user = await authenticateApiKey(apiKey, req);
     } catch (err) {
       handleError(err, res);
       return;

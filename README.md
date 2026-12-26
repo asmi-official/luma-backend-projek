@@ -81,7 +81,7 @@ luma-backend-projek/
 │       ├── copy-jobs/                  # Salin produk dan kategori ke cabang lain di latar belakang
 │       ├── notifications/              # Notifikasi di tombol lonceng, semua jenis di satu tabel
 │       ├── ai-connector/               # AI Connect: akun AI (Gemini) milik middleware, login + proxy layar login
-│       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca data usahanya (x-api-key + login OAuth)
+│       ├── mcp-connections/            # Luma MCP: AI milik Owner membaca dan mengubah data usahanya (x-api-key + login OAuth)
 │       ├── sandbox/                    # Salinan sebagian usaha untuk key uji coba API integrasi
 │       ├── api-keys/                   # API integrasi: x-api-key untuk aplikasi luar (tabelnya mcp_connections)
 │       └── marketing-social-accounts/  # Pemasaran: akun IG/FB/TikTok tempat konten ditayangkan
@@ -677,21 +677,34 @@ Bila AI-nya yang bermasalah, error membawa `code` supaya layar bisa menjelaskann
 
 ## Luma MCP (`/mcp` dan `/api/mcp-connections`)
 
-Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend, dan aksesnya hanya baca.
+Owner menyambungkan AI miliknya sendiri (Claude, ChatGPT, dll) ke data usahanya. AI itu **selalu lewat backend ini**: backend mengenali Owner dari key atau login, lalu meneruskan pesannya ke luma-mcp dengan `LUMA_MCP_API_KEY` dan `X-Luma-Context` yang ditandatangani per permintaan. Key ke luma-mcp tidak pernah keluar dari backend.
 
 Semua sambungan ada di satu tabel, `mcp_connections` (dipakai bersama API integrasi), dan rahasianya hanya disimpan sebagai hash. Dua cara masuk:
 
 - **Login Luma (`login`)** untuk Claude dan ChatGPT: OAuth dengan PKCE dan pendaftaran otomatis (`oauth.ts`). `client_id` dan permintaan izin berupa token bertanda tangan, jadi tidak perlu tabel sendiri. Access token berlaku 1 jam; refresh token 30 hari dan sekali pakai.
 - **x-api-key (`key`)** untuk Claude Code dan alat developer: dibuat di menu, ditampilkan sekali, dikirim di header `X-Api-Key` (atau `Authorization: Bearer`).
 
+**Izin.** Setiap sambungan bisa membaca semua data. Yang boleh diubah dipilih Owner per data, memakai pilihan yang sama dengan API integrasi (`api-keys/modules.ts`, kolom `access`); tanpa pilihan, AI hanya membaca. Selain tool baca milik luma-mcp, backend menambahkan tool sendiri di `/mcp` (`tools.ts`):
+
+| Tool | Fungsi | Tampil bila |
+|---|---|---|
+| `luma_api_endpoints` | Alamat API yang boleh dipakai, isiannya, dan izinnya (`api-keys/endpoints.ts`) | Selalu |
+| `luma_api_read` | GET satu alamat API | Selalu |
+| `luma_api_write` | POST, PUT, PATCH, DELETE satu alamat API | Ada data yang boleh diubah |
+| `luma_preview_images` | Menggambar SVG buatan AI dan mengembalikan gambarnya, tanpa disimpan | Pemasaran boleh diubah |
+| `luma_post_images` | Menggambar SVG lalu menjadwalkannya sebagai postingan, slide, atau Story. Tidak memakai pembuat gambar AI. `publish_at` wajib | Pemasaran boleh diubah |
+
+Tool itu memanggil `/api` backend ini sendiri dengan tiket 60 detik yang tidak pernah keluar, jadi izin, validasi, dan batas 120 permintaan per menit sama dengan API integrasi. Perubahannya tercatat sebagai `AI: <nama sambungan>`. Font untuk SVG ada di `assets/fonts` (Inter dan Gochi Hand); `<image>` hanya menerima file yang sudah ada di Luma.
+
 | Method | Endpoint | Fungsi |
 |---|---|---|
-| GET | `/api/mcp-connections` | `url` (alamat MCP, null bila server belum lengkap) dan `connections` milik usaha ini. Khusus Owner, begitu juga yang di bawah |
-| POST | `/api/mcp-connections` | Buat key `{ "name" }`. Key utuh hanya ada di respons ini |
+| GET | `/api/mcp-connections` | `url` (alamat MCP, null bila server belum lengkap), `modules` yang bisa dipilih, dan `connections` milik usaha ini. Khusus Owner, begitu juga yang di bawah |
+| POST | `/api/mcp-connections` | Buat key `{ "name", "modules"?: { "marketing": "write" } }`. Key utuh hanya ada di respons ini |
+| PUT | `/api/mcp-connections/:id/access` | Ganti izin `{ "modules" }`, langsung berlaku tanpa menyambungkan ulang |
 | DELETE | `/api/mcp-connections/:id` | Putuskan sambungan, langsung berlaku |
 | GET | `/api/mcp-connections/authorization?request=` | Nama dan alamat aplikasi AI yang minta izin, untuk halaman Izinkan |
-| POST | `/api/mcp-connections/authorization` | `{ "request", "allow": true/false }` → `redirect_url` untuk kembali ke aplikasi AI |
-| POST | `/mcp` | Pesan MCP (Streamable HTTP tanpa sesi), diteruskan ke luma-mcp |
+| POST | `/api/mcp-connections/authorization` | `{ "request", "allow": true/false, "modules"? }` → `redirect_url` untuk kembali ke aplikasi AI |
+| POST | `/mcp` | Pesan MCP (Streamable HTTP tanpa sesi): tool backend dijawab di sini, sisanya diteruskan ke luma-mcp |
 | GET | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server` | Petunjuk login untuk aplikasi AI |
 | POST / GET / POST | `/oauth/register`, `/oauth/authorize`, `/oauth/token` | Pendaftaran aplikasi, permintaan izin (membuka `FRONTEND_URL/hubungkan-ai`), dan penukaran token |
 
