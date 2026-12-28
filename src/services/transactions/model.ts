@@ -64,6 +64,7 @@ export interface TransactionAttributes {
   customer_phone?: string | null; // nomor WhatsApp-nya, 08xx
   invoice_sent_at?: Date | null;  // invoice terkirim otomatis lewat WhatsApp ke pelanggan
   invoice_error?: string | null;  // alasan invoice otomatisnya gagal
+  delivered_at?: Date | null;     // pesanan menu QR sudah sampai ke pelanggan; kosong = masih di Order Customer
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -71,7 +72,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -103,6 +104,7 @@ class SalesTransaction
   declare customer_phone: string | null;
   declare invoice_sent_at: Date | null;
   declare invoice_error: string | null;
+  declare delivered_at: Date | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -147,6 +149,7 @@ SalesTransaction.init(
     customer_phone: { type: DataTypes.STRING(20), allowNull: true },
     invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
+    delivered_at: { type: DataTypes.DATE, allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },

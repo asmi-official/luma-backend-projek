@@ -2,7 +2,7 @@ import { EWALLETS, isEwallet, isVaBank, VA_BANKS, type Ewallet, type VaBank } fr
 import { CASH_VALUE_PARAM, EWALLET_VALUE_PARAM, QRIS_VALUE_PARAM, VA_VALUE_PARAM } from '../payment-methods/service';
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
-import type { CreateTransactionInput } from './types';
+import type { CreateTransactionInput, CustomerOrderState } from './types';
 
 const MAX_ITEMS = 200;
 const MAX_QUANTITY = 100_000;
@@ -37,6 +37,16 @@ export const assertEnoughCash = (cash_received: number | null, total: number): v
   if (cash_received !== null && cash_received < total) {
     throw invalid('cash_received', `Uang diterima kurang Rp${(total - cash_received).toLocaleString('id-ID')}`);
   }
+};
+
+export const parseOrderState = (value: unknown): CustomerOrderState => {
+  if (value !== 'open' && value !== 'done') throw invalid('order_state', 'Status pesanan harus open atau done');
+  return value;
+};
+
+export const parseDelivered = (value: unknown): boolean => {
+  if (typeof value !== 'boolean') throw invalid('delivered', 'Status pengiriman wajib diisi');
+  return value;
 };
 
 export const parseRefundReason = (value: unknown): string => {

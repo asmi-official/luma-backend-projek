@@ -1,10 +1,11 @@
 import { Router } from 'express';
-import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getTransactionById, midtransCallback, refundTransaction, sendReceipt } from './controller';
+import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getCustomerOrders, getTransactionById, midtransCallback, refundTransaction, sendReceipt, setOrderDelivered } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 
 const router = Router();
 const kasir = requireMenu({ write: ['Kasir'] });
+const customerOrders = requireMenu({ write: ['Order Customer'] });
 const history = requireMenu({ write: ['Kasir', 'Riwayat Transaksi'] });
 
 // dipanggil server Midtrans, jadi tanpa login
@@ -14,8 +15,10 @@ router.use(authenticate);
 
 router.post('/', kasir, createTransaction);
 router.get('/', history, getAllTransactions);
+router.get('/customer-orders', customerOrders, getCustomerOrders);
 router.get('/:id', history, getTransactionById);
 router.post('/:id/receipt', history, sendReceipt);
+router.post('/:id/delivery', customerOrders, setOrderDelivered);
 router.post('/:id/check-payment', history, checkPayment);
 router.post('/:id/cancel-payment', kasir, cancelPayment);
 // sengaja bukan menu Kasir: kasir yang bisa membatalkan sendiri bisa mengantongi uangnya
