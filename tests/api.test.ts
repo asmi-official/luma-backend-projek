@@ -890,6 +890,57 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(await jenis(dibuat.body.data.id), keduanya);
   });
 
+  it('isian supply chain di produk: tersimpan, tidak hilang, dan tidak dijual lewat Kasir atau menu QR', async () => {
+    const { owner, pusat, cabang, kasir, produk, metode } = await setupKasir('ProdukPartai');
+    await (await metode('TUNAI'))(true);
+    const eceran = await produk('Parfum', 10000, 5);
+    const satu = async (id: string) => (await owner('GET', `/products/${id}`)).body.data;
+    const partai = ({ bulk_price, min_order, lead_time_days }: any) => [bulk_price, min_order, lead_time_days];
+    const { category_id, ...awal } = await satu(eceran);
+    assert.deepEqual(partai(awal), [null, null, null]);
+
+    const isian = { bulk_price: 7500, min_order: 500, lead_time_days: 14 };
+    assert.equal((await owner('PUT', `/products/${eceran}`, isian)).status, 200);
+    // isian yang tidak dikirim tidak berubah, dan yang dikosongkan menjadi null
+    assert.equal((await owner('PUT', `/products/${eceran}`, { name: 'Parfum Rose', lead_time_days: '' })).status, 200);
+    const diubah = await satu(eceran);
+    assert.deepEqual([...partai(diubah), diubah.sell_price, diubah.stock], ['7500.00', 500, null, '10000.00', 5]);
+    for (const salah of [{ bulk_price: 0 }, { bulk_price: 'mahal' }, { min_order: 0 }, { min_order: 1.5 }, { lead_time_days: -1 }]) {
+      assert.equal((await owner('PUT', `/products/${eceran}`, salah)).status, 400, JSON.stringify(salah));
+    }
+
+    const dibuat = await owner('POST', '/products', { name: 'Bibit', category: 'Makanan', category_id, unit: 'liter', cost_price: 5000, ...isian });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const bibit = dibuat.body.data.id;
+    const menu = async () => (await owner('GET', `/customer-menus/${pusat}`)).body.data.products.map((row: any) => row.id);
+    const jual = (product_id: string, total: number) => kasir('POST', '/transactions', { payment_method: 'TUNAI', total, items: [{ product_id, quantity: 1 }] });
+    assert.deepEqual(await menu(), [eceran]);
+    const ditolak = await jual(bibit, 0);
+    assert.deepEqual([ditolak.status, ditolak.body.message], [409, 'Pembayaran dibatalkan: Bibit belum punya harga jual']);
+    const menipis = (await owner('GET', `/cabangs/${pusat}/summary`)).body.data.low_stock.items.map((row: any) => row.id);
+    assert.deepEqual(menipis, [eceran]);
+
+    // selama jenisnya Supply Chain cabang tidak berjualan langsung, dan kembali seperti semula saat diganti
+    const jenis = new Map<string, string>((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    const ubah = async (nama: string) => assert.equal((await owner('PUT', `/cabangs/${pusat}`, { business_type_id: jenis.get(nama) })).status, 200);
+    await ubah('Supply Chain');
+    assert.deepEqual(await menu(), []);
+    assert.match((await jual(eceran, 11000)).body.message, /Jenis usaha cabang ini Supply Chain/);
+    await ubah('Keduanya');
+    assert.deepEqual(await menu(), [eceran]);
+    assert.equal((await jual(eceran, 11000)).status, 201);
+
+    // salinan membawa isiannya, dan asal yang kosong tidak mengosongkan produk tujuan
+    const b = await cabang('B');
+    const kategoriB = await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id: b });
+    const bibitB = (await owner('POST', '/products', {
+      name: 'Bibit', category: 'Makanan', category_id: kategoriB.body.data.id, company_id: b, unit: 'liter', cost_price: 1, sell_price: 9000,
+    })).body.data.id;
+    await salinDitunggu(owner, '/products/copy', { from_company_id: pusat, company_ids: [b], update_existing: true, update_price: true });
+    const salinan = await satu(bibitB);
+    assert.deepEqual([...partai(salinan), salinan.sell_price, salinan.cost_price], ['7500.00', 500, 14, '9000.00', '5000.00']);
+  });
+
   it('uang tunai yang diterima dicatat, dan ditolak kalau kurang', async () => {
     const { kasir, produk, metode, stok } = await setupKasir('Kembalian');
     await (await metode('TUNAI'))(true);

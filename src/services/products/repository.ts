@@ -139,10 +139,13 @@ export const findBranchProducts = async (company_id: string, ids: string[] | und
   });
 };
 
+// tanpa harga jual berarti hanya dijual partai ke usaha lain, jadi tidak ada di Kasir dan stoknya tidak dipantau
+const SOLD_DIRECTLY = { active: true, sell_price: { [Op.gt]: 0 } };
+
 /** Produk yang dijual satu cabang, untuk menu pelanggan */
 export const findMenuProducts = async (company_id: string, t: Transaction) => {
   return Product.findAll({
-    where: { company_id, active: true },
+    where: { company_id, ...SOLD_DIRECTLY },
     attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'promo_id', 'promo_discount'],
     order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     transaction: t,
@@ -153,7 +156,7 @@ export const findMenuProducts = async (company_id: string, t: Transaction) => {
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
     where: { company_id: company_ids },
-    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url'],
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'sell_price', 'bulk_price', 'min_order', 'lead_time_days'],
     transaction: t,
   });
 };
@@ -163,9 +166,9 @@ export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: T
 };
 
 const COPIED_FIELDS = [
-  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'min_order', 'lead_time_days', 'source_product_id', 'updated_by',
 ] as const;
-const PRICE_FIELDS = ['cost_price', 'sell_price'] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price', 'bulk_price'] as const;
 
 /** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
 export const bulkUpdateCopiedProducts = async (
@@ -228,7 +231,7 @@ export const deleteProduct = async (
 /** Produk aktif yang stoknya menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
 export const findLowStockProducts = async (company_id: string | string[], limit: number, t: Transaction) => {
   const { count, rows } = await Product.findAndCountAll({
-    where: { company_id, active: true, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
+    where: { company_id, ...SOLD_DIRECTLY, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
     attributes: ['id', 'name', 'category', 'stock', 'unit'],
     order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     limit,

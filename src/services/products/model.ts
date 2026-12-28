@@ -14,6 +14,9 @@ export interface ProductAttributes {
   cost_price: number;
   sell_price: number;
   stock: number;
+  bulk_price?: string | number | null;   // harga partai untuk pesanan usaha lain (DECIMAL → string)
+  min_order?: number | null;
+  lead_time_days?: number | null;
   description?: string | null;
   promo_id?: string | null;         // FK ke promos, null = produk tidak sedang berpromo
   promo_discount?: string | null;   // nilai diskon promo untuk produk ini (DECIMAL → string)
@@ -37,6 +40,9 @@ export interface ProductCreationAttributes
     ProductAttributes,
     | 'id'
     | 'category_id'
+    | 'bulk_price'
+    | 'min_order'
+    | 'lead_time_days'
     | 'description'
     | 'promo_id'
     | 'promo_discount'
@@ -59,6 +65,9 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare cost_price: number;
   declare sell_price: number;
   declare stock: number;
+  declare bulk_price: string | null;
+  declare min_order: number | null;
+  declare lead_time_days: number | null;
   declare description: string | null;
   declare promo_id: string | null;
   declare promo_discount: string | null;
@@ -153,6 +162,21 @@ Product.init(
       type: DataTypes.INTEGER,
       allowNull: false,
       defaultValue: 0,
+    },
+    bulk_price: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: true,
+      defaultValue: null,
+    },
+    min_order: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    lead_time_days: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
     },
     description: {
       type: DataTypes.TEXT,

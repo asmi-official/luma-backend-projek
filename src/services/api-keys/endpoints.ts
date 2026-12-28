@@ -9,7 +9,7 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
     'GET /products: daftar produk. Query: page, limit (maks. 100), search, filter',
     'GET /products/:id',
     'GET /products/:id/sales-analytics: penjualan 30 hari terakhir satu produk',
-    'POST /products: company_id?, name, category, category_id, unit, cost_price, sell_price, stock, description?, active?',
+    'POST /products: company_id?, name, category, category_id, unit, cost_price, sell_price, stock, description?, active?, bulk_price? (harga partai), min_order?, lead_time_days? (cabang Supply Chain atau Keduanya)',
     'POST /products/copy: from_company_id, company_ids[], product_ids[]?, update_existing?, update_price?',
     'PUT /products/:id: hanya isian yang berubah',
     'DELETE /products/:id',

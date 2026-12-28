@@ -18,6 +18,7 @@ import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
+import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
 
 // request multipart/form-data mengirim semua nilai sebagai string, jadi "false" / "0"
@@ -88,6 +89,7 @@ export const createProductService = async (
       cost_price: Number(input.cost_price ?? 0),
       sell_price: Number(input.sell_price ?? 0),
       stock: Number(input.stock ?? 0),
+      ...parseSupply(input),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
       photo_id: photo.id,
@@ -195,6 +197,7 @@ export const updateProductService = async (
       cost_price: input.cost_price !== undefined ? Number(input.cost_price) : product.cost_price,
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
       stock: input.stock !== undefined ? Number(input.stock) : product.stock,
+      ...parseSupply(input),
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
       photo_id: photo.id,
       photo_url: photo.url,

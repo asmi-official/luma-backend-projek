@@ -70,6 +70,15 @@ const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, onProgres
   return { photoOf, replacedIds };
 };
 
+/** Yang kosong di asalnya tidak mengosongkan produk tujuan, karena jenis usaha kedua cabang bisa berbeda */
+const copySelling = ({ source: product, target }: ProductCopy) => ({
+  cost_price: product.cost_price,
+  sell_price: Number(product.sell_price) > 0 ? product.sell_price : target?.sell_price ?? 0,
+  bulk_price: product.bulk_price ?? target?.bulk_price ?? null,
+  min_order: product.min_order ?? target?.min_order ?? null,
+  lead_time_days: product.lead_time_days ?? target?.lead_time_days ?? null,
+});
+
 /** Jumlah produk per nama kategori, urut abjad */
 const countByCategory = (products: Product[]): { name: string; products: number }[] => {
   const counts = new Map<string, number>();
@@ -117,10 +126,10 @@ const copyProducts = (input: CopyProductsInput, requester: CopyActor): CopyWork 
   const { photoOf, replacedIds } = await copyPhotos(copies, requester, onProgress, t);
 
   const sharedFields = (copy: ProductCopy) => {
-    const { unit, cost_price, sell_price, description } = copy.source;
+    const { unit, description } = copy.source;
     const category = categoryOf(copy.source.category_id, copy.branch)!;
     return {
-      id: copy.id, name: copy.name, category: category.value_param, unit, cost_price, sell_price, description, ...photoOf(copy),
+      id: copy.id, name: copy.name, category: category.value_param, unit, description, ...copySelling(copy), ...photoOf(copy),
       category_id: category.id, source_product_id: sourceIdOf(copy, identify), updated_by: requester.email,
     };
   };

@@ -44,10 +44,10 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
 
   return sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
-    const { id: company_id, tax_rate } = await resolveBranch(requester, owner_id, input.company_id, t);
+    const { id: company_id, tax_rate, business_type_id } = await resolveBranch(requester, owner_id, input.company_id, t);
     const sale = await prepareSale(
       { source: 'LUMA', method: payment.method, quantities, total: input.total },
-      { id: company_id, owner_id, tax_rate },
+      { id: company_id, owner_id, tax_rate, business_type_id },
       t
     );
     const { items } = sale;
