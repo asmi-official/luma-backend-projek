@@ -2,7 +2,7 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { expireMidtransPayment, getMidtransPayment, type MidtransAccount, type MidtransPayment } from '../../clients/midtrans';
-import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
+import { assertBranchAccess, branchCondition, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByEnvironment } from '../payment-gateway/repository';
@@ -20,6 +20,7 @@ import { assertUuid } from '../../utils/quantity';
 import {
   createTransaction,
   findAllTransactions,
+  findCustomerOrders,
   findPendingTransaction,
   findPendingTransactions,
   findTransactionById,
@@ -33,8 +34,8 @@ import {
 } from './repository';
 import type SalesTransaction from './model';
 import { createOnlineSale, prepareSale, requirePaymentAccount, toAccount } from './sale';
-import { assertEnoughCash, parseItems, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
-import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
+import { assertEnoughCash, parseDelivered, parseItems, parseOrderState, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
+import type { CreateTransactionInput, CustomerOrderListQuery, Requester, TransactionListQuery } from './types';
 
 const NOT_FOUND = 'Transaksi tidak ditemukan';
 
@@ -171,6 +172,37 @@ export const refundTransactionService = async (id: string, input: { reason?: unk
     const refunded = (await findTransactionById(id, t))!;
     if (!transaction.is_test) await notifyRefund(refunded, reason, t);
     return refunded;
+  });
+};
+
+/** Pesanan dari menu QR untuk layar Order Customer. Yang belum dibayar tidak ikut, supaya tidak telanjur dibuat */
+export const getCustomerOrdersService = async (
+  requester: Requester,
+  { order_state, company_id, search }: CustomerOrderListQuery,
+  page: number,
+  limit: number
+) => {
+  const state = parseOrderState(order_state);
+  return sequelize.transaction(async (t) => {
+    const scope = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
+    if (search?.trim()) scope.push(searchCondition(search.trim()));
+    return findCustomerOrders(state, scope, page, limit, t);
+  });
+};
+
+/** Menandai pesanan sudah sampai ke pelanggan; `delivered` false mengembalikannya kalau salah tekan */
+export const setOrderDeliveredService = async (id: string, input: { delivered?: unknown } | undefined, requester: Requester) => {
+  const delivered = parseDelivered(input?.delivered);
+  return sequelize.transaction(async (t) => {
+    await readOwnTransaction(id, requester, t);
+    const transaction = (await lockTransaction(id, t))!;
+    if (!transaction.customer_phone) throw new NotFoundError('Pesanan tidak ditemukan');
+    if (transaction.status !== 'paid') throw new ConflictError('Hanya pesanan lunas yang bisa ditandai');
+    // dua karyawan bisa menekannya bersamaan; jam yang pertama yang dipakai
+    if (delivered !== (transaction.delivered_at !== null)) {
+      await updateTransaction(id, { delivered_at: delivered ? new Date() : null, updated_by: requester.email }, t);
+    }
+    return findTransactionById(id, t);
   });
 };
 

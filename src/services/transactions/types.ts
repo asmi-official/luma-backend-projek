@@ -19,4 +19,13 @@ export interface TransactionListQuery {
   source?: string;
 }
 
+/** open = lunas dan belum sampai ke pelanggan; done = sudah sampai, atau di-refund */
+export type CustomerOrderState = 'open' | 'done';
+
+export interface CustomerOrderListQuery {
+  order_state?: string;
+  company_id?: string;
+  search?: string;
+}
+
 export type Requester = { user_id: string; role: string; email: string };
