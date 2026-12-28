@@ -1,17 +1,24 @@
-export interface CreateProductInput {
+/** Untuk cabang yang memasok usaha lain (Supply Chain atau Keduanya). Semuanya boleh kosong */
+export interface SupplyInput {
+  bulk_price?: number | string | null;
+  min_order?: number | string | null;
+  lead_time_days?: number | string | null;
+}
+
+export interface CreateProductInput extends SupplyInput {
   company_id?: string;   // cabang pemilik, default Pusat
   name: string;
   category: string;
   category_id: string;
   unit: string;
   cost_price: number;
-  sell_price: number;
-  stock: number;
+  sell_price?: number;   // kosong untuk produk yang hanya dijual partai
+  stock?: number;
   description?: string;
   active?: boolean;
 }
 
-export interface UpdateProductInput {
+export interface UpdateProductInput extends SupplyInput {
   company_id?: string;   // tidak bisa diubah
   name?: string;
   category?: string;

@@ -383,7 +383,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
-- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `Layanan & Penjualan` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Belum mengubah menu atau aturan lain
+- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `Layanan & Penjualan` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Cabang `Supply Chain` tidak menerima penjualan Kasir dan menu QR-nya kosong; data produknya tidak berubah, jadi kembali seperti semula saat jenisnya diganti
 
 ### Dashboard — `/api/dashboard`
 | Method | URL | Auth | Keterangan |
@@ -504,6 +504,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
 - `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
+- `bulk_price` (harga partai), `min_order`, dan `lead_time_days` (lama pengerjaan, hari) untuk pesanan usaha lain; boleh kosong, dan yang tidak dikirim saat update tidak berubah. Produk tanpa `sell_price` hanya dijual partai: tidak ada di menu QR, ditolak di Kasir, dan tidak masuk stok menipis
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil

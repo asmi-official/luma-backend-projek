@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import type { MidtransAccount } from '../../clients/midtrans';
+import { sellsDirectly } from '../company/business-type';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import type PaymentGateway from '../payment-gateway/model';
@@ -27,7 +28,7 @@ interface SaleInput {
   total: number | undefined;
 }
 
-type SaleBranch = { id: string; owner_id: string; tax_rate: string | number };
+type SaleBranch = { id: string; owner_id: string; tax_rate: string | number; business_type_id: string };
 
 // nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
 const createTransactionNo = (): string => {
@@ -43,6 +44,7 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
 
   const problems = products.flatMap((product) => {
     if (!product.active) return [`${product.name} sedang tidak aktif`];
+    if (Number(product.sell_price) <= 0) return [`${product.name} belum punya harga jual`];
     if (product.stock < quantities.get(product.id)!) return [`Stok ${product.name} tersisa ${product.stock}`];
     return [];
   });
@@ -68,7 +70,11 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
 };
 
 /** Isi penjualan yang sama untuk Kasir dan pesanan pelanggan */
-export const prepareSale = async ({ source, method, quantities, total }: SaleInput, { id: company_id, owner_id, tax_rate }: SaleBranch, t: Transaction) => {
+export const prepareSale = async ({ source, method, quantities, total }: SaleInput, branch: SaleBranch, t: Transaction) => {
+  const { id: company_id, owner_id, tax_rate } = branch;
+  if (!(await sellsDirectly(branch, t))) {
+    throw new ConflictError('Jenis usaha cabang ini Supply Chain, jadi tidak menerima penjualan lewat Kasir dan menu QR.');
+  }
   const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
   const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [source], t);
   if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');

@@ -2,7 +2,14 @@ import type { Transaction } from 'sequelize';
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { BUSINESS_TYPE_PARAM } from '../flex-params/model';
-import { findFirstSharedFlexParam, findFlexParamsByIdsAndType } from '../flex-params/repository';
+import { findFirstSharedFlexParam, findFlexParamById, findFlexParamsByIdsAndType } from '../flex-params/repository';
+
+/** Nama di flex_params BUSINESS_TYPE untuk cabang yang hanya memasok usaha lain */
+const SUPPLY_ONLY = 'Supply Chain';
+
+/** Cabang yang menjual lewat Kasir dan menu QR */
+export const sellsDirectly = async ({ business_type_id }: { business_type_id: string }, t: Transaction): Promise<boolean> =>
+  (await findFlexParamById(business_type_id, t))?.value_param !== SUPPLY_ONLY;
 
 /** Id jenis usaha di flex_params BUSINESS_TYPE. Yang tidak dikirim memakai pilihan pertama, apa pun namanya */
 export const resolveBusinessType = async (value: unknown, t: Transaction): Promise<string> => {

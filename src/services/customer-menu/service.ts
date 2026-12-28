@@ -1,6 +1,7 @@
 import type { Transaction } from 'sequelize';
 import { NotFoundError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
+import { sellsDirectly } from '../company/business-type';
 import { findCompanyById } from '../company/repository';
 import { getCustomerPaymentMethods } from '../payment-methods/service';
 import { findMenuProducts } from '../products/repository';
@@ -21,7 +22,7 @@ export const findMenuBranch = async (company_id: string, t: Transaction) => {
 export const getCustomerMenuService = async (company_id: string, t: Transaction) => {
   const branch = await findMenuBranch(company_id, t);
 
-  const products = await findMenuProducts(company_id, t);
+  const products = (await sellsDirectly(branch, t)) ? await findMenuProducts(company_id, t) : [];
   // harga promonya dihitung seperti di Kasir, supaya pelanggan membayar harga yang ia lihat
   const promoIds = [...new Set(products.flatMap((product) => product.promo_id ?? []))];
   const promos = promoIds.length > 0 ? await findActivePromos({ id: promoIds, company_id }, t) : [];
