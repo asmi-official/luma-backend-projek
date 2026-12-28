@@ -329,7 +329,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`, `BUSINESS_TYPE`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -383,6 +383,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
+- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `UMKM` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Belum mengubah menu atau aturan lain
 
 ### Dashboard — `/api/dashboard`
 | Method | URL | Auth | Keterangan |

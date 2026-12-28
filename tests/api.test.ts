@@ -858,6 +858,38 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await staf('PUT', `/cabangs/${pusat}`, { tax_rate: 0 })).status, 403);
   });
 
+  it('jenis usaha diatur Owner per cabang, bawaannya UMKM', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('JenisUsaha');
+    const depok = await cabang('Depok');
+    const pilihan = (await owner('GET', '/flex-params/type/BUSINESS_TYPE?sort=created_at&order=asc')).body.data;
+    assert.deepEqual(pilihan.map((row: any) => row.value_param), ['UMKM', 'Supply Chain', 'Keduanya']);
+    const [umkm, supply, keduanya] = pilihan.map((row: any) => row.id);
+    const jenis = async (id: string) => (await owner('GET', `/cabangs/${id}`)).body.data.business_type_id;
+    const ubah = (id: string, business_type_id: unknown) => owner('PUT', `/cabangs/${id}`, { business_type_id });
+    assert.deepEqual([await jenis(pusat), await jenis(depok)], [umkm, umkm]);
+
+    assert.equal((await ubah(depok, supply)).status, 200);
+    assert.equal((await ubah(pusat, keduanya)).status, 200);
+    assert.deepEqual([await jenis(pusat), await jenis(depok)], [keduanya, supply]);
+    const filter = encodeURIComponent(JSON.stringify([{ key: 'business_type_id', operator: 'equal', value: supply }]));
+    assert.deepEqual((await owner('GET', `/cabangs?filter=${filter}`)).body.data.map((row: any) => row.id), [depok]);
+
+    // mengubah isian lain tidak mengembalikannya ke UMKM
+    assert.equal((await owner('PUT', `/cabangs/${depok}`, { address: 'Jl. Baru 1' })).status, 200);
+    assert.equal(await jenis(depok), supply);
+
+    // baris flex_params jenis lain bukan jenis usaha
+    const satuan = (await owner('GET', '/flex-params/type/UNIT')).body.data[0].id;
+    for (const salah of ['UMKM', null, crypto.randomUUID(), satuan]) assert.equal((await ubah(depok, salah)).status, 400, String(salah));
+    const staf = (await karyawan(await role('Cabang', ['Cabang']), depok)).call;
+    assert.equal((await staf('PUT', `/cabangs/${depok}`, { business_type_id: umkm })).status, 403);
+
+    const pabrik = { company_name: 'Pabrik', address: 'Jl. Pabrik 1', phone: '081234567890', open_time: '08:00', close_time: '17:00' };
+    const dibuat = await owner('POST', '/cabangs', { ...pabrik, business_type_id: keduanya });
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    assert.equal(await jenis(dibuat.body.data.id), keduanya);
+  });
+
   it('uang tunai yang diterima dicatat, dan ditolak kalau kurang', async () => {
     const { kasir, produk, metode, stok } = await setupKasir('Kembalian');
     await (await metode('TUNAI'))(true);

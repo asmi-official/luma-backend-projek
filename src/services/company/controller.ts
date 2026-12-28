@@ -135,6 +135,7 @@ const CABANG_FILTERABLE_KEYS = [
   'company_name',
   'company_code',
   'company_cabang',
+  'business_type_id',
   'address',
   'phone',
   'open_time',

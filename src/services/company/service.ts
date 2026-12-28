@@ -30,6 +30,7 @@ import {
 } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
+import { resolveBusinessType } from './business-type';
 import { parseTaxRate } from './tax';
 import { CompanyCreationAttributes } from './model';
 import {
@@ -75,7 +76,8 @@ export const createCompanyService = async (
   const company_code = await generateCompanyCode(t);
 
   const tax_rate = parseTaxRate(input.tax_rate ?? 0);
-  return createCompany({ ...input, tax_rate, owner_id, company_code } as CompanyCreationAttributes, t);
+  const business_type_id = await resolveBusinessType(input.business_type_id, t);
+  return createCompany({ ...input, tax_rate, business_type_id, owner_id, company_code } as CompanyCreationAttributes, t);
 };
 
 export const getAllCompaniesService = async (
@@ -254,6 +256,7 @@ export const createCabangService = async (
       open_time: normalizeTime(input.open_time, 'open_time'),
       close_time: normalizeTime(input.close_time, 'close_time'),
       tax_rate: parseTaxRate(input.tax_rate ?? 0),
+      business_type_id: await resolveBusinessType(input.business_type_id, t),
       user_id: requester.user_id,
       owner_id,
       header_id: pusat.id,
@@ -432,6 +435,7 @@ export const updateCabangService = async (
       ...(input.open_time !== undefined && { open_time: normalizeTime(input.open_time, 'open_time') }),
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
       ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
+      ...(input.business_type_id !== undefined && { business_type_id: await resolveBusinessType(input.business_type_id, t) }),
       updated_by: requester.email,
     },
     t

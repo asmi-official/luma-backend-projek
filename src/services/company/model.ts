@@ -11,6 +11,7 @@ export interface CompanyAttributes {
   open_time?: string | null;   // TIME → 'HH:mm:ss', jam operasional buka
   close_time?: string | null;  // jam operasional tutup
   tax_rate: string | number;   // persen pajak di Kasir, 0 = tanpa pajak
+  business_type_id: string;    // flex_params BUSINESS_TYPE: UMKM, Supply Chain, atau Keduanya
   user_id: string;
   owner_id?: string | null;
   header_id?: string | null;
@@ -48,6 +49,7 @@ class Company extends Model<CompanyAttributes, CompanyCreationAttributes> implem
   declare open_time: string | null;
   declare close_time: string | null;
   declare tax_rate: string;
+  declare business_type_id: string;
   declare user_id: string;
   declare owner_id: string | null;
   declare header_id: string | null;
@@ -120,6 +122,10 @@ Company.init(
       type: DataTypes.DECIMAL(5, 2),
       allowNull: false,
       defaultValue: 0,
+    },
+    business_type_id: {
+      type: DataTypes.UUID,
+      allowNull: false,
     },
     user_id: {
       type: DataTypes.UUID,
