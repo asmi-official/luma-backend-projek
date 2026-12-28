@@ -6,6 +6,7 @@ import FlexParam from '../flex-params/model';
 import Company from '../company/model';
 import User from '../users/model';
 import Product from '../products/model';
+import type { CustomerOrderState } from './types';
 import type { SoldProduct } from '../notifications/events';
 
 // kasir, cabang, dan metode yang sudah dihapus tetap tampil di riwayat
@@ -56,6 +57,21 @@ export const findAllTransactions = async (
     await SalesTransaction.count({ where, transaction: t }),
   ];
   return { rows, count };
+};
+
+const CUSTOMER_ORDER_STATES: Record<CustomerOrderState, { where: WhereOptions; order: OrderItem[] }> = {
+  // antrean menurut jam lunas, karena sebelum lunas pesanannya belum boleh dibuat
+  open: { where: { status: 'paid', delivered_at: null }, order: [['paid_at', 'ASC'], ['created_at', 'ASC'], ['id', 'ASC']] },
+  done: {
+    where: { [Op.or]: [{ status: 'refunded' }, { status: 'paid', delivered_at: { [Op.ne]: null } }] },
+    order: [[fn('COALESCE', col('SalesTransaction.delivered_at'), col('SalesTransaction.refunded_at')), 'DESC'], ['id', 'DESC']],
+  },
+};
+
+/** Pesanan dari menu QR menurut keadaannya */
+export const findCustomerOrders = async (state: CustomerOrderState, scope: WhereOptions[], page: number, limit: number, t: Transaction) => {
+  const { where, order } = CUSTOMER_ORDER_STATES[state];
+  return findAllTransactions({ [Op.and]: [{ customer_phone: { [Op.ne]: null } }, where, ...scope] }, order, page, limit, t);
 };
 
 /** Transaksi tes tetap ada di daftar, tetapi tidak dihitung */

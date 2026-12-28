@@ -461,6 +461,8 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/:id/receipt` | Kirim struk PDF ke WhatsApp pembeli dari nomor usahanya `{ phone }`. Hanya transaksi lunas; 409 kalau WhatsApp usaha belum terhubung, 429 kalau lebih dari 20 struk per menit. Nomornya tidak disimpan |
 | POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
 | POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
+| GET | `/customer-orders` | Pesanan dari menu QR. `order_state=open` (lunas dan belum dikirim, urut jam lunas dari yang paling lama) atau `done` (sudah dikirim atau di-refund, terbaru dulu), `company_id`, `search`. Butuh menu `Order Customer` |
+| POST | `/:id/delivery` | Tandai pesanan menu QR sudah dikirim `{ delivered: true }`, atau kembalikan ke antrean dengan `false`. Mengisi `delivered_at`. Butuh menu `Order Customer` |
 | POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason }`. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir` |
 
 - Pajak = `tax_rate` cabangnya (persen, default 0), diatur Owner lewat `PUT /api/cabangs/:id`. Tarifnya disalin ke transaksi, jadi struk lama tidak berubah
