@@ -45,7 +45,7 @@ export interface CreateCabangInput {
   open_time: string;          // Jam Operasional (Buka)
   close_time: string;         // Jam Operasional (Tutup)
   tax_rate?: string | number; // Pajak di Kasir dalam persen, default 0
-  business_type_id?: string;  // Jenis usaha (flex_params BUSINESS_TYPE), default UMKM
+  business_type_id?: string;  // Jenis usaha (flex_params BUSINESS_TYPE), default Layanan & Penjualan
   manager?: CabangManagerInput | null;
 }
 

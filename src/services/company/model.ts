@@ -11,7 +11,7 @@ export interface CompanyAttributes {
   open_time?: string | null;   // TIME → 'HH:mm:ss', jam operasional buka
   close_time?: string | null;  // jam operasional tutup
   tax_rate: string | number;   // persen pajak di Kasir, 0 = tanpa pajak
-  business_type_id: string;    // flex_params BUSINESS_TYPE: UMKM, Supply Chain, atau Keduanya
+  business_type_id: string;    // flex_params BUSINESS_TYPE: Layanan & Penjualan, Supply Chain, atau Keduanya
   user_id: string;
   owner_id?: string | null;
   header_id?: string | null;

@@ -13,7 +13,7 @@ export const VA_BANK_TYPE_PARAM = 'VA_BANK';
 // e-wallet yang didukung Midtrans, sama seperti VA_BANK
 export const EWALLET_TYPE_PARAM = 'EWALLET';
 
-// jenis usaha tiap cabang (UMKM, Supply Chain, Keduanya). global dan diisi lewat migration
+// jenis usaha tiap cabang (Layanan & Penjualan, Supply Chain, Keduanya). global dan diisi lewat migration
 export const BUSINESS_TYPE_PARAM = 'BUSINESS_TYPE';
 
 export interface FlexParamAttributes {

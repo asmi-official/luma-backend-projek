@@ -33,6 +33,11 @@ export const findFlexParamsByIds = async (ids: string[], t?: Transaction) => {
   return FlexParam.findAll({ where: { id: ids }, transaction: t });
 };
 
+/** Pilihan pertama sebuah master bersama, menurut urutan dibuatnya */
+export const findFirstSharedFlexParam = async (type_param: string, t?: Transaction) => {
+  return FlexParam.findOne({ where: { type_param, owner_id: null }, order: [['created_at', 'ASC']], transaction: t });
+};
+
 /** Id semua baris dengan nama itu, milik siapa pun; dipakai untuk mencocokkan nama metode bayar atau asal transaksi */
 export const findFlexParamIdsByName = async (type_param: string, names: string[], t?: Transaction): Promise<string[]> => {
   const rows = await FlexParam.findAll({

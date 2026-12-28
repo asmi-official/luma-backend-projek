@@ -383,7 +383,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
-- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `UMKM` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Belum mengubah menu atau aturan lain
+- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `Layanan & Penjualan` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Belum mengubah menu atau aturan lain
 
 ### Dashboard — `/api/dashboard`
 | Method | URL | Auth | Keterangan |
