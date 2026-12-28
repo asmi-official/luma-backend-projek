@@ -572,6 +572,7 @@ Aturan:
 - `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
 - Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
 
+- `shop_id` = toko partai usaha ini (`/shops/:id`), hanya kalau jenis usaha cabangnya `Keduanya`
 - `payment_methods` = metode aktif yang lewat Midtrans (`QRIS`, `E-WALLET`, `VA`). Kosong kalau Midtrans belum terhubung; tunai dibayar lewat Kasir
 
 ### Pesanan pelanggan — `/api/customer-orders`

@@ -1,8 +1,8 @@
 import type { Transaction } from 'sequelize';
 import { NotFoundError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
-import { sellsDirectly } from '../company/business-type';
-import { findCompanyById } from '../company/repository';
+import { findBulkSellers, sellsDirectly } from '../company/business-type';
+import { findCompanyById, findPusatByOwner } from '../company/repository';
 import { getCustomerPaymentMethods } from '../payment-methods/service';
 import { findMenuProducts } from '../products/repository';
 import { findActivePromos } from '../promos/repository';
@@ -13,6 +13,13 @@ export const findMenuBranch = async (company_id: string, t: Transaction) => {
   const branch = isUuid(company_id) ? await findCompanyById(company_id, t) : null;
   if (!branch?.owner_id) throw new NotFoundError('Menu tidak ditemukan');
   return { ...branch.get(), owner_id: branch.owner_id };
+};
+
+/** Toko partai usaha ini, kalau cabangnya berjenis Keduanya; pelanggan bisa berpindah dari menu eceran ke sana */
+const findBulkShopId = async (company_id: string, owner_id: string, t: Transaction): Promise<string | null> => {
+  const branch = await findCompanyById(company_id, t);
+  const [seller] = branch ? await findBulkSellers([branch], t) : [];
+  return seller?.sells_direct ? ((await findPusatByOwner(owner_id, t))?.id ?? null) : null;
 };
 
 /**
@@ -31,6 +38,7 @@ export const getCustomerMenuService = async (company_id: string, t: Transaction)
   return {
     // kosong berarti belum bisa memesan dari HP, hanya melihat menu
     payment_methods: await getCustomerPaymentMethods(branch.owner_id, t),
+    shop_id: await findBulkShopId(branch.id, branch.owner_id, t),
     branch: {
       name: branch.company_name,
       address: branch.address,

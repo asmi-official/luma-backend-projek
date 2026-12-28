@@ -972,6 +972,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual(Object.keys(toko.products[0]).filter((key) => ['cost_price', 'stock', 'owner_id', 'sku'].includes(key)), []);
     for (const salah of [pabrik, crypto.randomUUID(), 'x']) assert.equal((await publik(`/shops/${salah}`)).status, 404);
 
+    // menu QR menunjuk ke tokonya hanya di cabang yang menjual eceran dan partai
+    assert.deepEqual([(await publik(`/customer-menus/${pusat}`)).body.data.shop_id, (await publik(`/customer-menus/${pabrik}`)).body.data.shop_id], [pusat, null]);
+
     const daftar = async (nama: string) => {
       const phone = `08${crypto.randomInt(1e9, 9e9)}`;
       const res = await post('/api/users/register', {
