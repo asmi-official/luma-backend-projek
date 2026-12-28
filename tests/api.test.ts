@@ -270,6 +270,13 @@ const fakeMeta = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply));
 });
 
+// pengganti Content Posting API TikTok: info kreator untuk form posting
+const TIKTOK_PORT = 4989;
+const fakeTikTok = http.createServer((_req, res) => {
+  const data = { creator_nickname: 'Toko Tes', privacy_level_options: ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'], duet_disabled: true, max_video_post_duration_sec: 600 };
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data, error: { code: 'ok' } }));
+});
+
 // pengganti API Claude: mencatat panggilan ke tugas terjadwal milik Owner
 const CLAUDE_PORT = 4993;
 let claudeStatus = 200;
@@ -283,6 +290,7 @@ const fakeClaude = http.createServer(async (req, res) => {
 
 const aiEnv = {
   CLAUDE_API_URL: `http://127.0.0.1:${CLAUDE_PORT}`,
+  TIKTOK_API_URL: `http://127.0.0.1:${TIKTOK_PORT}`,
   META_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
   INSTAGRAM_GRAPH_URL: `http://127.0.0.1:${META_PORT}`,
   META_GRAPH_VERSION: 'v1',
@@ -389,6 +397,7 @@ before(async () => {
   fakeLumaMcp.listen(LUMA_MCP_PORT, '127.0.0.1');
   fakeClaude.listen(CLAUDE_PORT, '127.0.0.1');
   fakeMeta.listen(META_PORT, '127.0.0.1');
+  fakeTikTok.listen(TIKTOK_PORT, '127.0.0.1');
   fakeSmtp.listen(SMTP_PORT, '127.0.0.1');
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'dist', 'index.js')], {
     env: { ...process.env, ...aiEnv, NODE_ENV: 'production', DB_SYNC_ALTER: 'false', PORT: String(PORT) },
@@ -413,6 +422,7 @@ after(() => {
   fakeLumaMcp.close();
   fakeClaude.close();
   fakeMeta.close();
+  fakeTikTok.close();
   fakeSmtp.close();
 });
 
@@ -2549,6 +2559,55 @@ describe('akses karyawan mengikuti role dan cabang', () => {
       slideRequests.map(({ url }) => url),
       ['/v1/images/generations', ...Array(3).fill('/v1/images/edits'), '/v1/images/generations']
     );
+  });
+
+  it('TikTok hanya diposting setelah pengguna mengatur dan menyetujuinya', async () => {
+    const { owner, token } = await setup('TikTok');
+    const tiktok = await createMaster('SOCIAL_PLATFORMS', 'TikTok');
+    await createMaster('CONTENT_FORMATS', '1080x1350');
+    const akun = (await owner('POST', '/marketing-social-accounts', { platform_id: tiktok, publish_mode: 'manual', account_name: 'Toko TT' })).body.data.id;
+    process.env.ENCRYPTION_KEY = aiEnv.ENCRYPTION_KEY;
+    const db = openDatabase();
+    const run = (sql: string, replacements: object) => db.query(sql, { replacements: replacements as any });
+    await run(
+      `UPDATE marketing_social_accounts SET publish_mode = 'api', status = 'connected', external_id = 'tt-1', access_token = :token, token_expires_at = now() + interval '1 day' WHERE id = :akun`,
+      { akun, token: encrypt('token') }
+    );
+    const form = new FormData();
+    form.append('account_ids[]', akun);
+    form.append('placement', 'feed');
+    form.append('publish_at', new Date(Date.now() + 864e5).toISOString());
+    form.append('images', new Blob([new Uint8Array(await paint(1080, 1350))], { type: 'image/png' }), '1.png');
+    const unggah = (await (await fetch(`${URL}/api/marketing-contents/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form })).json()) as any;
+    const id = unggah.data[0].publications[0].id;
+    const tayang = async () => ((await owner('GET', '/marketing-publications')).body.data as any[]).find((row) => row.id === id);
+    const posting = () => runServices(`await require('./dist/services/marketing-publications/publisher').publishPublication('${id}');`);
+
+    // belum diatur: tidak pernah sampai ke TikTok
+    await posting();
+    assert.deepEqual([(await tayang()).status, (await tayang()).error], ['skipped', 'Atur dulu posting TikTok ini di Jadwal Tayang, lalu kirim']);
+
+    const creator = await owner('GET', `/marketing-publications/${id}/tiktok`);
+    assert.equal(creator.status, 200, JSON.stringify(creator.body));
+    assert.deepEqual([creator.body.data.nickname, creator.body.data.duet_disabled, creator.body.data.max_duration_sec], ['Toko Tes', true, 600]);
+
+    const simpan = (body: object) => owner('PUT', `/marketing-publications/${id}/tiktok`, body);
+    assert.equal((await simpan({ title: 'Halo' })).body.errors[0].field, 'privacy_level');
+    assert.equal((await simpan({ privacy_level: 'SELF_ONLY', branded_content: true })).status, 400);
+    const tersimpan = await simpan({ title: ' Halo ', privacy_level: 'SELF_ONLY', allow_comment: true });
+    assert.equal(tersimpan.status, 200, JSON.stringify(tersimpan.body));
+    const baris = await tayang();
+    assert.equal(baris.status, 'pending');
+    assert.deepEqual([baris.tiktok_settings.title, baris.tiktok_settings.allow_comment, baris.tiktok_settings.allow_duet], ['Halo', true, false]);
+
+    // file kontennya berganti: persetujuan lama tidak berlaku
+    await run('UPDATE marketing_contents SET result_url = :url WHERE id = :content', { url: 'https://api.luma.test/lain.jpg', content: baris.content_id });
+    await posting();
+    assert.equal((await tayang()).status, 'skipped');
+    await db.close();
+
+    const orangLain = await setup('TikTokLain');
+    assert.equal((await orangLain.owner('GET', `/marketing-publications/${id}/tiktok`)).status, 404);
   });
 
   it('Audiens: dibaca dari platform, disimpan per hari, dan dibatasi per cabang', async () => {

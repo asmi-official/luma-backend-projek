@@ -13,6 +13,7 @@ import {
 } from '../../clients/meta-publish';
 import { publishTikTokVideo } from '../../clients/tiktok';
 import { imageToVideo } from './video';
+import { approvedTikTokSettings, TIKTOK_SETTINGS_REASON, type TikTokSettings } from './tiktok-settings';
 import { NOT_APPROVED_REASON, postsAutomatically } from './channels';
 import { notifyPublications } from '../notifications/events';
 import { failStalePublishing, findPublicationById, updatePublication } from './repository';
@@ -27,13 +28,11 @@ import type MarketingContent from '../marketing-contents/model';
  * Memposting satu tayang yang jatuh tempo (dipanggil worker marketing-publisher). Akun otomatis langsung
  * diposting begitu kontennya jadi (tanpa persetujuan). Akun manual (atau platform yang belum didukung API)
  * menunggu kontennya disetujui, lalu ditandai "manual": pemilik mengunggah sendiri dari menu Jadwal Tayang.
+ * Akun TikTok baru diposting setelah pengguna mengisi pengaturannya (lihat tiktok-settings.ts).
  * Slide dan Story diposting ke Facebook dan Instagram saja (lihat assertAccountsAccept).
  * Konten gambar: Facebook foto, Instagram foto, TikTok video pendek dari gambarnya. Konten video: Facebook video
  * Halaman, Instagram Reels, TikTok video apa adanya.
  */
-
-// privasi post TikTok: aplikasi yang belum diaudit TikTok (sandbox) hanya boleh SELF_ONLY (post privat)
-const tiktokPrivacy = () => process.env.TIKTOK_POST_PRIVACY?.trim() || 'SELF_ONLY';
 
 // server yang mati lama tidak memposting konten basi: tayang otomatis yang terlambat lebih dari ini dilewati
 const LATE_LIMIT_MS = 6 * 60 * 60 * 1000;
@@ -53,6 +52,7 @@ interface PublishInput {
   content: MarketingContent;
   media: Buffer; // file gambar, atau MP4 untuk konten video
   mimeType: string;
+  tiktokSettings: TikTokSettings | null;
 }
 
 const detectMime = (buffer: Buffer, mediaType: string): string => {
@@ -103,14 +103,15 @@ const PUBLISHERS: Record<string, (input: PublishInput) => Promise<PublishedPost>
     if (content.media_type === 'story') return publishInstagramStory({ igUserId, accessToken, imageUrl: url });
     return publishInstagramImage({ igUserId, accessToken, imageUrl: url, caption });
   },
-  tiktok: async ({ accessToken, content, media }) =>
-    publishTikTokVideo({
+  tiktok: async ({ accessToken, content, media, tiktokSettings }) => {
+    if (!tiktokSettings) throw new AppError(TIKTOK_SETTINGS_REASON, 400);
+    return publishTikTokVideo({
       accessToken,
       // konten gambar diubah jadi video pendek; konten video diunggah apa adanya
       video: content.media_type === 'video' ? media : await imageToVideo(media),
-      caption: content.caption ?? '',
-      privacyLevel: tiktokPrivacy(),
-    }),
+      options: tiktokSettings,
+    });
+  },
 };
 
 /**
@@ -153,7 +154,8 @@ export const publishPublication = async (id: string): Promise<void> => {
       await fail('skipped', 'Akun sosial media sudah dihapus');
       return;
     }
-    const publish = PUBLISHERS[account.platform?.value_param.trim().toLowerCase() ?? ''];
+    const platform = account.platform?.value_param.trim().toLowerCase() ?? '';
+    const publish = PUBLISHERS[platform];
     const auto = postsAutomatically(account) && publish !== undefined;
 
     const content = publication.content_id ? await findContentById(publication.content_id) : null;
@@ -170,6 +172,12 @@ export const publishPublication = async (id: string): Promise<void> => {
     }
     if (Date.now() - publication.scheduled_at.getTime() > LATE_LIMIT_MS) {
       await fail('skipped', 'Terlewat: server tidak berjalan saat jam tayang');
+      return;
+    }
+
+    const tiktokSettings = approvedTikTokSettings(publication, content.result_url);
+    if (platform === 'tiktok' && !tiktokSettings) {
+      await fail('skipped', TIKTOK_SETTINGS_REASON);
       return;
     }
 
@@ -194,6 +202,7 @@ export const publishPublication = async (id: string): Promise<void> => {
       content,
       media,
       mimeType: detectMime(media, content.media_type),
+      tiktokSettings,
     });
     await updatePublication(id, {
       status: 'published',

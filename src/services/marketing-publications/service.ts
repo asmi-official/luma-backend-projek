@@ -40,7 +40,7 @@ export const resolvePostingAccounts = async (value: unknown, company_id: string 
   return ids.map((id) => accounts.find((account) => account.id === id)!);
 };
 
-const getOwnedPublication = async (id: string, requester: Requester, t: Transaction) => {
+export const getOwnedPublication = async (id: string, requester: Requester, t: Transaction) => {
   const owner_id = await resolveOwnerId(requester, t);
   const publication = await findPublicationById(id, t);
   if (!publication || publication.owner_id !== owner_id) throw new NotFoundError('Jadwal tayang tidak ditemukan');

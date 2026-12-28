@@ -238,41 +238,92 @@ const postJson = async <T>(path: string, accessToken: string, payload: unknown):
   }
 };
 
+export const TIKTOK_PRIVACY_LEVELS = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'] as const;
+export type TikTokPrivacy = (typeof TIKTOK_PRIVACY_LEVELS)[number];
+
+/** Yang dipilih pengguna untuk satu postingan */
+export interface TikTokPostOptions {
+  title: string;
+  privacy_level: TikTokPrivacy;
+  allow_comment: boolean;
+  allow_duet: boolean;
+  allow_stitch: boolean;
+  own_brand: boolean; // mempromosikan usaha sendiri
+  branded_content: boolean; // kerja sama berbayar dengan pihak lain
+  ai_generated: boolean;
+}
+
+/** Info akun yang wajib ditampilkan di form posting, dan pilihan yang diizinkan akun itu */
+export interface TikTokCreator {
+  nickname: string;
+  username: string | null;
+  avatar_url: string | null;
+  privacy_options: TikTokPrivacy[];
+  comment_disabled: boolean;
+  duet_disabled: boolean;
+  stitch_disabled: boolean;
+  max_duration_sec: number | null;
+}
+
+interface TikTokCreatorResponse {
+  creator_nickname?: string;
+  creator_username?: string;
+  creator_avatar_url?: string;
+  privacy_level_options?: TikTokPrivacy[];
+  comment_disabled?: boolean;
+  duet_disabled?: boolean;
+  stitch_disabled?: boolean;
+  max_video_post_duration_sec?: number;
+}
+
+export const getTikTokCreator = async (accessToken: string): Promise<TikTokCreator> => {
+  const creator = await postJson<TikTokCreatorResponse>('/post/publish/creator_info/query/', accessToken, {});
+  if (creator.error?.code && creator.error.code !== 'ok') throw publishFailed(creator, 'info akun tidak bisa dibaca', 'cek akun');
+  const info = creator.data ?? {};
+  return {
+    nickname: info.creator_nickname ?? '',
+    username: info.creator_username ?? null,
+    avatar_url: info.creator_avatar_url ?? null,
+    privacy_options: info.privacy_level_options ?? [],
+    comment_disabled: info.comment_disabled ?? false,
+    duet_disabled: info.duet_disabled ?? false,
+    stitch_disabled: info.stitch_disabled ?? false,
+    max_duration_sec: info.max_video_post_duration_sec ?? null,
+  };
+};
+
+// aplikasi yang belum lolos audit TikTok hanya boleh memposting privat, ke akun yang juga privat
+const UNAUDITED_CODE = 'unaudited_client_can_only_post_to_private_accounts';
+
 /**
  * Posting satu video ke akun TikTok (izin video.publish): cek info kreator, minta alamat upload, unggah
  * file sekaligus (satu chunk, video pendek), lalu tunggu TikTok selesai memprosesnya.
- * privacyLevel: aplikasi yang belum diaudit TikTok (sandbox) hanya boleh SELF_ONLY (post privat).
  */
-export const publishTikTokVideo = async (input: {
-  accessToken: string;
-  video: Buffer;
-  caption: string;
-  privacyLevel: string;
-}): Promise<TikTokPost> => {
-  const creator = await postJson<{ privacy_level_options?: string[]; max_video_post_duration_sec?: number }>(
-    '/post/publish/creator_info/query/',
-    input.accessToken,
-    {}
-  );
-  if (creator.error?.code && creator.error.code !== 'ok') throw publishFailed(creator, 'info akun tidak bisa dibaca', 'cek akun');
-  const options = creator.data?.privacy_level_options ?? [];
-  if (options.length > 0 && !options.includes(input.privacyLevel)) {
-    throw new AppError(`Akun TikTok ini tidak mengizinkan privasi ${input.privacyLevel} (pilihan: ${options.join(', ')}). Ubah TIKTOK_POST_PRIVACY`, 400);
+export const publishTikTokVideo = async (input: { accessToken: string; video: Buffer; options: TikTokPostOptions }): Promise<TikTokPost> => {
+  const { options } = input;
+  const creator = await getTikTokCreator(input.accessToken);
+  if (creator.privacy_options.length > 0 && !creator.privacy_options.includes(options.privacy_level)) {
+    throw new AppError('Akun TikTok ini tidak lagi mengizinkan pilihan privasi itu. Atur ulang posting TikTok-nya, lalu kirim lagi', 400);
   }
 
   const size = input.video.length;
   const init = await postJson<{ publish_id?: string; upload_url?: string }>('/post/publish/video/init/', input.accessToken, {
     post_info: {
-      // judul TikTok maksimal 2200 karakter: caption konten dipakai apa adanya
-      title: input.caption.slice(0, 2200),
-      privacy_level: input.privacyLevel,
-      disable_duet: false,
-      disable_comment: false,
-      disable_stitch: false,
+      title: options.title,
+      privacy_level: options.privacy_level,
+      disable_duet: !options.allow_duet || creator.duet_disabled,
+      disable_comment: !options.allow_comment || creator.comment_disabled,
+      disable_stitch: !options.allow_stitch || creator.stitch_disabled,
+      brand_organic_toggle: options.own_brand,
+      brand_content_toggle: options.branded_content,
+      is_aigc: options.ai_generated,
       video_cover_timestamp_ms: 1000,
     },
     source_info: { source: 'FILE_UPLOAD', video_size: size, chunk_size: size, total_chunk_count: 1 },
   });
+  if (init.error?.code === UNAUDITED_CODE) {
+    throw new AppError('Selama Luma belum lolos audit TikTok, postingan hanya bisa "Hanya saya" dan akun TikTok-nya harus privat', 400);
+  }
   const publishId = init.data?.publish_id;
   const uploadUrl = init.data?.upload_url;
   if (!publishId || !uploadUrl || (init.error?.code && init.error.code !== 'ok')) throw publishFailed(init, 'upload tidak bisa dimulai', 'posting');
