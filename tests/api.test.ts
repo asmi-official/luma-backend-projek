@@ -943,6 +943,110 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([...partai(salinan), salinan.sell_price, salinan.cost_price], ['7500.00', 500, 14, '9000.00', '5000.00']);
   });
 
+  it('toko online: pembeli berakun memesan partai, satu SO per cabang, dan supplier menjawabnya', async () => {
+    const { owner, pusat, cabang, role, karyawan, produk } = await setupKasir('TokoPartai');
+    const publik = async (route: string) => {
+      const res = await fetch(`${URL}/api${route}`);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const pabrik = await cabang('Pabrik');
+    const jenis = new Map<string, string>((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    const ubahJenis = async (id: string, nama: string) =>
+      assert.equal((await owner('PUT', `/cabangs/${id}`, { business_type_id: jenis.get(nama) })).status, 200);
+
+    const parfum = await produk('Parfum', 45000, 5);
+    assert.equal((await owner('PUT', `/products/${parfum}`, { bulk_price: 25000, min_order: 500, lead_time_days: 14 })).status, 200);
+    const eceran = await produk('Sampel', 5000, 5);
+    const kategori = await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Bibit', company_id: pabrik });
+    const bibit = (await owner('POST', '/products', {
+      name: 'Bibit', category: 'Bibit', category_id: kategori.body.data.id, company_id: pabrik, unit: 'liter', cost_price: 1, bulk_price: 850000, min_order: 5,
+    })).body.data.id;
+
+    // semua cabang masih Layanan & Penjualan, jadi tokonya belum ada
+    assert.equal((await publik(`/shops/${pusat}`)).status, 404);
+    await ubahJenis(pusat, 'Keduanya');
+    await ubahJenis(pabrik, 'Supply Chain');
+    const toko = (await publik(`/shops/${pusat}`)).body.data;
+    assert.deepEqual(new Set(toko.products.map((row: any) => row.id)), new Set([parfum, bibit]));
+    assert.deepEqual(toko.branches.map((row: any) => [row.id, row.sells_direct]).sort(), [[pusat, true], [pabrik, false]].sort());
+    assert.deepEqual(Object.keys(toko.products[0]).filter((key) => ['cost_price', 'stock', 'owner_id', 'sku'].includes(key)), []);
+    for (const salah of [pabrik, crypto.randomUUID(), 'x']) assert.equal((await publik(`/shops/${salah}`)).status, 404);
+
+    const daftar = async (nama: string) => {
+      const phone = `08${crypto.randomInt(1e9, 9e9)}`;
+      const res = await post('/api/users/register', {
+        full_name: nama, email: `${nama}-${phone}@luma.test`.toLowerCase(), phone, password: 'rahasia123', role: 'Pembeli', agree: true,
+      });
+      const { data } = (await res.json()) as any;
+      assert.deepEqual([res.status, data.user.type_user], [201, 'pembeli']);
+      return api(data.access_token);
+    };
+    const pembeli = await daftar('Rina');
+    const pesanan = {
+      shop_id: pusat, buyer_name: 'Toko Harum', contact_name: 'Rina', contact_phone: '+62 812-3456-7890', address: 'Jl. Contoh 10', customer_po_no: 'PO-18',
+      items: [{ product_id: parfum, quantity: 600 }, { product_id: bibit, quantity: 5 }], total: 19250000,
+    };
+    const tanpaAkun = await post('/api/buyer-orders', pesanan);
+    assert.equal(tanpaAkun.status, 401);
+    assert.equal((await pembeli('POST', '/buyer-orders', { ...pesanan, address: ' ' })).body.errors[0].message, 'Alamat pengiriman wajib diisi');
+    assert.match((await pembeli('POST', '/buyer-orders', { ...pesanan, total: 1 })).body.message, /Harga baru saja berubah/);
+    const kurang = await pembeli('POST', '/buyer-orders', { ...pesanan, items: [{ product_id: parfum, quantity: 499 }] });
+    assert.deepEqual([kurang.status, kurang.body.message], [409, 'Jumlahnya kurang dari minimal order: Parfum minimal 500 porsi']);
+    assert.match((await pembeli('POST', '/buyer-orders', { ...pesanan, items: [{ product_id: eceran, quantity: 1 }] })).body.message, /sudah tidak dijual/);
+
+    const dibuat = await pembeli('POST', '/buyer-orders', pesanan);
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    assert.deepEqual(dibuat.body.data.map((row: any) => [row.company_id, row.total, row.contact_phone, row.status]).sort(), [
+      [pusat, '15000000.00', '081234567890', 'waiting'], [pabrik, '4250000.00', '081234567890', 'waiting'],
+    ].sort());
+    for (const { so_no, owner_id } of dibuat.body.data) {
+      assert.match(so_no, /^SO\/\d{4}\/\w+\/\d{7}$/);
+      assert.equal(owner_id, undefined);
+    }
+    const soPusat = dibuat.body.data.find((row: any) => row.company_id === pusat);
+    const soPabrik = dibuat.body.data.find((row: any) => row.company_id === pabrik);
+
+    // pembeli hanya melihat pesanannya sendiri, dan tidak bisa membuka data usaha mana pun
+    const lain = await daftar('Budi');
+    assert.equal((await lain('GET', `/buyer-orders/${soPusat.id}`)).status, 404);
+    assert.equal((await lain('GET', '/buyer-orders')).body.meta.total, 0);
+    assert.deepEqual((await pembeli('GET', '/buyer-orders/suppliers')).body.data.map((row: any) => [row.shop_id, row.order_count]), [[pusat, 2]]);
+    assert.deepEqual((await pembeli('GET', '/users/profile')).body.data.menus, []);
+    for (const alamat of ['/sales-orders', `/sales-orders/${soPusat.id}`, '/products', '/transactions', '/karyawan', '/inventories/batches', '/purchases']) {
+      const { status } = await pembeli('GET', alamat);
+      assert.equal(status, 403, alamat);
+    }
+    assert.equal((await pembeli('POST', `/sales-orders/${soPusat.id}/confirm`)).status, 403);
+
+    // karyawan hanya melihat SO cabangnya, dan harus punya menunya
+    const staf = (await karyawan(await role('Gudang', ['Sales Order']), pabrik)).call;
+    assert.deepEqual((await staf('GET', '/sales-orders')).body.data.map((row: any) => row.id), [soPabrik.id]);
+    assert.equal((await staf('POST', `/sales-orders/${soPusat.id}/confirm`)).status, 404);
+    const kabar = (await staf('GET', '/notifications')).body.data.filter((row: any) => row.type === 'SALES_ORDER_NEW');
+    assert.deepEqual(kabar.map((row: any) => row.reference_id), [soPabrik.id]);
+
+    assert.equal((await staf('POST', `/sales-orders/${soPabrik.id}/reject`, {})).status, 400);
+    assert.equal((await staf('POST', `/sales-orders/${soPabrik.id}/reject`, { reason: 'Bahan habis' })).body.data.status, 'rejected');
+    const berebut = await Promise.all([1, 2].map(() => owner('POST', `/sales-orders/${soPusat.id}/confirm`)));
+    assert.deepEqual(berebut.map(({ status }) => status).sort(), [200, 409]);
+    const dilihat = (await pembeli('GET', `/buyer-orders/${soPabrik.id}`)).body.data;
+    assert.deepEqual([dilihat.status, dilihat.reject_reason], ['rejected', 'Bahan habis']);
+
+    assert.deepEqual((await owner('GET', '/sales-orders?status=confirmed&search=harum')).body.data.map((row: any) => row.id), [soPusat.id]);
+    assert.equal((await owner('GET', '/sales-orders?status=salah')).status, 400);
+
+    // isi SO tidak ikut berubah saat produknya diedit
+    assert.equal((await owner('PUT', `/products/${parfum}`, { name: 'Parfum Baru', bulk_price: 1 })).status, 200);
+    const [isi] = (await owner('GET', `/sales-orders/${soPusat.id}`)).body.data.items;
+    assert.deepEqual([isi.product_name, isi.quantity, isi.price, isi.lead_time_days], ['Parfum', 600, '25000.00', 14]);
+
+    // Owner usaha lain memesan dengan akun Luma-nya sendiri, tetapi tidak melihat SO supplier
+    const usahaLain = await setupKasir('PembeliOwner');
+    assert.equal((await usahaLain.owner('POST', '/buyer-orders', { ...pesanan, items: [{ product_id: bibit, quantity: 5 }], total: 4250000 })).status, 201);
+    assert.equal((await usahaLain.owner('GET', '/sales-orders')).body.meta.total, 0);
+    assert.equal((await usahaLain.owner('GET', `/sales-orders/${soPusat.id}`)).status, 404);
+  });
+
   it('uang tunai yang diterima dicatat, dan ditolak kalau kurang', async () => {
     const { kasir, produk, metode, stok } = await setupKasir('Kembalian');
     await (await metode('TUNAI'))(true);

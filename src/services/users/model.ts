@@ -4,13 +4,17 @@ import sequelize from '../../databases';
 // nilai role khusus/reserved untuk pemilik grup usaha, wajib persis 'Owner' (kapital)
 export const OWNER_ROLE = 'Owner';
 
+/** Pembeli toko online. Tidak terhubung ke usaha mana pun, jadi tidak punya menu dan tidak bisa membaca data usaha */
+export const BUYER_ROLE = 'Pembeli';
+
 // asal-usul user, berbeda dari `role` (yang mengatur hak akses menu):
 // - owner            : pendaftar utama lewat register
 // - pengelola_cabang : dibuat otomatis dari form Tambah Cabang
 // - karyawan         : dibuat dari menu Karyawan
-export type TypeUser = 'owner' | 'pengelola_cabang' | 'karyawan';
+// - pembeli          : mendaftar di toko online untuk memesan partai
+export type TypeUser = 'owner' | 'pengelola_cabang' | 'karyawan' | 'pembeli';
 
-export const TYPE_USERS: TypeUser[] = ['owner', 'pengelola_cabang', 'karyawan'];
+export const TYPE_USERS: TypeUser[] = ['owner', 'pengelola_cabang', 'karyawan', 'pembeli'];
 
 export interface UserAttributes {
   id: string;

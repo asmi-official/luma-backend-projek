@@ -1,8 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import { Transaction } from 'sequelize';
 import { hashPassword, comparePassword } from '../../utils/bcrypt';
 import { generateTokenPair, refreshAccessToken, verifyRefreshToken } from '../../utils/jwt';
 import { findUserByEmail, findUserByUsername, findUserByPhone, findUserById, createUser, updateUser, deleteUser } from './repository';
-import { OWNER_ROLE } from './model';
+import { BUYER_ROLE, OWNER_ROLE, type TypeUser } from './model';
 import { ConflictError, UnauthorizedError, BadRequestError, ForbiddenError, NotFoundError } from '../../utils/app-error';
 import { RegisterInput, LoginInput, CreateEmployeeInput, UpdateProfileInput } from './types';
 import { assertNotOwnerRole, findOwnerId } from '../access/service';
@@ -10,6 +11,12 @@ import { createCompanyService } from '../company/service';
 import { findCompanyById } from '../company/repository';
 import { saveAttachment } from '../documents/service';
 import { findKaryawanByUserId, touchKaryawanLastLogin, updateKaryawanByUserId } from '../karyawan/repository';
+
+const REGISTERED_TYPES: Record<string, TypeUser> = { [OWNER_ROLE]: 'owner', [BUYER_ROLE]: 'pembeli' };
+
+// form pembeli tidak meminta username, karena masuknya memakai email
+const createBuyerUsername = (email: string): string =>
+  `${email.split('@')[0]!.slice(0, 30)}-${randomBytes(4).toString('hex')}`;
 
 export const registerService = async (input: RegisterInput, t: Transaction) => {
   const existingEmail = await findUserByEmail(input.email, t);
@@ -38,7 +45,8 @@ export const registerService = async (input: RegisterInput, t: Transaction) => {
     ]);
   }
 
-  const existingUsername = await findUserByUsername(input.username, t);
+  const username = input.role === BUYER_ROLE ? createBuyerUsername(input.email) : input.username;
+  const existingUsername = await findUserByUsername(username, t);
   if (existingUsername) {
     throw new ConflictError('Username sudah digunakan', [
       { field: 'username', message: 'Username sudah digunakan' },
@@ -53,9 +61,9 @@ export const registerService = async (input: RegisterInput, t: Transaction) => {
     phone: input.phone,
     password: hashedPassword,
     role: input.role,
-    // pendaftar lewat register: Owner → 'owner', selain itu dianggap karyawan
-    type_user: input.role === OWNER_ROLE ? 'owner' : 'karyawan',
-    username: input.username,
+    // selain Owner dan Pembeli dianggap karyawan
+    type_user: REGISTERED_TYPES[input.role] ?? 'karyawan',
+    username,
     photo_id: null,
     photo_url: null,
     agree: input.agree,
@@ -83,6 +91,7 @@ export const registerService = async (input: RegisterInput, t: Transaction) => {
       email: user.email,
       full_name: user.full_name,
       role: user.role,
+      type_user: user.type_user,
     },
   };
 };
@@ -274,6 +283,7 @@ export const loginService = async (input: LoginInput, t: Transaction) => {
       email: user.email,
       full_name: user.full_name,
       role: user.role,
+      type_user: user.type_user,
     },
   };
 };

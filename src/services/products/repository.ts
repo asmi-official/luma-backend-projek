@@ -152,6 +152,16 @@ export const findMenuProducts = async (company_id: string, t: Transaction) => {
   });
 };
 
+/** Produk aktif yang dijual partai di beberapa cabang, semuanya atau hanya id yang diminta */
+export const findBulkProducts = async (company_ids: string[], ids: string[] | undefined, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id: company_ids, active: true, bulk_price: { [Op.gt]: 0 }, ...(ids && { id: ids }) },
+    attributes: ['id', 'company_id', 'name', 'category', 'description', 'photo_url', 'unit', 'bulk_price', 'min_order', 'lead_time_days'],
+    order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
 /** Yang diperlukan untuk mengenali produk yang sudah ada di beberapa cabang */
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
