@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import sequelize from '../../databases';
 import { getPublicationsService, retryPublicationService, cancelPublicationService, markPublishedService, deletePublicationsService } from './service';
+import { getTikTokCreatorService, saveTikTokSettingsService } from './tiktok-settings';
 import { sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import type { PublicationListQuery } from './types';
@@ -54,6 +55,27 @@ export const markPublished = async (req: Request, res: Response): Promise<void> 
 
     await t.commit();
     sendSuccess(res, result, 'Tayang ditandai sudah tayang');
+  } catch (err) {
+    await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const getTikTokCreator = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getTikTokCreatorService(req.params['id'] as string, req.user!), 'Berhasil mengambil info akun TikTok');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const saveTikTokSettings = async (req: Request, res: Response): Promise<void> => {
+  const t = await sequelize.transaction();
+  try {
+    const result = await saveTikTokSettingsService(req.params['id'] as string, req.body ?? {}, req.user!, t);
+
+    await t.commit();
+    sendSuccess(res, result, 'Pengaturan TikTok disimpan');
   } catch (err) {
     await t.rollback();
     handleError(err, res);

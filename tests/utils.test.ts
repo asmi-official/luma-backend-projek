@@ -15,6 +15,7 @@ import { parsePeriod } from '../src/services/dashboard/period';
 import { MAX_BRANCHES, pickBranches, pickEmployees, pickProducts, type ProductCandidate } from '../src/services/sandbox/selection';
 import { extractFiles, safeFileName } from '../src/services/ai-analyst/file-maker';
 import { publishFacebookCarousel, publishFacebookStory, publishInstagramCarousel, publishInstagramStory } from '../src/clients/meta-publish';
+import { publishTikTokVideo, type TikTokPostOptions } from '../src/clients/tiktok';
 import { readFacebookAudience, readFacebookPost, readInstagramAudience, readInstagramPost } from '../src/clients/meta-insights';
 import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing-contents/canvas';
 import { comparePosts } from '../src/services/marketing-contents/evaluation';
@@ -512,5 +513,51 @@ describe('jadwal konten mingguan', () => {
     assert.equal(mediaTypeFor(options, { media_type: 'carousel' }, 'Instagram'), 'carousel');
     assert.equal(mediaTypeFor(options, { media_type: 'story' }, 'TikTok'), null);
     assert.equal(mediaTypeFor({ ...options, facebook_single_image: false }, { media_type: 'carousel' }, 'Facebook'), 'carousel');
+  });
+});
+
+describe('posting TikTok', () => {
+  const inits: any[] = [];
+  let creator: object;
+  let initError: string | null;
+  const tiktok = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const send = (data: object, code = 'ok') => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data, error: { code } }));
+    if (req.url?.endsWith('/creator_info/query/')) return void send(creator);
+    if (req.url?.endsWith('/video/init/')) {
+      inits.push(JSON.parse(Buffer.concat(chunks).toString()).post_info);
+      return void (initError ? send({}, initError) : send({ publish_id: 'p1', upload_url: `${process.env['TIKTOK_API_URL']}/upload` }));
+    }
+    send({ status: 'PUBLISH_COMPLETE', publicaly_available_post_id: ['77'] });
+  });
+  const options: TikTokPostOptions = {
+    title: 'Halo', privacy_level: 'PUBLIC_TO_EVERYONE', allow_comment: true, allow_duet: true, allow_stitch: false,
+    own_brand: true, branded_content: false, ai_generated: true,
+  };
+  const post = (changes: Partial<TikTokPostOptions> = {}) => publishTikTokVideo({ accessToken: 't', video: Buffer.from('mp4'), options: { ...options, ...changes } });
+
+  beforeEach(async () => {
+    inits.length = 0;
+    initError = null;
+    creator = { privacy_level_options: ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'], duet_disabled: true };
+    await new Promise<void>((resolve) => tiktok.listen(0, '127.0.0.1', resolve));
+    process.env['TIKTOK_API_URL'] = `http://127.0.0.1:${(tiktok.address() as AddressInfo).port}`;
+  });
+  afterEach(() => new Promise((resolve) => tiktok.close(resolve)));
+
+  it('memakai pilihan pengguna, dan interaksi yang dimatikan akunnya tetap mati', async () => {
+    assert.deepEqual(await post(), { id: '77', permalink: 'https://www.tiktok.com/video/77' });
+    assert.deepEqual(inits[0], {
+      title: 'Halo', privacy_level: 'PUBLIC_TO_EVERYONE', disable_comment: false, disable_duet: true, disable_stitch: true,
+      brand_organic_toggle: true, brand_content_toggle: false, is_aigc: true, video_cover_timestamp_ms: 1000,
+    });
+  });
+
+  it('menolak privasi yang tidak diizinkan akun, dan menjelaskan batas sebelum lolos audit', async () => {
+    await assert.rejects(post({ privacy_level: 'FOLLOWER_OF_CREATOR' }), /tidak lagi mengizinkan/);
+    assert.equal(inits.length, 0);
+    initError = 'unaudited_client_can_only_post_to_private_accounts';
+    await assert.rejects(post(), /belum lolos audit TikTok/);
   });
 });

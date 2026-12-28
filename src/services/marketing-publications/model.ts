@@ -1,6 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 import type { PostInsights } from '../../clients/meta-insights';
+import type { TikTokSettings } from './tiktok-settings';
 
 /**
  * Tahap posting satu tayang di satu akun:
@@ -29,6 +30,7 @@ export interface MarketingPublicationAttributes {
   published_at: Date | null;
   insights: PostInsights | null; // hasil postingan di platform, diperbarui worker marketing-audience
   insights_at: Date | null;
+  tiktok_settings: TikTokSettings | null; // pilihan pengguna untuk posting TikTok; kosong = belum disetujui
   user_id: string;
   owner_id: string;
   company_id: string | null; // cabang pemilik
@@ -54,6 +56,7 @@ export interface MarketingPublicationCreationAttributes
     | 'published_at'
     | 'insights'
     | 'insights_at'
+    | 'tiktok_settings'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -75,6 +78,7 @@ class MarketingPublication
   declare published_at: Date | null;
   declare insights: PostInsights | null;
   declare insights_at: Date | null;
+  declare tiktok_settings: TikTokSettings | null;
   declare user_id: string;
   declare owner_id: string;
   declare company_id: string | null;
@@ -163,6 +167,11 @@ MarketingPublication.init(
     },
     insights_at: {
       type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null,
+    },
+    tiktok_settings: {
+      type: DataTypes.JSONB,
       allowNull: true,
       defaultValue: null,
     },
