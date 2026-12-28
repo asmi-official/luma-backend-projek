@@ -2643,6 +2643,14 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await stafB.call('POST', `/marketing-audience/${ig}/refresh`)).status, 404);
     const tanpaMenu = await karyawan(await role('Staf Lain', ['Konten']), a);
     assert.equal((await tanpaMenu.call('GET', '/marketing-audience')).status, 403);
+
+    // akun yang diputus tidak menyisakan token di database
+    assert.equal((await owner('DELETE', `/marketing-social-accounts/${ig}`)).status, 200);
+    const putus = openDatabase();
+    const [[sisa]] = (await putus.query('SELECT access_token, refresh_token, deleted_at FROM marketing_social_accounts WHERE id = :ig', { replacements: { ig } })) as any;
+    await putus.close();
+    assert.ok(sisa.deleted_at);
+    assert.deepEqual([sisa.access_token, sisa.refresh_token], [null, null]);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

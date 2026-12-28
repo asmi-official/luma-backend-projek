@@ -88,7 +88,11 @@ export const updateSocialAccount = async (
 };
 
 export const deleteSocialAccount = async (id: string, deleted_by: string, t?: Transaction) => {
-  await MarketingSocialAccount.update({ deleted_by }, { where: { id }, transaction: t });
+  // barisnya hanya ditandai terhapus, jadi tokennya dikosongkan supaya akses ke akun pengguna tidak ikut tersimpan
+  await MarketingSocialAccount.update(
+    { deleted_by, access_token: null, refresh_token: null, token_expires_at: null },
+    { where: { id }, transaction: t }
+  );
   return MarketingSocialAccount.destroy({ where: { id }, transaction: t });
 };
 
