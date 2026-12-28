@@ -76,6 +76,9 @@ luma-backend-projek/
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
+│       ├── shops/                      # Toko online partai satu usaha (tanpa login, tanpa tabel sendiri)
+│       ├── sales-orders/               # Sales Order (SO) dari toko online: sisi pembeli dan sisi supplier
+│       ├── sales-order-items/          # Produk di setiap SO
 │       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
@@ -569,6 +572,8 @@ Aturan:
 - `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
 - Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
 
+- `shop_id` = toko partai usaha ini (`/shops/:id`), kalau jenis usaha cabangnya `Supply Chain` atau `Keduanya`
+- `sells_direct` = `false` untuk cabang `Supply Chain`: tidak ada menu eceran, jadi halamannya langsung membuka toko partai
 - `payment_methods` = metode aktif yang lewat Midtrans (`QRIS`, `E-WALLET`, `VA`). Kosong kalau Midtrans belum terhubung; tunai dibayar lewat Kasir
 
 ### Pesanan pelanggan — `/api/customer-orders`
@@ -582,6 +587,41 @@ Aturan:
 - Id-nya acak dan menjadi link bukti pesanan. Nomor HP disamarkan, dan transaksi Kasir tidak bisa dibuka dari sini
 - Maksimal 5 pesanan per menit per nomor HP dan 60 per cabang (429)
 - Begitu lunas, struk PDF (`transactions/receipt.ts`) dikirim ke WhatsApp pelanggan kalau nomor usahanya terhubung. Hasilnya di `transactions.invoice_sent_at` dan `invoice_error`
+
+### Toko online — `/api/shops`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | Tanpa login | Nama usaha, cabang berjenis `Supply Chain` atau `Keduanya`, dan produk aktif yang punya `bulk_price` di cabang itu. `id` = company Pusat |
+
+- 404 kalau tidak ada cabang yang menerima pesanan partai
+- `branches[].sells_direct` = cabang itu juga punya menu eceran di `/customer-menus/:company_id`
+- Harga modal, jumlah stok, dan data pemilik tidak pernah dikirim
+
+### Pesanan pembeli — `/api/buyer-orders`
+Untuk semua akun yang login. Pembeli baru mendaftar lewat `/users/register` dengan `role: "Pembeli"` (tanpa `username`), disimpan di `users` dengan `type_user` `pembeli` dan tidak punya akses menu.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Pesan `{ shop_id, buyer_name, contact_name, contact_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`. Menjadi satu SO per cabang |
+| GET | `/` | Bearer | Pesanan milik akun ini, `status` |
+| GET | `/suppliers` | Bearer | Usaha yang pernah dipesan akun ini |
+| GET | `/:id` | Bearer | Satu pesanan milik akun ini |
+
+- Harga dan minimal order dibaca dari server; 409 kalau `total` berbeda atau jumlahnya kurang dari `min_order`
+- Maksimal 5 kali pesan per menit per akun (429)
+
+### Sales Order — `/api/sales-orders`
+Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar SO, `status` (`waiting`, `confirmed`, `rejected`), `company_id`, `search` |
+| GET | `/:id` | Bearer | Detail SO |
+| POST | `/:id/confirm` | Bearer | Terima |
+| POST | `/:id/reject` | Bearer | Tolak `{ reason }` |
+
+- `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
+- Hanya SO `waiting` yang bisa dijawab. Stok belum berubah; stok dipotong saat barangnya dikirim
 
 ### WhatsApp usaha — `/api/whatsapp`
 Nomor pengirim invoice, yaitu nomor HP Owner di Profil. **Hanya role `Owner`**.

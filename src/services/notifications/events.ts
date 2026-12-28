@@ -82,6 +82,25 @@ export const notifyRefund = async (
   );
 };
 
+/** Pesanan partai baru, satu kabar per SO karena tiap SO milik cabang yang berbeda */
+export const notifySalesOrders = async (
+  orders: { id: string; so_no: string; buyer_name: string; total: string | number; company_id: string; owner_id: string }[],
+  t: Transaction
+): Promise<void> => {
+  await createNotifications(
+    orders.map(({ id, so_no, buyer_name, total, company_id, owner_id }) => ({
+      type: 'SALES_ORDER_NEW',
+      title: 'Pesanan partai baru',
+      message: `${buyer_name} memesan ${so_no} senilai Rp${Number(total).toLocaleString('id-ID')}. Terima atau tolak pesanannya.`,
+      menu: 'Sales Order',
+      reference_id: id,
+      company_id,
+      owner_id,
+    })),
+    t
+  );
+};
+
 /** Uang di laci tidak cocok saat kasir ditutup. `difference` negatif = kurang */
 export const notifyShiftDifference = async (
   shift: { id: string; note: string | null; company_id: string; owner_id: string; cashier?: { full_name: string } | null },
