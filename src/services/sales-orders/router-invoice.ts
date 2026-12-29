@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { singleEvidence, transferProofUpload } from '../../config/multer';
-import { getSalesInvoice, paySalesInvoice, sendTransferProof } from './controller-invoice';
+import { getSalesInvoice, getSalesInvoiceFile, paySalesInvoice, sendTransferProof } from './controller-invoice';
 
 const router = Router();
 
 // tanpa login: dibuka customer dari link di invoice, yang belum tentu punya akun
 router.get('/:id', getSalesInvoice);
+router.get('/:id/pdf', getSalesInvoiceFile);
 router.post('/:id/pay', paySalesInvoice);
 router.post('/:id/transfer-proof', singleEvidence(transferProofUpload, 'proof', 'Ukuran bukti maksimal 5 MB'), sendTransferProof);
 

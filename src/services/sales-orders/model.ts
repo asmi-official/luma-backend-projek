@@ -25,6 +25,7 @@ export interface SalesOrderAttributes {
   note: string | null;
   total: string | number;
   confirmed_at: Date | null;
+  confirmed_by: string | null;           // nama penerbit invoice; kosong di SO lama
   rejected_at: Date | null;
   reject_reason: string | null;
   paid_at: Date | null;
@@ -35,6 +36,7 @@ export interface SalesOrderAttributes {
   transfer_reject_reason: string | null; // terisi = buktinya tidak sesuai, menunggu bukti baru
   invoice_sent_at: Date | null;          // invoice PDF terakhir yang terkirim lewat WhatsApp
   invoice_error: string | null;          // alasan pengiriman terakhirnya gagal
+  check_code: string;                    // isi QR cek keaslian, sengaja bukan id
   company_id: string;
   owner_id: string;
   created_by: string;
@@ -45,7 +47,7 @@ export interface SalesOrderAttributes {
 
 export type SalesOrderCreationAttributes = Optional<
   SalesOrderAttributes,
-  | 'id' | 'status' | 'confirmed_at' | 'rejected_at' | 'reject_reason' | 'paid_at' | 'sent_at' | 'cancelled_at'
+  | 'id' | 'status' | 'confirmed_at' | 'confirmed_by' | 'check_code' | 'rejected_at' | 'reject_reason' | 'paid_at' | 'sent_at' | 'cancelled_at'
   | 'transfer_proof_url' | 'transfer_proof_at' | 'transfer_reject_reason' | 'invoice_sent_at' | 'invoice_error'
 >;
 
@@ -62,6 +64,7 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare note: string | null;
   declare total: string;
   declare confirmed_at: Date | null;
+  declare confirmed_by: string | null;
   declare rejected_at: Date | null;
   declare reject_reason: string | null;
   declare paid_at: Date | null;
@@ -72,6 +75,7 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare transfer_reject_reason: string | null;
   declare invoice_sent_at: Date | null;
   declare invoice_error: string | null;
+  declare check_code: string;
   declare company_id: string;
   declare owner_id: string;
   declare created_by: string;
@@ -103,6 +107,7 @@ SalesOrder.init(
     note: { type: DataTypes.STRING(500), allowNull: true },
     total: { type: DataTypes.DECIMAL(18, 2), allowNull: false },
     confirmed_at: { type: DataTypes.DATE, allowNull: true },
+    confirmed_by: { type: DataTypes.STRING, allowNull: true },
     rejected_at: { type: DataTypes.DATE, allowNull: true },
     reject_reason: { type: DataTypes.STRING(200), allowNull: true },
     paid_at: { type: DataTypes.DATE, allowNull: true },
@@ -113,6 +118,7 @@ SalesOrder.init(
     transfer_reject_reason: { type: DataTypes.STRING(200), allowNull: true },
     invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
+    check_code: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     created_by: { type: DataTypes.STRING, allowNull: false },

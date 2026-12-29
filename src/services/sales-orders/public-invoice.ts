@@ -14,9 +14,11 @@ import { createOnlineSale, requirePaymentAccount } from '../transactions/sale';
 import { closeOrderPayments } from '../transactions/service';
 import type { CreateTransactionInput } from '../transactions/types';
 import { maskPhone, parsePayment } from '../transactions/validation';
+import { buildInvoice } from './delivery';
 import type SalesOrder from './model';
 import { isTransferToCheck } from './model';
 import { findSalesOrders } from './repository';
+import { assertHasInvoice } from './service';
 import { prepareOrderSale } from './settlement';
 import { parseProof, saveTransferProof } from './transfer';
 
@@ -86,6 +88,13 @@ export const getSalesInvoiceService = async (id: string) => {
     deliveries: toCustomerDeliveries(order.deliveries),
     transfer: order.transfer_proof_at ? { sent_at: order.transfer_proof_at, reject_reason: order.transfer_reject_reason } : null,
   };
+};
+
+/** Dokumen yang sama dengan yang dikirim ke WhatsApp customer, supaya bisa diunduh lagi kalau hilang */
+export const getSalesInvoiceFileService = async (id: string) => {
+  const order = await readOrder(id);
+  assertHasInvoice(order);
+  return buildInvoice(order);
 };
 
 const readPayableOrder = async (id: string): Promise<OrderWithItems> => {

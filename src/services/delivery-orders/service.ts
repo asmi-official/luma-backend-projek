@@ -4,7 +4,6 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
-import { findCompanyById } from '../company/repository';
 import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { getSalesOrderService, readOwnOrder } from '../sales-orders/service';
@@ -12,12 +11,11 @@ import { parseReason } from '../sales-orders/validation';
 import { OWNER_ROLE } from '../users/model';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type OrderWithItems } from './lock';
 import type DeliveryOrder from './model';
-import { noteFileName, renderDeliveryNote } from './note';
 import { createDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
 import { returnDeliveryStock, takeDeliveryStock } from './stock';
 import type { CreateDeliveryOrderInput } from './types';
 import { parseDeliveryOrder, type parseShipping } from './validation';
-import { sendDeliveryNote } from './whatsapp';
+import { buildDeliveryNote, sendDeliveryNote } from './whatsapp';
 
 const assertWithinRest = (order: OrderWithItems, deliveries: DeliveryOrder[], quantities: Map<string, number>): void => {
   const shipped = sumQuantities(deliveries, ({ status }) => status !== 'cancelled');
@@ -69,10 +67,8 @@ export const getDeliveryNoteService = async (order_id: string, id: string, reque
     const order = (await readOwnOrder(order_id, requester, t)) as OrderWithItems;
     return { order, delivery: pickDelivery(await findDeliveryOrders(order_id, t), id) };
   });
-  if (delivery.status === 'cancelled') throw new ConflictError('DO ini sudah dibatalkan');
-  const branch = await findCompanyById(order.company_id);
-  const seller = { company_name: branch?.company_name ?? '-', address: branch?.address, phone: branch?.phone };
-  return { name: noteFileName(delivery), content: await renderDeliveryNote(order, delivery, seller) };
+  assertStatus(delivery, 'shipping', 'checking', 'received');
+  return buildDeliveryNote(order, delivery);
 };
 
 /** DO yang terbit tidak bisa diubah atau dihapus. Yang salah dibatalkan dengan alasan dan tetap tersimpan; jumlahnya dikirim lagi dengan DO baru */

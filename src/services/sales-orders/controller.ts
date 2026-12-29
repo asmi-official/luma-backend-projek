@@ -9,6 +9,7 @@ import {
   getBuyerOrderService,
   getBuyerOrdersService,
   getBuyerSuppliersService,
+  getInvoiceFileService,
   getSalesOrderService,
   getSalesOrdersService,
   rejectSalesOrderService,
@@ -106,6 +107,15 @@ export const cancelSalesOrder = async (req: Request, res: Response): Promise<voi
 export const resendInvoice = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await resendInvoiceService(req.params['id'] as string, req.user!), 'Invoice terkirim');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getInvoiceFile = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, content } = await getInvoiceFileService(req.params['id'] as string, req.user!);
+    res.type('application/pdf').attachment(name).send(content);
   } catch (err) {
     handleError(err, res);
   }

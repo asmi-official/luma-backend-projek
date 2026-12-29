@@ -179,7 +179,7 @@ const drawCheck = (doc: PdfDoc, { check_url, closing }: OfficialDocument, top: n
   drawQr(doc, check_url, MARGIN, top);
   const column = { x: MARGIN + QR_SIZE + 16, width: INNER - QR_SIZE - 16 };
   let y = write(doc, 'Cek keaslian dokumen', top + 4, { ...column, bold: true });
-  y = write(doc, 'Pindai QR ini untuk melihat isi aslinya di Luma. Kalau isinya berbeda dengan dokumen ini, pakai yang ada di Luma.', y + 2, { ...column, size: 8.5, color: MUTED });
+  y = write(doc, 'Pindai QR ini untuk melihat isi aslinya dan status terbarunya di Luma. Kalau barang, jumlah, atau harganya berbeda dengan dokumen ini, pakai yang ada di Luma.', y + 2, { ...column, size: 8.5, color: MUTED });
   return write(doc, closing, y + 2, { ...column, size: 8.5, color: MUTED });
 };
 

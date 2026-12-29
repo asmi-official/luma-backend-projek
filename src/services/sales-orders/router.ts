@@ -7,6 +7,7 @@ import {
   cancelSalesOrder,
   confirmSalesOrder,
   createAdminSalesOrder,
+  getInvoiceFile,
   getSalesOrder,
   getSalesOrders,
   rejectSalesOrder,
@@ -29,6 +30,7 @@ router.get('/:id', getSalesOrder);
 router.post('/:id/confirm', confirmSalesOrder);
 router.post('/:id/reject', rejectSalesOrder);
 router.post('/:id/cancel', cancelSalesOrder);
+router.get('/:id/invoice', getInvoiceFile);
 router.post('/:id/invoice', resendInvoice);
 // tidak ada jalan untuk menandai lunas sendiri: hanya Midtrans, atau bukti transfer dari customer
 router.post('/:id/transfer/accept', acceptTransfer);
