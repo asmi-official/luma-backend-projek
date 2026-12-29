@@ -78,7 +78,7 @@ export const receiveGoods = async (req: Request, res: Response): Promise<void> =
 
 export const payPurchaseOrder = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await payPurchaseOrderService(idOf(req), req.body, req.file, req.user!), 'Purchase Order lunas');
+    sendSuccess(res, await payPurchaseOrderService(idOf(req), req.body, req.file, req.user!), 'Pembayaran tercatat');
   } catch (err) {
     handleError(err, res);
   }

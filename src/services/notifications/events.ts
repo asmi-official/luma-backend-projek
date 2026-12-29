@@ -209,3 +209,18 @@ export const notifySupplierAnswer = async ({ id, po_no, supplier_name, company_i
       : { type: 'PURCHASE_ORDER_CHANGE' as const, title: 'Supplier minta PO diubah', message: `${supplier_name} minta ${po_no} diubah: ${change}` };
   await createNotifications([{ ...content, menu: 'Purchase Order', reference_id: id, company_id, owner_id }], t);
 };
+
+/** Jawaban supplier atas bukti bayar. note = keterangannya kalau uangnya belum masuk, null = sudah diterima */
+export const notifyPaymentAnswer = async (
+  { id, po_no, supplier_name, company_id, owner_id }: PurchaseOrderEvent,
+  { amount, is_auto_confirmed }: { amount: number; is_auto_confirmed: boolean },
+  note: string | null,
+  t: Transaction
+): Promise<void> => {
+  const money = `Rp${amount.toLocaleString('id-ID')}`;
+  const content =
+    note === null
+      ? { type: 'PURCHASE_PAYMENT_RECEIVED' as const, title: 'Uang diterima supplier', message: `${is_auto_confirmed ? `Dikonfirmasi otomatis karena ${supplier_name} tidak menjawab dalam 3 hari:` : `${supplier_name} sudah menerima`} ${money} untuk ${po_no}.` }
+      : { type: 'PURCHASE_PAYMENT_DENIED' as const, title: 'Uang belum diterima supplier', message: `${supplier_name} belum menerima ${money} untuk ${po_no}: ${note}` };
+  await createNotifications([{ ...content, menu: 'Purchase Order', reference_id: id, company_id, owner_id }], t);
+};

@@ -4,6 +4,7 @@ import { socialTokenRefreshWorker } from './marketing-social-accounts/worker';
 import { marketingContentGenerationWorker } from './marketing-contents/worker';
 import { marketingContentMakerWorker } from './marketing-contents/maker-worker';
 import { notificationWorker } from './notifications/worker';
+import { purchasePaymentWorker } from './purchase-payments/worker';
 import { copyJobWorker } from './copy-jobs/worker';
 import { pendingPaymentWorker } from './transactions/worker';
 import { marketingAudienceWorker } from './marketing-audience/worker';
@@ -28,6 +29,7 @@ const workers: WorkerDefinition[] = [
   pendingPaymentWorker,
   notificationWorker,
   copyJobWorker,
+  purchasePaymentWorker,
 ];
 
 const timers: NodeJS.Timeout[] = [];

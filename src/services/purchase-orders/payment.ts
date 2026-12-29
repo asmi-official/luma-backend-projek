@@ -1,15 +1,17 @@
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError } from '../../utils/app-error';
-import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { wibDate } from '../../utils/time';
 import { signerName } from '../delivery-orders/lock';
+import { createPurchasePayment } from '../purchase-payments/repository';
+import { sendPaymentDocument } from '../purchase-payments/whatsapp';
 import { recordOrderExpense, recordOrderRefund } from '../purchases/purchase-order';
 import { parseReason } from '../sales-orders/validation';
 import { lockOwnPurchaseOrder, readOwnPurchaseOrder, saveOrderFile } from './lock';
 import type PurchaseOrder from './model';
 import type { PurchaseOrderAttributes } from './model';
+import { parseTransferProof } from './proof';
 import { updatePurchaseOrder } from './repository';
 import type { ClosePurchaseOrderInput, PayPurchaseOrderInput } from './types';
 import { lineTotal, parsePaidDate, sumLines } from './validation';
@@ -17,31 +19,38 @@ import { billedLines, receivedLines, toView } from './view';
 
 type File = Express.Multer.File | undefined;
 
-export const parseTransferProof = (file: File) => parseEvidence(file, 'proof', 'Bukti transfer', 'bukti-transfer');
-
-/** Dibayar penuh sekali, sebelum atau sesudah barangnya datang, lalu tercatat di Pengeluaran */
+/** Dibayar penuh sekali, sebelum atau sesudah barangnya datang, lalu tercatat di Pengeluaran. Buktinya dikirim ke supplier untuk dicek */
 export const payPurchaseOrderService = async (id: string, input: PayPurchaseOrderInput | undefined, file: File, requester: JwtPayload) => {
   const purchase_date = parsePaidDate(input?.paid_date);
   const proof = parseTransferProof(file);
-  return sequelize.transaction(async (t) => {
+  const payment_id = await sequelize.transaction(async (t) => {
     const order = await lockOwnPurchaseOrder(id, requester, t);
     if (order.status === 'cancelled') throw new ConflictError('PO ini sudah dibatalkan');
     if (order.paid_at) throw new ConflictError('PO ini sudah dibayar');
     const lines = billedLines(order);
-    await recordOrderExpense(
+    const amount = sumLines(lines);
+    const saved = await saveOrderFile(proof, order.id, 'FILE_PURCHASE_ORDER', requester, t);
+    const purchase_id = await recordOrderExpense(
       order,
       {
         purchase_date,
         note: `Pembayaran ${order.po_no}`,
         lines: lines.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price, subtotal: lineTotal({ quantity, price }) })),
-        proof: await saveOrderFile(proof, order.id, 'FILE_PURCHASE_ORDER', requester, t),
+        proof: saved,
       },
       requester,
       t
     );
-    await updatePurchaseOrder(id, { paid_at: new Date(), paid_by: await signerName(requester, t), paid_amount: sumLines(lines), updated_by: requester.email }, t);
-    return toView(await readOwnPurchaseOrder(id, requester, t));
+    const recorded_by = await signerName(requester, t);
+    await updatePurchaseOrder(id, { paid_at: new Date(), paid_by: recorded_by, paid_amount: amount, updated_by: requester.email }, t);
+    const payment = await createPurchasePayment(
+      { purchase_order_id: id, purchase_id, kind: 'full', amount, bill_total: amount, paid_total: amount, paid_date: purchase_date, proof_url: saved.url, recorded_by, owner_id: order.owner_id },
+      t
+    );
+    return payment.id;
   });
+  await sendPaymentDocument(payment_id);
+  return sequelize.transaction(async (t) => toView(await readOwnPurchaseOrder(id, requester, t)));
 };
 
 /** PO yang sudah dibayar baru bisa ditutup sesudah uang barang yang tidak datang kembali, dengan buktinya */

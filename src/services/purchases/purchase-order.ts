@@ -9,13 +9,19 @@ import { OWNER_ROLE } from '../users/model';
 import { createPurchase } from './repository';
 
 type ExpenseLine = { name: string; quantity: number; unit: string; price: number; subtotal: number };
-type OrderExpense = { purchase_date: string; note: string; lines: ExpenseLine[]; proof: { id: string; url: string } };
+type OrderExpense = {
+  purchase_date: string;
+  note: string;
+  lines: ExpenseLine[];
+  /** null hanya untuk pembayaran yang dibatalkan, karena uangnya tidak pernah berpindah */
+  proof: { id: string; url: string } | null;
+};
 
 /**
  * Uang PO yang keluar, atau yang kembali dari supplier (subtotal negatif). Terpisah dari createPurchaseService karena
- * angkanya sudah dihitung PO dan tidak boleh diisi negatif dari form Pengeluaran.
+ * angkanya sudah dihitung PO dan tidak boleh diisi negatif dari form Pengeluaran. Membalas id-nya.
  */
-export const recordOrderExpense = async (order: PurchaseOrder, { purchase_date, note, lines, proof }: OrderExpense, requester: JwtPayload, t: Transaction): Promise<void> => {
+export const recordOrderExpense = async (order: PurchaseOrder, { purchase_date, note, lines, proof }: OrderExpense, requester: JwtPayload, t: Transaction): Promise<string> => {
   const { id: purchase_order_id, company_id, owner_id, supplier_name } = order;
   const id = randomUUID();
   const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
@@ -29,8 +35,8 @@ export const recordOrderExpense = async (order: PurchaseOrder, { purchase_date, 
       note,
       total_amount: String(lines.reduce((total, { subtotal }) => total + subtotal, 0)),
       status: 'Selesai',
-      attachment_id: proof.id,
-      attachment_url: proof.url,
+      attachment_id: proof?.id ?? null,
+      attachment_url: proof?.url ?? null,
       purchase_order_id,
       ...author,
     },
@@ -48,6 +54,7 @@ export const recordOrderExpense = async (order: PurchaseOrder, { purchase_date, 
     })),
     t
   );
+  return id;
 };
 
 /** Uang kembali mengurangi Pengeluaran di tanggal diterimanya, supaya laporan yang sudah lewat tidak berubah */
@@ -56,4 +63,4 @@ export const recordOrderRefund = (
   { amount, ...refund }: Omit<OrderExpense, 'lines'> & { amount: number },
   requester: JwtPayload,
   t: Transaction
-): Promise<void> => recordOrderExpense(order, { ...refund, lines: [{ name: refund.note, quantity: 1, unit: 'kali', price: -amount, subtotal: -amount }] }, requester, t);
+): Promise<string> => recordOrderExpense(order, { ...refund, lines: [{ name: refund.note, quantity: 1, unit: 'kali', price: -amount, subtotal: -amount }] }, requester, t);

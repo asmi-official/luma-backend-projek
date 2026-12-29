@@ -3,6 +3,7 @@ import sequelize from '../../databases';
 import type Company from '../company/model';
 import type PurchaseOrderItem from '../purchase-order-items/model';
 import type PurchaseReceipt from '../purchase-receipts/model';
+import type PurchasePayment from '../purchase-payments/model';
 import type Purchase from '../purchases/model';
 
 // ordered   → terbit, belum ada barang yang datang
@@ -130,12 +131,15 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
   declare receipts: PurchaseReceipt[];
   /** Pembayaran dan uang kembali di menu Pengeluaran */
   declare expenses: Purchase[];
+  /** Bukti tiap pembayaran dan jawaban supplier, terlama dulu */
+  declare payments: PurchasePayment[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
     PurchaseOrder.hasMany(models['PurchaseOrderItem'], { foreignKey: 'purchase_order_id', as: 'items', constraints: false });
     PurchaseOrder.hasMany(models['PurchaseReceipt'], { foreignKey: 'purchase_order_id', as: 'receipts', constraints: false });
     PurchaseOrder.hasMany(models['Purchase'], { foreignKey: 'purchase_order_id', as: 'expenses', constraints: false });
+    PurchaseOrder.hasMany(models['PurchasePayment'], { foreignKey: 'purchase_order_id', as: 'payments', constraints: false });
     PurchaseOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }
 }

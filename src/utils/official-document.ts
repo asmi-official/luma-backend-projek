@@ -27,10 +27,12 @@ export type OfficialDocument = {
   status: Mark;
   company: { name: string; address?: string | null; phone?: string | null };
   parties: [PartyBlock, PartyBlock];
-  /** price kosong = dokumen tanpa harga, misalnya surat jalan */
+  /** Kosong = dokumen tanpa barang, misalnya bukti pembayaran. price kosong = tanpa harga, misalnya surat jalan */
   items: { name: string; quantity: number; unit: string; price?: number }[];
   total?: { label: string; amount: number };
   facts: { label: string; value: string; link?: string }[];
+  /** Bukti yang ikut di dokumennya. Tanpa photo cukup lewat link-nya */
+  evidence?: { title: string; note: string; photo: Buffer | null; link: string | null };
   /** Kotak kosong untuk ditulis tangan oleh penerima */
   writing_box?: string;
   signatories: { title: string; both: [Signatory, Signatory] };
@@ -97,7 +99,24 @@ const drawTableHeader = (doc: PdfDoc, columns: Column[], top: number): number =>
   return y + 14;
 };
 
+const drawTotal = (doc: PdfDoc, total: OfficialDocument['total'], top: number): number => {
+  if (!total) return top;
+  let y = top;
+  if (y + 40 > BOTTOM) {
+    doc.addPage();
+    y = MARGIN;
+  }
+  write(doc, total.label, y + 5, { width: HALF, size: 10, bold: true });
+  const bottom = write(doc, rupiah(total.amount), y + 2, { x: RIGHT_X, width: HALF, align: 'right', bold: true, size: 13 }) + 6;
+  rule(doc, bottom);
+  return bottom + GAP;
+};
+
 const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number): number => {
+  if (items.length === 0) {
+    rule(doc, top);
+    return drawTotal(doc, total, top + 6);
+  }
   const columns = items.some(({ price }) => price !== undefined) ? PRICED_COLUMNS : PLAIN_COLUMNS;
   let y = drawTableHeader(doc, columns, top);
   items.forEach(({ name, quantity, unit, price }, index) => {
@@ -110,15 +129,7 @@ const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number)
     rule(doc, y, SOFT_LINE);
     y += 9;
   });
-  if (!total) return y + GAP - 9;
-  if (y + 40 > BOTTOM) {
-    doc.addPage();
-    y = MARGIN;
-  }
-  write(doc, total.label, y + 5, { width: HALF, size: 10, bold: true });
-  const bottom = write(doc, rupiah(total.amount), y + 2, { x: RIGHT_X, width: HALF, align: 'right', bold: true, size: 13 }) + 6;
-  rule(doc, bottom);
-  return bottom + GAP;
+  return total ? drawTotal(doc, total, y) : y + GAP - 9;
 };
 
 const FACT_LABEL = 110;
@@ -137,6 +148,29 @@ const drawFacts = (doc: PdfDoc, { facts }: OfficialDocument, top: number): numbe
     y += 4;
   }
   return facts.length > 0 ? y - 4 + GAP : top;
+};
+
+const PHOTO = 92;
+
+const drawEvidence = (doc: PdfDoc, { evidence }: OfficialDocument, top: number): number => {
+  if (!evidence) return top;
+  const { title, note, photo, link } = evidence;
+  const height = photo ? PHOTO + 20 : 66;
+  let y = top;
+  if (y + height > BOTTOM) {
+    doc.addPage();
+    y = MARGIN;
+  }
+  doc.roundedRect(MARGIN, y, INNER, height, 6).lineWidth(0.7).strokeColor(LINE).stroke();
+  if (photo) doc.image(photo, MARGIN + 10, y + 10, { fit: [PHOTO, PHOTO], align: 'center', valign: 'center' });
+  const column = { x: MARGIN + 14 + (photo ? PHOTO + 10 : 0), width: INNER - 28 - (photo ? PHOTO + 10 : 0) };
+  let text = write(doc, title, y + height / 2 - (link ? 21 : 14), { ...column, bold: true });
+  text = write(doc, note, text, { ...column, color: MUTED });
+  if (link) {
+    write(doc, 'Buka bukti ukuran penuh', text, { ...column, bold: true, color: ACCENT });
+    doc.link(column.x, text, column.width, 14, link);
+  }
+  return y + height + GAP;
 };
 
 const SIGNATORY_HEIGHT = 142;
@@ -174,12 +208,13 @@ const drawQr = (doc: PdfDoc, text: string, x: number, y: number) => {
 };
 
 /** Yang memegang PDF bisa mencocokkannya dengan yang tersimpan di Luma, jadi PDF yang diedit ketahuan */
-const drawCheck = (doc: PdfDoc, { check_url, closing }: OfficialDocument, top: number) => {
+const drawCheck = (doc: PdfDoc, { check_url, closing, items }: OfficialDocument, top: number) => {
   if (!check_url) return write(doc, closing, top, { size: 8.5, color: MUTED });
   drawQr(doc, check_url, MARGIN, top);
   const column = { x: MARGIN + QR_SIZE + 16, width: INNER - QR_SIZE - 16 };
   let y = write(doc, 'Cek keaslian dokumen', top + 4, { ...column, bold: true });
-  y = write(doc, 'Pindai QR ini untuk melihat isi aslinya dan status terbarunya di Luma. Kalau barang, jumlah, atau harganya berbeda dengan dokumen ini, pakai yang ada di Luma.', y + 2, { ...column, size: 8.5, color: MUTED });
+  const compared = items.length > 0 ? 'barang, jumlah, atau harganya' : 'isinya';
+  y = write(doc, `Pindai QR ini untuk melihat isi aslinya dan status terbarunya di Luma. Kalau ${compared} berbeda dengan dokumen ini, pakai yang ada di Luma.`, y + 2, { ...column, size: 8.5, color: MUTED });
   return write(doc, closing, y + 2, { ...column, size: 8.5, color: MUTED });
 };
 
@@ -211,7 +246,8 @@ export const renderOfficialDocument = async (document: OfficialDocument): Promis
   const { default: PDFDocument } = await import('pdfkit');
   const doc = registerFonts(new PDFDocument({ size: [WIDTH, HEIGHT], margin: 0, info: { Title: `${document.title} ${document.no}`, Creator: 'Luma' } }));
   const done = collectPdf(doc);
-  drawClosing(doc, document, drawFacts(doc, document, drawItems(doc, document, drawParties(doc, document, drawHeader(doc, document)))));
+  const facts = drawFacts(doc, document, drawItems(doc, document, drawParties(doc, document, drawHeader(doc, document))));
+  drawClosing(doc, document, drawEvidence(doc, document, facts));
   write(doc, 'Dibuat dengan Luma', HEIGHT - MARGIN, { size: 8, color: MUTED, align: 'center' });
   doc.end();
   return done;

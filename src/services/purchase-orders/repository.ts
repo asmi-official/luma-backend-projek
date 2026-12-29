@@ -4,6 +4,7 @@ import Company from '../company/model';
 import PurchaseOrderItem, { type PurchaseOrderItemCreationAttributes } from '../purchase-order-items/model';
 import PurchaseReceiptItem, { type PurchaseReceiptItemCreationAttributes } from '../purchase-receipt-items/model';
 import PurchaseReceipt, { type PurchaseReceiptCreationAttributes } from '../purchase-receipts/model';
+import PurchasePayment from '../purchase-payments/model';
 import Purchase from '../purchases/model';
 import PurchaseOrder, { type PurchaseOrderAttributes, type PurchaseOrderCreationAttributes } from './model';
 import type { PurchaseOrderStage } from './validation';
@@ -32,6 +33,7 @@ const includeRelations = [
     separate: true,
     order: [['created_at', 'ASC']] as OrderItem[],
   },
+  { model: PurchasePayment, as: 'payments', separate: true, order: [['created_at', 'ASC']] as OrderItem[] },
   { model: Company, as: 'company', attributes: ['id', 'company_name', 'address', 'phone'], paranoid: false },
 ];
 
@@ -55,8 +57,16 @@ export const createReceipt = async (receipt: PurchaseReceiptCreationAttributes, 
 export const supplierHasOrder = async (supplier_id: string, t: Transaction): Promise<boolean> =>
   (await PurchaseOrder.findOne({ where: { supplier_id }, attributes: ['id'], transaction: t })) !== null;
 
-// selesai = barangnya lengkap dan sudah dibayar
-const DONE: WhereOptions = { [Op.or]: [{ status: 'cancelled' }, { status: 'received', paid_at: { [Op.ne]: null } }] };
+// tidak ada uang yang masih dicek supplier atau yang ia bilang belum masuk. Bukti yang tidak pernah terkirim tidak menahan PO-nya
+const IS_MONEY_SETTLED = literal(
+  `NOT EXISTS (SELECT 1 FROM purchase_payments x WHERE x.purchase_order_id = "PurchaseOrder"."id"
+     AND x.received_at IS NULL AND x.cancelled_at IS NULL AND (x.sent_at IS NOT NULL OR x.denied_at IS NOT NULL))`
+);
+
+// selesai = barangnya lengkap, sudah dibayar, dan uangnya sudah dipastikan supplier
+const DONE: WhereOptions = {
+  [Op.or]: [{ status: 'cancelled' }, { [Op.and]: [{ status: 'received', paid_at: { [Op.ne]: null } }, IS_MONEY_SETTLED] }],
+};
 
 const STAGES: Record<PurchaseOrderStage, { where: WhereOptions; order: OrderItem[] }> = {
   // yang paling dekat tanggal dibutuhkannya di atas

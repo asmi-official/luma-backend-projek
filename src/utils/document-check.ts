@@ -20,3 +20,9 @@ export const supplierOrderUrl = (id: string): string | null => {
   const base = frontendUrl();
   return base && `${base}/pesanan-supplier/${id}`;
 };
+
+/** Halaman supplier untuk mengecek uang yang sudah ditransfer */
+export const supplierPaymentUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/bukti-bayar/${id}`;
+};
