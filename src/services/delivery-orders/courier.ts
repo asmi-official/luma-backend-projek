@@ -26,7 +26,11 @@ export const markOriginalService = async (order_id: string, id: string, input: {
 
 export const resendDeliveryNoteService = async (order_id: string, id: string, requester: JwtPayload) => {
   const delivery = pickDelivery((await getSalesOrderService(order_id, requester)).deliveries, id);
-  assertCourier(delivery);
-  assertStatus(delivery, 'shipping');
+  // DO tim sendiri baru dikirim ke customer sesudah diterima
+  if (delivery.status !== 'received') {
+    assertCourier(delivery);
+    assertStatus(delivery, 'shipping');
+  }
   await resendDeliveryNote(delivery.id);
+  return getSalesOrderService(order_id, requester);
 };

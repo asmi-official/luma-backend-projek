@@ -73,6 +73,7 @@ export const receiveDeliveryOrderService = async (order_id: string, id: string, 
     const { file_url } = await uploadDocumentService(photo, { ...author, user_id: requester.user_id, ref_id: delivery.id, ref_type: 'FILE_DELIVERY_ORDER' }, t);
     await finishDelivery(locked, { delivery, receipt_url: file_url, input }, requester, t);
   });
+  await sendDeliveryNote(id);
   return getSalesOrderService(order_id, requester);
 };
 
@@ -83,6 +84,7 @@ export const acceptReceiptService = async (order_id: string, id: string, input: 
     assertStatus(delivery, 'checking');
     await finishDelivery(locked, { delivery, receipt_url: delivery.receipt_url!, input }, requester, t);
   });
+  await sendDeliveryNote(id);
   return getSalesOrderService(order_id, requester);
 };
 

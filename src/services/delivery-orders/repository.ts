@@ -8,7 +8,7 @@ import DeliveryOrder, { type DeliveryOrderAttributes, type DeliveryOrderCreation
 export const DELIVERY_ATTRIBUTES = [
   'id', 'do_no', 'status', 'return_order_id', 'recipient_name', 'sender_name', 'address', 'courier', 'driver_phone', 'vehicle_no', 'shipping_paid_by',
   'shipping_cost', 'receipt_url', 'receipt_uploaded_at', 'receipt_reject_reason', 'original_returned_at', 'issued_by', 'received_by', 'cancelled_by',
-  'cancel_reason', 'shortage_reason', 'received_at', 'cancelled_at', 'created_at',
+  'cancel_reason', 'shortage_reason', 'received_at', 'cancelled_at', 'note_sent_at', 'created_at',
 ];
 
 /** Kolom barang DO untuk layar penjual */
@@ -26,6 +26,8 @@ export const createDeliveryOrder = async (delivery: DeliveryOrderCreationAttribu
 
 export const findDeliveryOrders = async (sales_order_id: string, t?: Transaction) =>
   DeliveryOrder.findAll({ where: { sales_order_id }, include: includeRelations, order: [['created_at', 'DESC']], transaction: t });
+
+export const findDeliveryOrderByCheckCode = async (check_code: string) => DeliveryOrder.findOne({ where: { check_code }, include: includeRelations });
 
 export const findDeliveryOrder = async (id: string, t?: Transaction) =>
   DeliveryOrder.findByPk(id, { include: includeRelations, transaction: t });
@@ -48,7 +50,7 @@ export const sumQuantities = (deliveries: DeliveryOrder[], counts: (delivery: De
   return totals;
 };
 
-export const updateDeliveryOrder = async (id: string, data: Partial<DeliveryOrderAttributes>, t: Transaction) =>
+export const updateDeliveryOrder = async (id: string, data: Partial<DeliveryOrderAttributes>, t?: Transaction) =>
   DeliveryOrder.update(data, { where: { id }, transaction: t });
 
 export const updateDeliveryItems = async (rows: { id: string; received_quantity: number; returned_quantity: number }[], t: Transaction): Promise<void> => {

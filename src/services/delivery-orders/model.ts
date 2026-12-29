@@ -39,6 +39,10 @@ export interface DeliveryOrderAttributes {
   shortage_reason: string | null; // kenapa yang diterima customer kurang dari yang dikirim
   received_at: Date | null;
   cancelled_at: Date | null;
+  /** Surat jalan terakhir terkirim ke WhatsApp customer */
+  note_sent_at: Date | null;
+  /** Isi QR cek keaslian, sengaja bukan id */
+  check_code: string;
   company_id: string;
   owner_id: string;
   created_by: string;
@@ -48,6 +52,7 @@ export interface DeliveryOrderAttributes {
 export type DeliveryOrderCreationAttributes = Optional<
   DeliveryOrderAttributes,
   'status' | 'return_order_id' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'shortage_reason' | 'received_at' | 'cancelled_at'
+  | 'note_sent_at' | 'check_code'
 >;
 
 class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreationAttributes> implements DeliveryOrderAttributes {
@@ -75,6 +80,8 @@ class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreation
   declare shortage_reason: string | null;
   declare received_at: Date | null;
   declare cancelled_at: Date | null;
+  declare note_sent_at: Date | null;
+  declare check_code: string;
   declare company_id: string;
   declare owner_id: string;
   declare created_by: string;
@@ -119,6 +126,8 @@ DeliveryOrder.init(
     shortage_reason: { type: DataTypes.STRING(200), allowNull: true },
     received_at: { type: DataTypes.DATE, allowNull: true },
     cancelled_at: { type: DataTypes.DATE, allowNull: true },
+    note_sent_at: { type: DataTypes.DATE, allowNull: true },
+    check_code: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     created_by: { type: DataTypes.STRING, allowNull: false },

@@ -38,20 +38,26 @@ const buildCaption = (order: SalesOrder, seller: string, url: string): string =>
   return `Halo ${contact_name}, ini invoice pesanan *${so_no}* di *${seller}*.\n\nBayar di sini: ${url}`;
 };
 
-const send = async (order: SalesOrder & { items: SalesOrderItem[] }): Promise<void> => {
+/** PDF sesuai keadaan SO-nya sekarang; yang diunduh penjual, customer, dan yang dikirim ke WhatsApp selalu sama */
+export const buildInvoice = async (order: SalesOrder & { items: SalesOrderItem[] }) => {
   const branch = await findCompanyById(order.company_id);
   const seller = { company_name: branch?.company_name ?? 'toko kami', address: branch?.address, phone: branch?.phone };
   const payment = order.paid_at ? await findOrderPayment(order.id, ['paid']) : null;
   const method = (payment as unknown as { payment_method: FlexParam | null } | null)?.payment_method?.value_param;
-  const url = payUrl(order.id);
+  const content = await renderSalesOrderInvoice(order, seller, payment && method ? { method, is_test: payment.is_test } : null, payUrl(order.id));
+  return { name: `Invoice-${order.so_no.replace(/\//g, '-')}${order.paid_at ? '-LUNAS' : ''}.pdf`, content, seller };
+};
+
+const send = async (order: SalesOrder & { items: SalesOrderItem[] }): Promise<void> => {
+  const { name, content, seller } = await buildInvoice(order);
   // yang otomatis dikirim sekali per keadaan; kirim ulang boleh lagi semenit kemudian
   const key = `sales-order-${order.id}-${order.status}-${transferredAmount(order)}-${order.refunded_at ? 'refunded' : ''}-${Math.floor(Date.now() / 60_000)}`;
   await sendWhatsappFile(order.owner_id, {
     phone: order.contact_phone,
-    content: await renderSalesOrderInvoice(order, seller, payment && method ? { method, is_test: payment.is_test } : null, url),
-    name: `Invoice-${order.so_no.replace(/\//g, '-')}.pdf`,
+    content,
+    name,
     type: 'application/pdf',
-    caption: buildCaption(order, seller.company_name, url),
+    caption: buildCaption(order, seller.company_name, payUrl(order.id)),
     key,
   });
 };

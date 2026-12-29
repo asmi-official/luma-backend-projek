@@ -656,9 +656,10 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | POST | `/:id/cancel` | Bearer | Batalkan yang belum dibayar `{ reason }`. Pembayaran Midtrans yang terbuka ditutup dulu. Kalau sudah ada transfer yang dicatat, bukti uang kembali wajib di field `proof` (multipart). 409 kalau ada bukti transfer yang belum dicek |
 | POST | `/:id/invoice` | Bearer | Kirim ulang invoice PDF ke WhatsApp customer |
 | POST | `/:id/deliveries` | Bearer | Buat Delivery Order `{ items: [{ item_id, quantity }], recipient_name, sender_name, address, courier, driver_phone, vehicle_no, shipping_paid_by, shipping_cost }`. `courier` (mis. Grab) diisi kalau lewat jasa angkut: `sender_name` = nama driver, dan surat jalan beserta link unggah foto dikirim ke WhatsApp customer. `shipping_paid_by` `company`/`customer`. Kalau `courier` diisi, semua data driver dan `shipping_paid_by` wajib, `shipping_cost` wajib untuk `company`, dan semuanya terkunci; ada perubahan berarti batalkan dan buat baru. Hanya SO `paid`; `item_id` = id di `items` SO; 409 kalau melebihi sisa yang belum dikirim atau stoknya kurang |
-| GET | `/:id/deliveries/:deliveryId/note` | Bearer | Surat jalan PDF, tanpa harga |
+| GET | `/:id/invoice` | Bearer | Invoice PDF sesuai keadaan SO sekarang (belum dibayar atau lunas) |
+| GET | `/:id/deliveries/:deliveryId/note` | Bearer | Surat jalan PDF, tanpa harga. Setelah diterima menjadi versi bercap DITERIMA, dengan jumlah yang benar-benar diterima |
 | POST | `/:id/deliveries/:deliveryId/receipt` | Bearer | Foto surat jalan yang sudah ditandatangani (multipart, field `photo`; JPG/PNG/WEBP/PDF, maks 10MB). DO menjadi `received`. `items` (teks JSON `[{ item_id, received, returned }]`) dan `reason` diisi kalau yang diterima kurang; tanpa itu semuanya diterima. `returned` = kembali ke gudang dan masih baik, jadi masuk stok lagi |
-| POST | `/:id/deliveries/:deliveryId/note/send` | Bearer | Kirim ulang surat jalan dan link-nya ke WhatsApp customer (hanya jasa angkut) |
+| POST | `/:id/deliveries/:deliveryId/note/send` | Bearer | Kirim ulang surat jalan dan link-nya ke WhatsApp customer. DO tim sendiri hanya setelah diterima |
 | POST | `/:id/deliveries/:deliveryId/receipt/accept` | Bearer | Foto dari customer sesuai: DO `checking` menjadi `received`. `{ items, reason }` seperti di atas |
 | POST | `/:id/deliveries/:deliveryId/receipt/reject` | Bearer | Foto tidak sesuai `{ reason }`: kembali ke `shipping`, customer dikabari lewat WhatsApp |
 | POST | `/:id/deliveries/:deliveryId/original` | Bearer | Tandai kertas surat jalan asli sudah/belum kembali `{ returned }`. Tidak menahan DO |
@@ -758,14 +759,26 @@ Tanpa login, dibuka dari link di WhatsApp. Tidak memuat alamat, ongkir, atau fot
 | Method | Path | Keterangan |
 |---|---|---|
 | GET | `/:id` | Isi surat jalan, driver, dan status DO |
+| GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
 | POST | `/:id/receipt` | Customer mengunggah foto surat jalan bertanda tangan (multipart, field `photo`, maks 10MB). Hanya DO jasa angkut yang `shipping`; DO menjadi `checking` |
 
 Ongkir yang ditanggung penjual (`shipping_paid_by` = `company`) dicatat ke Pengeluaran satu kali, saat DO menjadi `received`.
+
+### Cek Keaslian Dokumen — `/api/document-checks`
+
+Tanpa login, dibuka dari QR di invoice dan surat jalan (`/cek/:kind/:code` di frontend).
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`; `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
+
+Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolom `check_code`, fungsi `check...` di modulnya, lalu satu baris di `document-checks/service.ts`.
 
 ### Tagihan Sales Order — `/api/sales-invoices`
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/:id` | Tanpa login | Isi tagihan, statusnya, pengirimannya (nomor DO dan jumlah), cara bayar yang bisa dipilih (`options`), dan pembayaran yang sedang berjalan. `id` = id SO |
+| GET | `/:id/pdf` | Tanpa login | Invoice PDF yang sama dengan yang dikirim ke WhatsApp |
 | POST | `/:id/pay` | Tanpa login | Bayar penuh `{ payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone }`. Pembayaran sebelumnya yang masih terbuka ditutup |
 | POST | `/:id/transfer-proof` | Tanpa login | Bukti transfer ke rekening cabang (multipart, field `proof`; JPG/PNG/WEBP/PDF, maks 5MB) |
 

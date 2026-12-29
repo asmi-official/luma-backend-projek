@@ -1,0 +1,19 @@
+import { NotFoundError } from '../../utils/app-error';
+import { isUuid } from '../../utils/quantity';
+import { checkDeliveryOrder } from '../delivery-orders/check';
+import { checkSalesOrder } from '../sales-orders/check';
+import type { DocumentCheck, DocumentKind } from './types';
+
+/** Dokumen baru cukup menambah barisnya di sini dan jenisnya di DocumentKind */
+const READERS: Record<DocumentKind, (check_code: string) => Promise<DocumentCheck | null>> = {
+  so: checkSalesOrder,
+  do: checkDeliveryOrder,
+};
+
+const isKind = (kind: string): kind is DocumentKind => Object.keys(READERS).includes(kind);
+
+export const getDocumentCheckService = async (kind: string, check_code: string): Promise<DocumentCheck> => {
+  const check = isKind(kind) && isUuid(check_code) ? await READERS[kind](check_code) : null;
+  if (!check) throw new NotFoundError('Dokumen ini tidak tercatat di Luma');
+  return check;
+};

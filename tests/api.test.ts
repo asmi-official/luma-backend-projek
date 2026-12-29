@@ -1131,6 +1131,19 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await publik('POST', `/${so.id}/pay`, { payment_method: 'QRIS' })).status, 409);
     assert.equal((await owner('POST', `/sales-orders/${so.id}/cancel`, { reason: 'x' })).status, 409);
 
+    // QR di invoice: isi yang tersimpan, tanpa data yang bisa disalahgunakan, dan id tagihannya tidak bisa ditebak darinya
+    const kodeCek = async (table: string, id: string) =>
+      ((await query(`SELECT check_code FROM ${table} WHERE id = :id`, { id }))[0] as any[])[0].check_code as string;
+    const cek = async (route: string) => ((await (await fetch(`${URL}/api${route}`)).json()) as any).data;
+    const jenisFile = async (route: string, headers = {}) => (await fetch(`${URL}/api${route}`, { headers })).headers.get('content-type');
+    const cekSo = `/document-checks/so/${await kodeCek('sales_orders', so.id)}`;
+    const invoice = await cek(cekSo);
+    assert.deepEqual([invoice.state, invoice.no, invoice.total.amount, invoice.items], ['official', so.so_no, 2500000, [{ name: 'Parfum', quantity: 100, unit: 'porsi', price: 25000 }]]);
+    for (const rahasia of [so.id, '81234567890', 'owner_id', 'cost_price']) assert.ok(!JSON.stringify(invoice).includes(rahasia), rahasia);
+    for (const salah of [`so/${so.id}`, 'so/abc', `xx/${so.id}`, `toString/${so.id}`]) assert.equal((await fetch(`${URL}/api/document-checks/${salah}`)).status, 404, salah);
+    assert.equal(await jenisFile(`/sales-invoices/${so.id}/pdf`), 'application/pdf');
+    assert.equal(await jenisFile(`/sales-orders/${so.id}/invoice`, { Authorization: `Bearer ${token}` }), 'application/pdf');
+
     // DO bertahap: SO baru selesai sesudah semua barangnya punya foto surat jalan yang ditandatangani
     const deliveries = `/sales-orders/${so.id}/deliveries`;
     const item_id = lunas.items[0].id;
@@ -1168,7 +1181,17 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const nota = await fetch(`${URL}/api${deliveries}/${pertama}/note`, { headers: { Authorization: `Bearer ${token}` } });
     assert.deepEqual([nota.status, nota.headers.get('content-type'), Buffer.from(await nota.arrayBuffer()).subarray(0, 5).toString()], [200, 'application/pdf', '%PDF-']);
     assert.equal((await unggahFoto(pertama, Buffer.from('<script>'))).status, 400);
+    // DO tim sendiri: customer baru mendapat surat jalan resminya sesudah diterima
+    assert.equal((await owner('POST', `${deliveries}/${pertama}/note/send`)).status, 409);
+    const cekDo = `/document-checks/do/${await kodeCek('delivery_orders', pertama)}`;
+    assert.deepEqual([(await cek(cekDo)).state, (await cek(cekDo)).total], ['pending', undefined]);
     assert.equal((await unggahFoto(pertama, FOTO)).data.status, 'paid');
+    assert.match(waTerakhir().caption, /tercatat diterima/);
+    assert.match(waTerakhir().file.name, /-DITERIMA\.pdf$/);
+    assert.deepEqual([(await cek(cekDo)).status, (await cek(cekDo)).items], ['tercatat diterima', [{ name: 'Parfum', quantity: 60, unit: 'porsi' }]]);
+    const dikirimUlang = await owner('POST', `${deliveries}/${pertama}/note/send`);
+    assert.ok(dikirimUlang.body.data.deliveries.find((row: any) => row.id === pertama).note_sent_at);
+    assert.equal(await jenisFile(`/delivery-notes/${pertama}/pdf`), 'application/pdf');
     assert.equal((await owner('POST', `${deliveries}/${pertama}/cancel`, { reason: 'x' })).status, 409);
     const dilihatCustomer = await tagihan(so.id);
     assert.deepEqual(dilihatCustomer.deliveries.map((row: any) => [row.status, row.items[0].quantity]), [['received', 60]]);
@@ -1223,6 +1246,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('POST', `/transactions/${tx.id}/refund`, { reason: 'Barang rusak' })).status, 200);
     const batal = (await owner('GET', `/sales-orders/${so.id}`)).body.data;
     assert.deepEqual([batal.status, batal.reject_reason, await stok(parfum)], ['cancelled', 'Barang rusak', 5]);
+    assert.equal((await cek(cekSo)).state, 'cancelled');
+    assert.equal((await fetch(`${URL}/api/sales-invoices/${so.id}/pdf`)).status, 409);
 
     // transfer: tidak bisa lunas tanpa bukti, dan isi filenya diperiksa
     assert.equal((await ubahCabang({ bank_name: 'Bca', bank_account_no: '123-456 7890', bank_account_name: 'PT Wangi' })).status, 200);
@@ -1430,11 +1455,16 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const kirimDo = async (so: any, quantity: number) =>
       (await owner('POST', `/sales-orders/${so.id}/deliveries`, { items: [{ item_id: so.items[0].id, quantity }], recipient_name: 'Rina', address: 'Jl. Mawar 1' })).body;
     const tagihan = async (id: string) => ((await (await fetch(`${URL}/api/sales-invoices/${id}`)).json()) as any).data;
-    return { ...kasir, jenis, kirimFile, partai, pesan, bukti, transfer, kirimDo, tagihan };
+    /** Halaman cek keaslian dari QR di dokumennya */
+    const cek = async (jenisDokumen: string, table: string, id: string) => {
+      const [[row]] = (await query(`SELECT check_code FROM ${table} WHERE id = :id`, { id })) as any[];
+      return ((await (await fetch(`${URL}/api/document-checks/${jenisDokumen}/${row.check_code}`)).json()) as any).data;
+    };
+    return { ...kasir, jenis, kirimFile, partai, pesan, bukti, transfer, kirimDo, tagihan, cek };
   };
 
   it('DO diterima kurang: kekurangannya jadi sisa kirim, hanya yang kembali masih baik yang masuk stok', async () => {
-    const { owner, kirimFile, partai, pesan, transfer, kirimDo, stok, tagihan } = await setupPartai('TerimaKurang');
+    const { owner, kirimFile, partai, pesan, transfer, kirimDo, stok, tagihan, cek } = await setupPartai('TerimaKurang');
     const rose = await partai('Rose', 200);
     const so = await pesan(rose, 100);
     assert.equal((await transfer(so.id)).status, 200);
@@ -1456,6 +1486,10 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([kurang.status, diterima.shortage_reason, diterima.items[0].received_quantity, diterima.items[0].returned_quantity], ['paid', 'Pecah di jalan', 55, 3]);
     assert.deepEqual([await stok(rose), kurang.items[0].outstanding], [143, 45]);
     assert.equal((await tagihan(so.id)).deliveries[0].items[0].received_quantity, 55);
+    // surat jalan resminya memakai jumlah yang benar-benar diterima
+    const suratJalan = await cek('do', 'delivery_orders', delivery_id);
+    assert.equal(suratJalan.items[0].quantity, 55);
+    assert.deepEqual(suratJalan.facts.slice(-2).map((row: any) => row.value), ['Rose: dikirim 60, diterima 55 porsi', 'Pecah di jalan']);
     assert.equal((await owner('GET', '/return-orders/deliveries')).body.data[0].items[0].rest, 55);
 
     // batal: hanya yang kembali yang masuk stok, sisanya hilang
@@ -1492,7 +1526,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   });
 
   it('transfer SO kurang ditagih sisanya, dan yang lebih dikembalikan dengan bukti', async () => {
-    const { owner, pusat, kirimFile, partai, pesan, bukti, transfer, kirimDo, tagihan, metode } = await setupPartai('TransferPas');
+    const { owner, pusat, kirimFile, partai, pesan, bukti, transfer, kirimDo, tagihan, metode, cek } = await setupPartai('TransferPas');
     assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
     await (await metode('QRIS'))(true);
     const rose = await partai('Rose', 200);
@@ -1505,6 +1539,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const kurang = (await owner('POST', `/sales-orders/${so.id}/transfer/accept`, { amount: 60000 })).body;
     assert.deepEqual([kurang.data.status, kurang.data.transfers.map((row: any) => Number(row.amount)), kurang.message], ['confirmed', [60000], 'Transfer dicatat, sisanya ditagih ke customer']);
     assert.equal(await penjualan(), 0);
+    assert.deepEqual((await cek('so', 'sales_orders', so.id)).facts.slice(-2).map((row: any) => row.value), ['Rp60.000', 'Rp40.000']);
     // DO hanya untuk yang uangnya sudah pas
     assert.match((await kirimDo(so, 10)).message, /sudah lunas/);
     const sisa = await tagihan(so.id);

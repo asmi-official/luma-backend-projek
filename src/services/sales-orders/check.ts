@@ -1,0 +1,38 @@
+import { findCompanyById } from '../company/repository';
+import type { DocumentCheck } from '../document-checks/types';
+import { transferFacts } from './invoice';
+import type SalesOrder from './model';
+import { findSalesOrders } from './repository';
+
+const describe = ({ status, paid_at }: SalesOrder): Pick<DocumentCheck, 'state' | 'status'> => {
+  if (status === 'cancelled' || status === 'rejected') return { state: 'cancelled', status: 'sudah dibatalkan' };
+  return paid_at ? { state: 'official', status: 'tercatat lunas' } : { state: 'pending', status: 'belum dibayar' };
+};
+
+/** Invoice seperti yang tersimpan, untuk yang memindai QR-nya */
+export const checkSalesOrder = async (check_code: string): Promise<DocumentCheck | null> => {
+  const [order] = await findSalesOrders({ check_code });
+  // belum diterima penjual = belum pernah ada invoicenya
+  if (!order?.confirmed_at) return null;
+  const branch = await findCompanyById(order.company_id);
+  const issuer = branch?.company_name ?? '-';
+  return {
+    title: 'Invoice',
+    no: order.so_no,
+    ...describe(order),
+    issuer,
+    facts: [
+      { label: 'Penjual', value: issuer },
+      { label: 'Customer', value: order.buyer_name },
+      ...(order.customer_po_no ? [{ label: 'Nomor PO customer', value: order.customer_po_no }] : []),
+      ...(order.status === 'confirmed' ? transferFacts(order) : []),
+    ],
+    items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),
+    total: { label: 'Total', amount: Number(order.total) },
+    events: [
+      { label: 'Diterbitkan', at: order.confirmed_at },
+      ...(order.paid_at ? [{ label: 'Dibayar', at: order.paid_at }] : []),
+      ...(order.cancelled_at ? [{ label: 'Dibatalkan', at: order.cancelled_at }] : []),
+    ],
+  };
+};
