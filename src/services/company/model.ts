@@ -12,6 +12,9 @@ export interface CompanyAttributes {
   company_cabang: boolean;
   address?: string | null;
   phone?: string | null;
+  contact_name?: string | null; // penanggung jawab, baru dipakai supplier
+  email?: string | null;       // baru dipakai supplier
+  active: boolean;             // baru dipakai supplier: false = tidak dipakai lagi, datanya tetap ada
   open_time?: string | null;   // TIME → 'HH:mm:ss', jam operasional buka
   close_time?: string | null;  // jam operasional tutup
   tax_rate: string | number;   // persen pajak di Kasir, 0 = tanpa pajak
@@ -38,6 +41,9 @@ export interface CompanyCreationAttributes
     | 'company_cabang'
     | 'address'
     | 'phone'
+    | 'contact_name'
+    | 'email'
+    | 'active'
     | 'open_time'
     | 'close_time'
     | 'tax_rate'
@@ -58,6 +64,9 @@ class Company extends Model<CompanyAttributes, CompanyCreationAttributes> implem
   declare company_cabang: boolean;
   declare address: string | null;
   declare phone: string | null;
+  declare contact_name: string | null;
+  declare email: string | null;
+  declare active: boolean;
   declare open_time: string | null;
   declare close_time: string | null;
   declare tax_rate: string;
@@ -124,6 +133,9 @@ Company.init(
       allowNull: true,
       defaultValue: null,
     },
+    contact_name: { type: DataTypes.STRING(150), allowNull: true },
+    email: { type: DataTypes.STRING(255), allowNull: true },
+    active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     open_time: {
       type: DataTypes.TIME,
       allowNull: true,

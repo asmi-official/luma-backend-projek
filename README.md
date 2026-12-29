@@ -616,14 +616,15 @@ Butuh menu `Supplier` (Data Master). Karyawan hanya melihat supplier cabangnya.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/` | Bearer | Daftar urut nama. `company_id`, `search` (nama, nomor WhatsApp, alamat), `page`, `limit` |
+| GET | `/` | Bearer | Daftar urut nama. `company_id`, `search` (nama, penanggung jawab, nomor WhatsApp, email, alamat), `active` (`true`/`false`), `page`, `limit` |
 | GET | `/:id` | Bearer | Satu supplier |
-| POST | `/` | Bearer | `{ company_id, name, phone, address, bank_name, bank_account_no, bank_account_name }`. Hanya `name` yang wajib |
+| POST | `/` | Bearer | `{ company_id, name, contact_name, phone, email, address, bank_name, bank_account_no, bank_account_name, active }`. Semua wajib kecuali `company_id`, `email`, dan `active` |
 | PUT | `/:id` | Bearer | Isian yang berubah. Cabangnya tidak bisa diganti |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 - Disimpan di `companies` dengan `company_type` `supplier`; `header_id` = cabang yang membeli darinya. Model `Company` hanya membaca cabang (`defaultScope`), supplier lewat `Company.scope('supplier')`. SQL langsung ke `companies` wajib menyaring `company_type`
-- Rekening diisi ketiganya atau tidak sama sekali. Nama tidak boleh sama dalam satu cabang
+- Nama tidak boleh sama dalam satu cabang
+- `active: false` = tidak dipakai lagi; datanya tetap ada dan bisa diaktifkan lagi
 
 ### Sales Order — `/api/sales-orders`
 Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya.

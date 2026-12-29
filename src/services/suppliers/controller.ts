@@ -24,10 +24,10 @@ export const createSupplier = (req: Request, res: Response): Promise<void> =>
 
 export const getSuppliers = (req: Request, res: Response): Promise<void> => {
   const paging = parsePagination(req.query as Record<string, unknown>);
-  const { company_id, search } = req.query as { company_id?: string; search?: string };
+  const { company_id, search, active } = req.query as { company_id?: string; search?: string; active?: string };
   return run(
     res,
-    (t) => getSuppliersService({ company_id, search, ...paging }, req.user!, t),
+    (t) => getSuppliersService({ company_id, search, active, ...paging }, req.user!, t),
     ({ rows, count }) => sendPaginated(res, rows, count, paging, 'Berhasil mengambil data supplier')
   );
 };
