@@ -2,6 +2,7 @@ import { NotFoundError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
 import { checkDeliveryOrder } from '../delivery-orders/check';
 import { checkPurchaseOrder } from '../purchase-orders/check';
+import { checkPurchasePayment } from '../purchase-payments/check';
 import { checkReturnOrder } from '../return-orders/check';
 import { checkSalesOrder } from '../sales-orders/check';
 import type { DocumentCheck, DocumentKind } from './types';
@@ -12,6 +13,7 @@ const READERS: Record<DocumentKind, (check_code: string) => Promise<DocumentChec
   do: checkDeliveryOrder,
   po: checkPurchaseOrder,
   rt: checkReturnOrder,
+  bb: checkPurchasePayment,
 };
 
 const isKind = (kind: string): kind is DocumentKind => Object.keys(READERS).includes(kind);

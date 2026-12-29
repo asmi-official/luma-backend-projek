@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { arrivalPhotosUpload, evidenceFiles, singleEvidence, transferProofUpload } from '../../config/multer';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
+import { cancelPayment, getPaymentDocument, resendPayment } from '../purchase-payments/controller';
 import {
   cancelPurchaseOrder,
   closePurchaseOrder,
@@ -28,6 +29,9 @@ router.get('/:id/note', getPurchaseOrderNote);
 router.post('/:id/note/send', resendPurchaseOrder);
 router.post('/:id/receipts', evidenceFiles(arrivalPhotosUpload, ['photo', 'reject_photo'], 'Ukuran foto maksimal 10 MB'), receiveGoods);
 router.post('/:id/payment', proof, payPurchaseOrder);
+router.get('/:id/payments/:paymentId/document', getPaymentDocument);
+router.post('/:id/payments/:paymentId/send', proof, resendPayment);
+router.post('/:id/payments/:paymentId/cancel', cancelPayment);
 router.post('/:id/close', proof, closePurchaseOrder);
 router.post('/:id/cancel', proof, cancelPurchaseOrder);
 

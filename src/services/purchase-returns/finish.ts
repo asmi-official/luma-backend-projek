@@ -6,7 +6,7 @@ import { formatQuantity, roundQuantity } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { signerName } from '../delivery-orders/lock';
 import { saveOrderFile } from '../purchase-orders/lock';
-import { parseTransferProof } from '../purchase-orders/payment';
+import { parseTransferProof } from '../purchase-orders/proof';
 import { acceptedLine, parseSupplierNote, saveArrival } from '../purchase-orders/receipt';
 import type { ReceiveGoodsInput } from '../purchase-orders/types';
 import { parseReceipt } from '../purchase-orders/validation';

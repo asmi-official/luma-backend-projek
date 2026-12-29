@@ -1,3 +1,4 @@
+import { toPaymentView } from '../purchase-payments/view';
 import type PurchaseOrder from './model';
 import { sumLines } from './validation';
 
@@ -27,6 +28,7 @@ export const toView = (order: PurchaseOrder) => {
   return {
     ...rest,
     items: order.items.map(({ id, name, unit, quantity, price }) => ({ id, name, unit, quantity, price, received: received.get(id) ?? 0 })),
+    payments: order.payments.map(toPaymentView),
     /** Yang harus atau sudah dibayar ke supplier, sebelum uang kembali */
     payable: order.paid_amount ?? sumLines(billedLines(order)),
     received_value: sumLines(receivedLines(order)),
