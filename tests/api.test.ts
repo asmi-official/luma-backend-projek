@@ -1219,7 +1219,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([batal.status, batal.reject_reason, await stok(parfum)], ['cancelled', 'Barang rusak', 5]);
 
     // transfer: tidak bisa lunas tanpa bukti, dan isi filenya diperiksa
-    assert.equal((await ubahCabang({ bank_name: 'BCA', bank_account_no: '123-456 7890', bank_account_name: 'PT Wangi' })).status, 200);
+    assert.equal((await ubahCabang({ bank_name: 'Bca', bank_account_no: '123-456 7890', bank_account_name: 'PT Wangi' })).status, 200);
     const kedua = await buat();
     const unggah = async (isi: Buffer, nama = 'bukti.png') => {
       const form = new FormData();
@@ -3254,12 +3254,12 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const b = await cabang('B');
     const isian = {
       company_id: b, name: ' Sumber Wangi ', contact_name: 'Rina', phone: '+62 812-3456-7890', email: 'sales@sumberwangi.co.id', address: 'Jl. Melati 1',
-      bank_name: 'BCA', bank_account_no: '123 456 7890', bank_account_name: 'Budi',
+      bank_name: 'bca', bank_account_no: '123 456 7890', bank_account_name: 'Budi',
     };
     const dibuat = await owner('POST', '/suppliers', isian);
     assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
     const { id, created_at, updated_at, ...supplier } = dibuat.body.data;
-    assert.deepEqual(supplier, { ...isian, name: 'Sumber Wangi', phone: '081234567890', bank_account_no: '1234567890', active: true });
+    assert.deepEqual(supplier, { ...isian, name: 'Sumber Wangi', phone: '081234567890', bank_name: 'BCA', bank_account_no: '1234567890', active: true });
 
     // tidak muncul dan tidak bisa dipakai sebagai cabang di mana pun
     const cabangs = (await owner('GET', '/cabangs?limit=100')).body;

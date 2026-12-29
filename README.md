@@ -626,6 +626,7 @@ Butuh menu `Supplier` (Data Master). Karyawan hanya melihat supplier cabangnya.
 
 - Disimpan di `companies` dengan `company_type` `supplier`; `header_id` = cabang yang membeli darinya. Model `Company` hanya membaca cabang (`defaultScope`), supplier lewat `Company.scope('supplier')`. SQL langsung ke `companies` wajib menyaring `company_type`
 - Nama tidak boleh sama dalam satu cabang
+- Nama bank (supplier dan cabang) disimpan dengan huruf kapital
 - `active: false` = tidak dipakai lagi; datanya tetap ada dan bisa diaktifkan lagi
 
 ### Sales Order — `/api/sales-orders`
