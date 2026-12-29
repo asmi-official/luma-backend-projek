@@ -1,11 +1,15 @@
 import { findCompanyById } from '../company/repository';
 import type { DocumentCheck } from '../document-checks/types';
+import { transferFacts } from './invoice';
 import type SalesOrder from './model';
+import { transferredAmount } from './model';
 import { findSalesOrders } from './repository';
 
-const describe = ({ status, paid_at }: SalesOrder): Pick<DocumentCheck, 'state' | 'status'> => {
+const describe = (order: SalesOrder): Pick<DocumentCheck, 'state' | 'status'> => {
+  const { status, paid_at } = order;
   if (status === 'cancelled' || status === 'rejected') return { state: 'cancelled', status: 'sudah dibatalkan' };
-  return paid_at ? { state: 'official', status: 'tercatat lunas' } : { state: 'pending', status: 'belum dibayar' };
+  if (paid_at) return { state: 'official', status: 'tercatat lunas' };
+  return { state: 'pending', status: transferredAmount(order) > 0 ? 'dibayar sebagian' : 'belum dibayar' };
 };
 
 /** Invoice seperti yang tersimpan, untuk yang memindai QR-nya */
@@ -24,6 +28,7 @@ export const checkSalesOrder = async (check_code: string): Promise<DocumentCheck
       { label: 'Penjual', value: issuer },
       { label: 'Customer', value: order.buyer_name },
       ...(order.customer_po_no ? [{ label: 'Nomor PO customer', value: order.customer_po_no }] : []),
+      ...(order.status === 'confirmed' ? transferFacts(order) : []),
     ],
     items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),
     total: { label: 'Total', amount: Number(order.total) },

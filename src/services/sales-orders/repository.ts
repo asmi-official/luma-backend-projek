@@ -3,8 +3,9 @@ import sequelize from '../../databases';
 import Company from '../company/model';
 import DeliveryOrderItem from '../delivery-order-items/model';
 import DeliveryOrder from '../delivery-orders/model';
-import { DELIVERY_ATTRIBUTES, includeReturn } from '../delivery-orders/repository';
+import { DELIVERY_ATTRIBUTES, DELIVERY_ITEM_ATTRIBUTES, deliveredSql, includeReturn } from '../delivery-orders/repository';
 import SalesOrderItem, { type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
+import SalesOrderTransfer, { type SalesOrderTransferCreationAttributes } from '../sales-order-transfers/model';
 import type { SalesOrderStage } from './types';
 import SalesOrder, { type SalesOrderAttributes, type SalesOrderCreationAttributes } from './model';
 
@@ -21,9 +22,16 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'deliveries',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }, includeReturn],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: DELIVERY_ITEM_ATTRIBUTES }, includeReturn],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],
+  },
+  {
+    model: SalesOrderTransfer,
+    as: 'transfers',
+    attributes: ['id', 'sales_order_id', 'amount', 'proof_url', 'recorded_by', 'created_at'],
+    separate: true,
+    order: [['created_at', 'ASC']] as OrderItem[],
   },
   { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
 ];
@@ -81,6 +89,11 @@ export const lockSalesOrder = async (id: string, t: Transaction) => SalesOrder.f
 export const updateSalesOrder = async (id: string, data: Partial<SalesOrderAttributes>, t?: Transaction) =>
   SalesOrder.update(data, { where: { id }, transaction: t });
 
+export const createTransfer = async (transfer: SalesOrderTransferCreationAttributes, t: Transaction) => SalesOrderTransfer.create(transfer, { transaction: t });
+
+export const sumTransfers = async (sales_order_id: string, t: Transaction): Promise<number> =>
+  Number((await SalesOrderTransfer.sum('amount', { where: { sales_order_id }, transaction: t })) ?? 0);
+
 /** Nomor SO, nomor PO pembeli, nama usaha, nama penerima, atau nama produk */
 export const searchCondition = (keyword: string): WhereOptions => {
   const pattern = sequelize.escape(`%${keyword.replace(/[\\%_]/g, '\\$&')}%`);
@@ -90,6 +103,16 @@ export const searchCondition = (keyword: string): WhereOptions => {
       literal(`EXISTS (SELECT 1 FROM sales_order_items i WHERE i.sales_order_id = "SalesOrder"."id" AND i.product_name ILIKE ${pattern})`),
     ],
   };
+};
+
+/** SO berjalan yang masih memuat satu produk */
+export const findOpenOrderNo = async (product_id: string, t: Transaction): Promise<string | undefined> => {
+  const order = await SalesOrder.findOne({
+    where: { [Op.and]: [{ status: ['waiting', 'confirmed', 'paid'] }, literal(`EXISTS (SELECT 1 FROM sales_order_items i WHERE i.sales_order_id = "SalesOrder"."id" AND i.product_id = ${sequelize.escape(product_id)})`)] },
+    attributes: ['so_no'],
+    transaction: t,
+  });
+  return order?.so_no;
 };
 
 export type BuyerSupplier = { shop_id: string; name: string; order_count: number; last_ordered_at: Date };
@@ -107,15 +130,15 @@ export const findBuyerSuppliers = async (buyer_id: string): Promise<BuyerSupplie
     { replacements: { buyer_id }, type: QueryTypes.SELECT }
   );
 
-/** Per produk: jumlah di semua SO lunas yang belum masuk DO. DO pengganti return di luar jumlah yang dipesan */
+/** Per produk: jumlah di semua SO lunas yang belum terkirim. SO tes dan DO pengganti return di luar jumlah yang dipesan */
 export const sumOutstanding = async (product_ids: string[], t: Transaction): Promise<Map<string, number>> => {
   if (product_ids.length === 0) return new Map();
   const rows = await sequelize.query<{ product_id: string; quantity: number }>(
     `SELECT i.product_id, SUM(i.quantity - COALESCE(d.quantity, 0))::int AS quantity
      FROM sales_order_items i
-     JOIN sales_orders o ON o.id = i.sales_order_id AND o.status = 'paid'
+     JOIN sales_orders o ON o.id = i.sales_order_id AND o.status = 'paid' AND NOT o.is_test
      LEFT JOIN LATERAL (
-       SELECT SUM(di.quantity) AS quantity
+       SELECT SUM(${deliveredSql('di')}) AS quantity
        FROM delivery_order_items di
        JOIN delivery_orders d ON d.id = di.delivery_order_id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
        WHERE di.sales_order_item_id = i.id

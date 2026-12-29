@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { deliveryReceiptUpload, singleEvidence, transferProofUpload } from '../../config/multer';
+import { arrivalPhotosUpload, evidenceFiles, singleEvidence, transferProofUpload } from '../../config/multer';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 import {
@@ -26,7 +26,7 @@ router.get('/materials', getMaterials);
 router.get('/:id', getPurchaseOrder);
 router.get('/:id/note', getPurchaseOrderNote);
 router.post('/:id/note/send', resendPurchaseOrder);
-router.post('/:id/receipts', singleEvidence(deliveryReceiptUpload, 'photo', 'Ukuran foto maksimal 10 MB'), receiveGoods);
+router.post('/:id/receipts', evidenceFiles(arrivalPhotosUpload, ['photo', 'reject_photo'], 'Ukuran foto maksimal 10 MB'), receiveGoods);
 router.post('/:id/payment', proof, payPurchaseOrder);
 router.post('/:id/close', proof, closePurchaseOrder);
 router.post('/:id/cancel', proof, cancelPurchaseOrder);

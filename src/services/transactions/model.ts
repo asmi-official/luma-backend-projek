@@ -62,6 +62,7 @@ export interface TransactionAttributes {
   is_test: boolean;            // dibayar lewat Midtrans Sandbox: tidak memotong stok dan tidak dihitung sebagai penjualan
   shift_id?: string | null;        // cashier_shifts tempat uangnya masuk; kosong = tidak lewat layar Kasir
   refund_shift_id?: string | null; // cashier_shifts yang mengembalikan uangnya
+  refund_restocked?: boolean | null; // saat dibatalkan, barangnya masih bisa dijual dan stoknya kembali; kosong = tidak ada stok yang dipotong
   company_id: string;
   owner_id: string;
   user_id: string;             // kasir; Owner untuk pesanan pelanggan dari menu QR
@@ -78,7 +79,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'refund_restocked' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -103,6 +104,7 @@ class SalesTransaction
   declare is_test: boolean;
   declare shift_id: string | null;
   declare refund_shift_id: string | null;
+  declare refund_restocked: boolean | null;
   declare company_id: string;
   declare owner_id: string;
   declare user_id: string;
@@ -150,6 +152,7 @@ SalesTransaction.init(
     is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     shift_id: { type: DataTypes.UUID, allowNull: true },
     refund_shift_id: { type: DataTypes.UUID, allowNull: true },
+    refund_restocked: { type: DataTypes.BOOLEAN, allowNull: true },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: false },

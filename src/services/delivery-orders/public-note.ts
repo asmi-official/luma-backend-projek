@@ -38,7 +38,7 @@ export const getPublicDeliveryNoteService = async (id: string) => {
     so_no: order!.so_no,
     items: (order as OrderWithItems).items.flatMap(({ id: item_id, product_name, unit }) => {
       const item = delivery.items.find(({ sales_order_item_id }) => sales_order_item_id === item_id);
-      return item ? [{ id: item_id, product_name, unit, quantity: item.quantity }] : [];
+      return item ? [{ id: item_id, product_name, unit, quantity: item.quantity, received_quantity: item.received_quantity }] : [];
     }),
   };
 };

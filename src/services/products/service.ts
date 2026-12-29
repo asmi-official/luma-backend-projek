@@ -18,7 +18,7 @@ import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
-import { hasRunningProduction } from '../productions/repository';
+import { assertCanBeMadeToOrder, assertDeletable, readStockCorrection } from './guards';
 import { readRecipe, withMakeable } from './makeable';
 import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
@@ -189,10 +189,7 @@ export const updateProductService = async (
   }
 
   const made_to_order = input.made_to_order === undefined ? product.made_to_order : toBoolean(input.made_to_order);
-  // hasil produksinya nanti masuk ke stok, yang tidak dimiliki produk yang dibuat saat dipesan
-  if (made_to_order && !product.made_to_order && (await hasRunningProduction(id, t))) {
-    throw new ConflictError('Produk ini masih diproduksi. Selesaikan atau batalkan produksinya dulu.');
-  }
+  if (made_to_order && !product.made_to_order) await assertCanBeMadeToOrder(product, t);
   const photo = await saveAttachment(
     file,
     { id: product.photo_id, url: product.photo_url },
@@ -212,7 +209,7 @@ export const updateProductService = async (
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
       made_to_order,
       // yang dibuat saat dipesan mengirim jumlah hitungan, bukan stoknya
-      stock: input.stock !== undefined && !made_to_order ? Number(input.stock) : product.stock,
+      ...(!made_to_order && (await readStockCorrection(product, input, requester.email, t))),
       ...parseSupply(input),
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
       photo_id: photo.id,
@@ -334,6 +331,7 @@ export const deleteProductService = async (
   t: Transaction
 ) => {
   const product = await getProductByIdService(id, requester, t);
+  await assertDeletable(id, t);
 
   if (product.photo_id) {
     await deleteDocumentService(product.photo_id, requester.email, t);

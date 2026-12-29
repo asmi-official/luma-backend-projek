@@ -1,6 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 import type SalesOrderItem from '../sales-order-items/model';
+import type SalesOrderTransfer from '../sales-order-transfers/model';
 import type DeliveryOrder from '../delivery-orders/model';
 
 // waiting   → menunggu supplier
@@ -36,6 +37,11 @@ export interface SalesOrderAttributes {
   transfer_reject_reason: string | null; // terisi = buktinya tidak sesuai, menunggu bukti baru
   invoice_sent_at: Date | null;          // invoice PDF terakhir yang terkirim lewat WhatsApp
   invoice_error: string | null;          // alasan pengiriman terakhirnya gagal
+  is_test: boolean;                      // dibayar lewat Midtrans Sandbox: tidak menyentuh stok dan Pengeluaran
+  refund_due: string | number | null;    // uang customer yang harus dikembalikan: kelebihan transfer, atau transfer SO yang batal
+  refund_proof_url: string | null;
+  refunded_at: Date | null;
+  refunded_by: string | null;
   check_code: string;                    // isi QR cek keaslian, sengaja bukan id
   company_id: string;
   owner_id: string;
@@ -49,6 +55,7 @@ export type SalesOrderCreationAttributes = Optional<
   SalesOrderAttributes,
   | 'id' | 'status' | 'confirmed_at' | 'confirmed_by' | 'check_code' | 'rejected_at' | 'reject_reason' | 'paid_at' | 'sent_at' | 'cancelled_at'
   | 'transfer_proof_url' | 'transfer_proof_at' | 'transfer_reject_reason' | 'invoice_sent_at' | 'invoice_error'
+  | 'is_test' | 'refund_due' | 'refund_proof_url' | 'refunded_at' | 'refunded_by'
 >;
 
 class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttributes> implements SalesOrderAttributes {
@@ -75,6 +82,11 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare transfer_reject_reason: string | null;
   declare invoice_sent_at: Date | null;
   declare invoice_error: string | null;
+  declare is_test: boolean;
+  declare refund_due: string | null;
+  declare refund_proof_url: string | null;
+  declare refunded_at: Date | null;
+  declare refunded_by: string | null;
   declare check_code: string;
   declare company_id: string;
   declare owner_id: string;
@@ -84,11 +96,13 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare updated_at: Date;
   declare items: SalesOrderItem[];
   declare deliveries: DeliveryOrder[];
+  declare transfers: SalesOrderTransfer[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
     SalesOrder.hasMany(models['SalesOrderItem'], { foreignKey: 'sales_order_id', as: 'items', constraints: false });
     SalesOrder.hasMany(models['DeliveryOrder'], { foreignKey: 'sales_order_id', as: 'deliveries', constraints: false });
+    SalesOrder.hasMany(models['SalesOrderTransfer'], { foreignKey: 'sales_order_id', as: 'transfers', constraints: false });
     SalesOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }
 }
@@ -118,6 +132,11 @@ SalesOrder.init(
     transfer_reject_reason: { type: DataTypes.STRING(200), allowNull: true },
     invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
+    is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    refund_due: { type: DataTypes.DECIMAL(18, 2), allowNull: true },
+    refund_proof_url: { type: DataTypes.TEXT, allowNull: true },
+    refunded_at: { type: DataTypes.DATE, allowNull: true },
+    refunded_by: { type: DataTypes.STRING, allowNull: true },
     check_code: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
@@ -130,5 +149,10 @@ SalesOrder.init(
 /** Bukti transfer yang belum dijawab supplier */
 export const isTransferToCheck = ({ status, transfer_proof_url, transfer_reject_reason }: SalesOrder): boolean =>
   status === 'confirmed' && transfer_proof_url !== null && transfer_reject_reason === null;
+
+/** Yang harus dibayar. Midtrans tidak menerima sen, jadi dibulatkan ke rupiah */
+export const payableTotal = ({ total }: Pick<SalesOrderAttributes, 'total'>): number => Math.round(Number(total));
+
+export const transferredAmount = ({ transfers }: Pick<SalesOrder, 'transfers'>): number => transfers.reduce((sum, { amount }) => sum + Number(amount), 0);
 
 export default SalesOrder;

@@ -1,18 +1,32 @@
 import { checkUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type OfficialDocument } from '../../utils/official-document';
+import { formatQuantity } from '../../utils/quantity';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from '../sales-orders/model';
 import type DeliveryOrder from './model';
+import { deliveredQuantity } from './repository';
 
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
 type NoteOrder = Pick<SalesOrder, 'so_no' | 'buyer_name' | 'contact_phone' | 'customer_po_no'> & { items: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit'>[] };
 
-/** Tanpa harga, karena surat jalan dibaca sopir dan bagian gudang customer */
+/** Tanpa harga, karena surat jalan dibaca sopir dan bagian gudang customer. Sesudah diterima, jumlahnya yang benar-benar diterima */
 export const shippedItems = (order: Pick<NoteOrder, 'items'>, delivery: DeliveryOrder): { name: string; quantity: number; unit: string }[] =>
   order.items.flatMap(({ id, product_name, unit }) => {
     const item = delivery.items.find(({ sales_order_item_id }) => sales_order_item_id === id);
-    return item ? [{ name: product_name, quantity: item.quantity, unit }] : [];
+    return item ? [{ name: product_name, quantity: delivery.status === 'received' ? deliveredQuantity(item) : item.quantity, unit }] : [];
   });
+
+/** Barang yang diterima customer kurang dari yang dikirim */
+export const shortageFacts = (order: Pick<NoteOrder, 'items'>, { status, items, shortage_reason }: DeliveryOrder): { label: string; value: string }[] => {
+  if (status !== 'received') return [];
+  const short = order.items.flatMap(({ id, product_name, unit }) => {
+    const item = items.find(({ sales_order_item_id }) => sales_order_item_id === id);
+    if (!item || deliveredQuantity(item) >= item.quantity) return [];
+    return [`${product_name}: dikirim ${formatQuantity(item.quantity)}, diterima ${formatQuantity(deliveredQuantity(item))} ${unit}`];
+  });
+  if (short.length === 0) return [];
+  return [{ label: 'Diterima kurang', value: short.join('; ') }, ...(shortage_reason ? [{ label: 'Alasan', value: shortage_reason }] : [])];
+};
 
 const buildParties = (order: NoteOrder, delivery: DeliveryOrder): OfficialDocument['parties'] => {
   const { recipient_name, address, courier, sender_name, driver_phone, vehicle_no, return_order } = delivery;
@@ -73,7 +87,7 @@ export const renderDeliveryNote = (order: NoteOrder, delivery: DeliveryOrder, se
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, delivery),
     items: shippedItems(order, delivery),
-    facts: [],
+    facts: shortageFacts(order, delivery),
     check_url: checkUrl('do', delivery.check_code),
     ...(delivery.status === 'received' ? buildReceived : buildUnsigned)(order, delivery, seller.company_name),
   });

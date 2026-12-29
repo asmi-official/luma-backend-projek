@@ -13,5 +13,5 @@ export const toCustomerDeliveries = (deliveries: DeliveryOrder[]) =>
       is_replacement: return_order_id !== null,
       created_at,
       received_at,
-      items: items.map(({ sales_order_item_id, quantity }) => ({ sales_order_item_id, quantity })),
+      items: items.map(({ sales_order_item_id, quantity, received_quantity }) => ({ sales_order_item_id, quantity, received_quantity })),
     }));
