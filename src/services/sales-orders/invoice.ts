@@ -26,7 +26,9 @@ const buildParties = (order: InvoiceOrder, payment: Payment): OfficialDocument['
   },
 ];
 
-const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, confirmed_by, paid_at }: InvoiceOrder, company: string): [Signatory, Signatory] => [
+const unpaidLabel = (order: Pick<SalesOrder, 'transfers'>): string => (transferredAmount(order) > 0 ? 'DIBAYAR SEBAGIAN' : 'BELUM DIBAYAR');
+
+const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, confirmed_by, paid_at, transfers }: InvoiceOrder, company: string): [Signatory, Signatory] => [
   { role: 'Penjual', party: company, mark: { label: 'DITERBITKAN', tone: 'good' }, name: confirmed_by ?? company, note: writeTime(confirmed_at ?? created_at) },
   {
     role: 'Customer',
@@ -34,7 +36,7 @@ const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, 
     name: contact_name,
     ...(paid_at
       ? { mark: { label: 'DIBAYAR', tone: 'good' as const }, note: writeTime(paid_at) }
-      : { mark: { label: 'BELUM DIBAYAR', tone: 'wait' as const }, note: 'Pesanan dikerjakan setelah lunas' }),
+      : { mark: { label: unpaidLabel({ transfers }), tone: 'wait' as const }, note: 'Pesanan dikerjakan setelah lunas' }),
   },
 ];
 
@@ -66,7 +68,7 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     title: 'INVOICE',
     no: order.so_no,
     created_at: order.created_at,
-    status: order.paid_at ? { label: 'LUNAS', tone: 'good' } : { label: 'BELUM DIBAYAR', tone: 'wait' },
+    status: order.paid_at ? { label: 'LUNAS', tone: 'good' } : { label: unpaidLabel(order), tone: 'wait' },
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, payment),
     items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),
