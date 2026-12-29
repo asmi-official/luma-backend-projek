@@ -3,6 +3,7 @@ import sequelize from '../../databases';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrderTransfer from '../sales-order-transfers/model';
 import type DeliveryOrder from '../delivery-orders/model';
+import type ReturnOrder from '../return-orders/model';
 
 // waiting   → menunggu supplier
 // confirmed → diterima supplier atau dibuat admin, menunggu dibayar penuh
@@ -96,12 +97,15 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare updated_at: Date;
   declare items: SalesOrderItem[];
   declare deliveries: DeliveryOrder[];
+  /** Termasuk yang dibatalkan; terbaru dulu */
+  declare returns: ReturnOrder[];
   declare transfers: SalesOrderTransfer[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
     SalesOrder.hasMany(models['SalesOrderItem'], { foreignKey: 'sales_order_id', as: 'items', constraints: false });
     SalesOrder.hasMany(models['DeliveryOrder'], { foreignKey: 'sales_order_id', as: 'deliveries', constraints: false });
+    SalesOrder.hasMany(models['ReturnOrder'], { foreignKey: 'sales_order_id', as: 'returns', constraints: false });
     SalesOrder.hasMany(models['SalesOrderTransfer'], { foreignKey: 'sales_order_id', as: 'transfers', constraints: false });
     SalesOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }

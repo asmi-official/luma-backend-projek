@@ -1,6 +1,7 @@
 import { Transaction } from 'sequelize';
 import logger from '../../config/logger';
 import { LOW_STOCK_LIMIT } from '../products/model';
+import type ReturnOrder from '../return-orders/model';
 import type { NotificationCreationAttributes } from './model';
 import { createNotifications } from './repository';
 
@@ -187,6 +188,15 @@ export const notifyPublications = async (publications: Publication[], channel: s
 export const notifyDeliveryReceipt = async (order: OrderEvent, do_no: string, t: Transaction): Promise<void> => {
   const message = `${order.buyer_name} mengunggah foto surat jalan ${do_no}. Cek nomor DO, jumlah, dan tanda tangannya.`;
   await notifyOrder(order, { type: 'DELIVERY_RECEIPT', title: 'Cek foto surat jalan', message }, t);
+};
+
+/** Jawaban customer atau supplier atas usulan return */
+export const notifyReturnAnswer = async (
+  { id, type: return_type, company_id, owner_id }: Pick<ReturnOrder, 'id' | 'type' | 'company_id' | 'owner_id'>,
+  notification: Pick<NotificationCreationAttributes, 'type' | 'title' | 'message'>,
+  t: Transaction
+): Promise<void> => {
+  await createNotifications([{ ...notification, menu: 'Return', reference_id: id, details: { return_type }, company_id, owner_id }], t);
 };
 
 type PurchaseOrderEvent = { id: string; po_no: string; supplier_name: string; company_id: string; owner_id: string };

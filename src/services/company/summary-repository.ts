@@ -1,6 +1,7 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { returnRefunds } from '../return-orders/refund-sql';
+import { isSold } from '../transactions/sold-sql';
 import { wibDayStart } from '../../utils/time';
 
 /** Tanggal WIB (YYYY-MM-DD), keduanya ikut dihitung */
@@ -27,7 +28,7 @@ export const findBranchTotals = async (
   const rows = await sequelize.query<Record<keyof BranchTotals, string>>(
     `WITH sales AS (
        SELECT company_id, SUM(total) AS total, COUNT(*) AS count FROM transactions
-       WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test
+       WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test
          AND created_at >= CAST(:start AS timestamptz) - INTERVAL '1 day'
          AND COALESCE(paid_at, created_at) >= :start
          AND COALESCE(paid_at, created_at) < CAST(:last AS timestamptz) + INTERVAL '1 day'
@@ -82,7 +83,7 @@ export interface BranchActivity {
 
 const ACTIVITY_SOURCES: Record<ActivityType, string> = {
   sale: `SELECT 'sale' AS type, id, transaction_no AS title, total AS amount, user_id, created_at
-    FROM transactions WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test`,
+    FROM transactions WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test`,
   expense: `SELECT 'expense' AS type, id, purchase_number AS title, total_amount AS amount, user_id, created_at
     FROM purchases WHERE company_id IN (:company_ids) AND status = 'Selesai' AND deleted_at IS NULL`,
   stock_in: `SELECT 'stock_in' AS type, id, name AS title, NULL::numeric AS amount, user_id, created_at

@@ -6,6 +6,7 @@ import PurchaseOrder from '../purchase-orders/model';
 import { receiptInclude } from '../purchase-orders/repository';
 import ReturnOrderItem from '../return-order-items/model';
 import ReturnOrder from '../return-orders/model';
+import { withoutCode } from '../return-orders/repository';
 
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
 
@@ -24,12 +25,12 @@ const includeRelations = [
 ];
 
 export const findPurchaseReturn = async (where: WhereOptions, t: Transaction) =>
-  ReturnOrder.findOne({ where: { [Op.and]: [where, { type: 'purchase' }] }, include: includeRelations, transaction: t });
+  ReturnOrder.findOne({ where: { [Op.and]: [where, { type: 'purchase' }] }, attributes: withoutCode, include: includeRelations, transaction: t });
 
 export const findAllPurchaseReturns = async (scope: WhereOptions, page: number, limit: number, t: Transaction) => {
   const where = { [Op.and]: [scope, { type: 'purchase' }] };
   const [rows, count] = [
-    await ReturnOrder.findAll({ where, include: includeRelations, order: NEWEST, limit, offset: (page - 1) * limit, transaction: t }),
+    await ReturnOrder.findAll({ where, attributes: withoutCode, include: includeRelations, order: NEWEST, limit, offset: (page - 1) * limit, transaction: t }),
     await ReturnOrder.count({ where, transaction: t }),
   ];
   return { rows, count };

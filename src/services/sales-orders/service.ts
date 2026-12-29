@@ -5,6 +5,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { signerName } from '../delivery-orders/lock';
+import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
 import { closeOrderPayments } from '../transactions/service';
 import { createAdminOrder, createShopOrders } from './create';
@@ -26,6 +27,7 @@ const toBuyerOrder = (order: SalesOrder) => {
   return {
     ...rest,
     deliveries: toCustomerDeliveries(order.deliveries),
+    returns: toCustomerReturns(order.returns),
     transfers: order.transfers.map(({ id, amount, created_at }) => ({ id, amount, created_at })),
   };
 };
@@ -109,7 +111,7 @@ export const rejectSalesOrderService = async (id: string, input: ReasonInput, re
   return getSalesOrderService(id, requester);
 };
 
-/** Yang sudah lunas dibatalkan lewat refund di Riwayat Transaksi, supaya uangnya ikut tercatat kembali */
+/** Yang sudah lunas dibatalkan lewat Return, supaya persetujuan customer dan uangnya ikut tercatat */
 export const cancelSalesOrderService = async (id: string, input: ReasonInput, file: Express.Multer.File | undefined, requester: JwtPayload) => {
   const reject_reason = parseReason(input?.reason);
   const { status, transfers } = await getSalesOrderService(id, requester);

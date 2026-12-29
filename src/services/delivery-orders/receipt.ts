@@ -7,8 +7,10 @@ import { uploadDocumentService } from '../documents/service';
 import { notifyDeliveryReceipt } from '../notifications/events';
 import { createPurchaseService } from '../purchases/service';
 import { finishReplacedReturn } from '../return-orders/replacement';
+import { sumUnfulfilled } from '../return-orders/repository';
 import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
 import { getSalesOrderService } from '../sales-orders/service';
+import { isOrderComplete } from '../sales-orders/settlement';
 import { parseReason } from '../sales-orders/validation';
 import { parseHandover, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type LockedOrder } from './lock';
@@ -57,7 +59,7 @@ const finishDelivery = async ({ order, status }: LockedOrder, { delivery, receip
   }
 
   const received = sumQuantities(await findDeliveryOrders(order.id, t), (row) => row.status === 'received');
-  const isComplete = order.items.every((item) => (received.get(item.id) ?? 0) >= item.quantity);
+  const isComplete = isOrderComplete(order.items, received, await sumUnfulfilled([order.id], t, { finished: true }));
   // yang diterima kurang masih harus dikirim; SO yang uangnya sudah dikembalikan tetap batal
   if (isComplete && status === 'paid') await updateSalesOrder(order.id, { status: 'sent', sent_at: received_at, updated_by: requester.email }, t);
 };

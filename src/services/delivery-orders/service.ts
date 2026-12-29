@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
 import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
+import { sumUnfulfilled } from '../return-orders/repository';
 import { getSalesOrderService, readOwnOrder } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
 import { OWNER_ROLE } from '../users/model';
@@ -18,13 +19,15 @@ import type { CreateDeliveryOrderInput, DeliveryOutcomeInput } from './types';
 import { parseDeliveryOrder, type parseShipping } from './validation';
 import { buildDeliveryNote, sendDeliveryNote } from './whatsapp';
 
-const assertWithinRest = (order: OrderWithItems, deliveries: DeliveryOrder[], quantities: Map<string, number>): void => {
+/** Yang sedang atau sudah dikembalikan uangnya lewat Return tidak boleh ikut terkirim */
+const assertWithinRest = async (order: OrderWithItems, deliveries: DeliveryOrder[], quantities: Map<string, number>, t: Transaction): Promise<void> => {
   const shipped = sumQuantities(deliveries, ({ status }) => status !== 'cancelled');
+  const held = await sumUnfulfilled([order.id], t);
   for (const [item_id, quantity] of quantities) {
     const item = order.items.find(({ id }) => id === item_id);
     if (!item) throw invalid('items', 'Ada produk yang tidak ada di Sales Order ini');
-    const rest = item.quantity - (shipped.get(item_id) ?? 0);
-    if (quantity > rest) throw new ConflictError(`${item.product_name} tinggal ${rest.toLocaleString('id-ID')} ${item.unit} yang belum dikirim`);
+    const rest = item.quantity - (shipped.get(item_id) ?? 0) - (held.get(item_id) ?? 0);
+    if (quantity > rest) throw new ConflictError(`${item.product_name} tinggal ${rest.toLocaleString('id-ID')} ${item.unit} yang belum dikirim${held.has(item_id) ? ', selebihnya ada di menu Return' : ''}`);
   }
 };
 
@@ -55,7 +58,7 @@ export const createDeliveryOrderService = async (order_id: string, input: Create
   const id = await sequelize.transaction(async (t) => {
     const { order, status, deliveries } = await lockOwnOrder(order_id, requester, t);
     if (status !== 'paid') throw new ConflictError('DO hanya bisa dibuat untuk Sales Order yang sudah lunas dan belum selesai dikirim');
-    assertWithinRest(order, deliveries, quantities);
+    await assertWithinRest(order, deliveries, quantities, t);
     return issueDelivery({ order, quantities, shipping }, requester, t);
   });
   if (shipping.courier) await sendDeliveryNote(id);

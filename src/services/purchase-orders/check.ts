@@ -1,4 +1,5 @@
 import type { DocumentCheck } from '../document-checks/types';
+import { maskAccount } from '../../utils/document-check';
 import type PurchaseOrder from './model';
 import { findPurchaseOrder } from './repository';
 
@@ -6,9 +7,6 @@ const describe = ({ status, approved_at }: PurchaseOrder): Pick<DocumentCheck, '
   if (status === 'cancelled') return { state: 'cancelled', status: 'sudah dibatalkan' };
   return approved_at ? { state: 'official', status: 'tercatat resmi' } : { state: 'pending', status: 'menunggu supplier' };
 };
-
-/** Cukup untuk mencocokkan 4 angka terakhirnya, tetapi tidak untuk disalin */
-const maskAccount = (account: string): string => `******${account.slice(-4)}`;
 
 /** PO seperti yang tersimpan, untuk yang memindai QR-nya */
 export const checkPurchaseOrder = async (check_code: string): Promise<DocumentCheck | null> => {
@@ -23,7 +21,7 @@ export const checkPurchaseOrder = async (check_code: string): Promise<DocumentCh
     facts: [
       { label: 'Pembeli', value: issuer },
       { label: 'Supplier', value: order.supplier_name },
-      { label: 'Rekening', value: `${order.bank_name} ${maskAccount(order.bank_account_no)}` },
+      { label: 'Rekening', value: maskAccount(`${order.bank_name} ${order.bank_account_no}`) },
     ],
     items: order.items.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price })),
     total: { label: 'Total', amount: order.total },
