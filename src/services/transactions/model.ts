@@ -9,7 +9,8 @@ export type TransactionStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
 
 /** Bukti pembayaran dari pihak yang menerima uangnya. Isinya disalin apa adanya dari balasan mereka */
 export interface PaymentProof {
-  provider: 'MIDTRANS';
+  /** TRANSFER = ke rekening cabang, dicocokkan sendiri oleh supplier dengan bukti dari customer */
+  provider: 'MIDTRANS' | 'TRANSFER';
   transaction_id: string | null;
   /** Nomor referensi dari penyedia QRIS, kalau dikirim Midtrans */
   reference_id: string | null;
@@ -23,6 +24,9 @@ export interface PaymentProof {
   va_number?: string;
   /** Khusus Mandiri: kode perusahaan yang diisi bersama va_number */
   biller_code?: string;
+  /** Khusus TRANSFER: rekening tujuan dan file buktinya */
+  account_no?: string;
+  proof_url?: string;
   /** Waktu WIB dari Midtrans */
   settlement_time: string | null;
   /** Khusus pesanan pelanggan yang belum dibayar: cara membayarnya, supaya link pesanannya bisa dibuka lagi */
@@ -65,6 +69,7 @@ export interface TransactionAttributes {
   invoice_sent_at?: Date | null;  // invoice terkirim otomatis lewat WhatsApp ke pelanggan
   invoice_error?: string | null;  // alasan invoice otomatisnya gagal
   delivered_at?: Date | null;     // pesanan menu QR sudah sampai ke pelanggan; kosong = masih di Order Customer
+  sales_order_id?: string | null; // pembayaran Sales Order: tidak memotong stok, dipantau di menu Sales Order
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -72,7 +77,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -105,6 +110,7 @@ class SalesTransaction
   declare invoice_sent_at: Date | null;
   declare invoice_error: string | null;
   declare delivered_at: Date | null;
+  declare sales_order_id: string | null;
   declare created_at: Date;
   declare created_by: string;
   declare updated_at: Date;
@@ -150,6 +156,7 @@ SalesTransaction.init(
     invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
     delivered_at: { type: DataTypes.DATE, allowNull: true },
+    sales_order_id: { type: DataTypes.UUID, allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },

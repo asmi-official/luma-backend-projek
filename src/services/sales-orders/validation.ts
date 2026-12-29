@@ -1,8 +1,8 @@
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { parseItems, parsePhone } from '../transactions/validation';
-import { SALES_ORDER_STATUSES, type SalesOrderStatus } from './model';
-import type { CreateSalesOrderInput } from './types';
+import { SALES_ORDER_STATUSES } from './model';
+import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderStage } from './types';
 
 // pesanan partai bisa jauh lebih banyak daripada satu transaksi Kasir
 const MAX_QUANTITY = 10_000_000;
@@ -32,11 +32,29 @@ export const parseSalesOrder = (input: CreateSalesOrderInput = {}) => ({
   },
 });
 
-export const parseRejectReason = (value: unknown): string => requireText(value, 'reason', 'Alasan penolakan', 200);
+/** Nama customer sekaligus penerimanya, karena admin cukup mengisi satu nama */
+export const parseAdminSalesOrder = (input: CreateAdminSalesOrderInput = {}) => {
+  const name = requireText(input.customer_name, 'customer_name', 'Nama customer', 100);
+  return {
+    quantities: parseItems(input.items, MAX_QUANTITY),
+    buyer: {
+      buyer_name: name,
+      contact_name: name,
+      contact_phone: parsePhone(input.customer_phone, 'customer_phone', 'Nomor WhatsApp'),
+      address: parseText(input.address, 'address', 'Alamat kirim', 500),
+      customer_po_no: parseText(input.customer_po_no, 'customer_po_no', 'Nomor PO', 100),
+      note: parseText(input.note, 'note', 'Catatan', 500),
+    },
+  };
+};
 
-export const parseStatus = (value: unknown): SalesOrderStatus | undefined => {
+export const parseReason = (value: unknown): string => requireText(value, 'reason', 'Alasan', 200);
+
+const STAGES: SalesOrderStage[] = [...SALES_ORDER_STATUSES, 'checking', 'history'];
+
+export const parseStage = (value: unknown): SalesOrderStage | undefined => {
   if (value === undefined || value === '') return undefined;
-  const status = SALES_ORDER_STATUSES.find((known) => known === value);
-  if (!status) throw invalid('status', `Status harus salah satu dari: ${SALES_ORDER_STATUSES.join(', ')}`);
-  return status;
+  const stage = STAGES.find((known) => known === value);
+  if (!stage) throw invalid('status', `Status harus salah satu dari: ${STAGES.join(', ')}`);
+  return stage;
 };

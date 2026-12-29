@@ -12,6 +12,9 @@ import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 // PROMO_ENDING        → promo berakhir besok
 // CONTENT_*           → tayang terjadwal berhasil / tidak jadi diposting
 // SALES_ORDER_NEW     → pesanan partai baru dari toko online
+// SALES_ORDER_PAID    → Sales Order lunas, bisa mulai dikerjakan
+// SALES_ORDER_TRANSFER → customer mengirim bukti transfer yang perlu dicek
+// SALES_ORDER_DOUBLE_PAID → pembayaran kedua untuk SO yang sudah lunas
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
 export type NotificationType =
   | 'PAYMENT_SUCCESS'
@@ -31,7 +34,10 @@ export type NotificationType =
   | 'CONTENT_PUBLISHED'
   | 'CONTENT_FAILED'
   | 'FEEDBACK_STATUS'
-  | 'SALES_ORDER_NEW';
+  | 'SALES_ORDER_NEW'
+  | 'SALES_ORDER_PAID'
+  | 'SALES_ORDER_TRANSFER'
+  | 'SALES_ORDER_DOUBLE_PAID';
 
 /** Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */
 export type NotificationDetails = CopyProgress | CopyReport | { feedback_id: string };

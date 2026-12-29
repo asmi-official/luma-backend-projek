@@ -106,6 +106,7 @@ const settlementTimes = new Map<string, string>();
 let callbackOnExpire: (() => Promise<unknown>) | null = null;
 // nomor VA dibalas di kolom yang berbeda untuk tiap bank, seperti Midtrans
 const vaReplies = new Map<string, object>();
+const vaExpiries = new Map<string, { expiry_duration: number; unit: string }>();
 const vaReply = (body: any): object | null => {
   if (body.payment_type === 'echannel') return { bill_key: '778347787706', biller_code: '70012' };
   if (body.payment_type === 'permata') return { permata_va_number: '850003072869607' };
@@ -149,7 +150,8 @@ const fakeMidtrans = http.createServer(async (req, res) => {
     qrisOrders.set(order_id, 'pending');
     qrisCallbacks.set(order_id, req.headers['x-override-notification'] as string | undefined);
     if (va) {
-      assert.deepEqual(body.custom_expiry, { expiry_duration: 60, unit: 'minute' });
+      vaExpiries.set(order_id, body.custom_expiry);
+      assert.equal(body.custom_expiry.unit, 'minute');
       vaReplies.set(order_id, va);
       return void send(201, { transaction_status: 'pending', transaction_id: `mid-${order_id}`, expiry_time: '2030-01-01 11:00:00', ...va });
     }
@@ -1054,6 +1056,139 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await usahaLain.owner('GET', `/sales-orders/${soPusat.id}`)).status, 404);
   });
 
+  it('Sales Order: dibuat admin, dibayar penuh lewat Midtrans atau transfer yang dicek, dikerjakan, dikirim, dan di-refund', async () => {
+    const { owner, pusat, cabang, role, karyawan, produk, metode, stok } = await setupKasir('BayarSO');
+    const publik = async (method: string, route: string, body?: object) => {
+      const res = await fetch(`${URL}/api/sales-invoices${route}`, {
+        method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const jenis = new Map<string, string>((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    const parfum = await produk('Parfum', 45000, 5);
+    assert.equal((await owner('PUT', `/products/${parfum}`, { bulk_price: 25000, min_order: 100, lead_time_days: 14 })).status, 200);
+    const isian = { company_id: pusat, customer_name: 'Toko Harum', customer_phone: '081234567890', items: [{ product_id: parfum, quantity: 100 }], total: 2500000 };
+    assert.match((await owner('POST', '/sales-orders', isian)).body.message, /Jenis Usaha/);
+
+    // rekening ikut di Cabang: ketiganya atau tidak sama sekali
+    const ubahCabang = (body: object) => owner('PUT', `/cabangs/${pusat}`, body);
+    assert.equal((await ubahCabang({ business_type_id: jenis.get('Keduanya') })).status, 200);
+    assert.equal((await ubahCabang({ bank_name: 'BCA' })).body.errors[0].field, 'bank_account_no');
+    assert.equal((await ubahCabang({ bank_name: 'BCA', bank_account_no: 'abc', bank_account_name: 'PT Wangi' })).status, 400);
+
+    const profil = (await owner('GET', '/users/profile')).body.data;
+    waDevices.set(profil.id, { is_logged_in: true, is_connected: true, jid: '628111@s.whatsapp.net' });
+    const pesanWa = () => waMessages.filter((row) => row.device === profil.id);
+    const waTerakhir = () => pesanWa().slice(-1)[0]!;
+    assert.equal((await owner('POST', '/payment-gateway', { merchant_id: 'M1', client_key: 'C1', server_key: 'SERVER-KEY-TES' })).status, 201);
+    await (await metode('QRIS'))(true);
+    await (await metode('VA'))(true);
+
+    for (const [salah, status] of [[{ customer_name: ' ' }, 400], [{ customer_phone: '12' }, 400], [{ total: 1 }, 409], [{ items: [{ product_id: parfum, quantity: 99 }] }, 409]] as [object, number][]) {
+      assert.equal((await owner('POST', '/sales-orders', { ...isian, ...salah })).status, status);
+    }
+    const buat = async () => {
+      const res = await owner('POST', '/sales-orders', isian);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const so = await buat();
+    assert.deepEqual([so.status, so.buyer_id, so.address, so.invoice_error, Boolean(so.invoice_sent_at)], ['confirmed', null, null, null, true]);
+    const [tagihanWa] = pesanWa();
+    assert.deepEqual([tagihanWa!.phone, tagihanWa!.file.type], ['6281234567890', 'application/pdf']);
+    assert.match(tagihanWa!.caption, new RegExp(`/tagihan/${so.id}`));
+
+    // link tagihan terbuka tanpa login, tanpa data internal
+    const tagihan = async (id: string) => (await publik('GET', `/${id}`)).body.data;
+    const awal = await tagihan(so.id);
+    assert.deepEqual([awal.status, awal.customer.phone, awal.options.methods, awal.options.transfer, awal.payment], ['confirmed', '0812****7890', ['QRIS', 'VA'], null, null]);
+    for (const rahasia of ['cost_price', 'owner_id', '081234567890', 'SERVER-KEY']) assert.ok(!JSON.stringify(awal).includes(rahasia), rahasia);
+    assert.equal((await publik('GET', `/${crypto.randomUUID()}`)).status, 404);
+    assert.equal((await publik('POST', `/${so.id}/pay`, { payment_method: 'TUNAI' })).status, 400);
+
+    // mengganti cara bayar menutup yang lama, dan VA-nya berlaku sehari
+    const qris = await publik('POST', `/${so.id}/pay`, { payment_method: 'QRIS' });
+    assert.equal(qris.status, 201, JSON.stringify(qris.body));
+    const va = (await publik('POST', `/${so.id}/pay`, { payment_method: 'VA', bank: 'bca' })).body.data;
+    assert.deepEqual([va.payment.bank, va.payment.va_number], ['bca', '81277003']);
+    const riwayat = async () => (await owner('GET', '/transactions?source=SALES%20ORDER')).body.data as any[];
+    assert.deepEqual((await riwayat()).map((row) => row.status).sort(), ['cancelled', 'pending']);
+    const menunggu = (await riwayat()).find((row) => row.status === 'pending');
+    assert.equal(vaExpiries.get(menunggu.transaction_no)!.expiry_duration, 1440);
+
+    qrisOrders.set(menunggu.transaction_no, 'settlement');
+    await Promise.all([1, 2].map(() => post(`/api/transactions/${menunggu.id}/midtrans-callback`, {})));
+    const lunas = (await owner('GET', `/sales-orders/${so.id}`)).body.data;
+    assert.equal(lunas.status, 'paid');
+    assert.equal((await tagihan(so.id)).status, 'paid');
+    assert.match(waTerakhir().caption, /sudah kami terima/);
+    assert.equal(pesanWa().length, 2);
+    const [tx] = (await riwayat()).filter((row) => row.status === 'paid');
+    assert.deepEqual([tx.total, tx.customer_name, tx.sales_order_id, tx.items[0].quantity, await stok(parfum)], ['2500000.00', 'Toko Harum', so.id, 100, 5]);
+    assert.equal((await owner('GET', '/transactions/customer-orders?order_state=open')).body.meta.total, 0);
+    assert.equal((await owner('POST', `/transactions/${tx.id}/delivery`, { delivered: true })).status, 404);
+    assert.equal((await fetch(`${URL}/api/customer-orders/${tx.id}`)).status, 404);
+    assert.equal((await publik('POST', `/${so.id}/pay`, { payment_method: 'QRIS' })).status, 409);
+    assert.equal((await owner('POST', `/sales-orders/${so.id}/cancel`, { reason: 'x' })).status, 409);
+
+    assert.equal((await owner('POST', `/sales-orders/${so.id}/send`)).body.data.status, 'sent');
+    assert.equal((await owner('POST', `/sales-orders/${so.id}/send`)).status, 409);
+    assert.deepEqual((await owner('GET', '/sales-orders?status=history')).body.data.map((row: any) => row.id), [so.id]);
+    assert.equal((await owner('POST', `/transactions/${tx.id}/refund`, { reason: 'Barang rusak' })).status, 200);
+    const batal = (await owner('GET', `/sales-orders/${so.id}`)).body.data;
+    assert.deepEqual([batal.status, batal.reject_reason, await stok(parfum)], ['cancelled', 'Barang rusak', 5]);
+
+    // transfer: tidak bisa lunas tanpa bukti, dan isi filenya diperiksa
+    assert.equal((await ubahCabang({ bank_name: 'BCA', bank_account_no: '123-456 7890', bank_account_name: 'PT Wangi' })).status, 200);
+    const kedua = await buat();
+    const unggah = async (isi: Buffer, nama = 'bukti.png') => {
+      const form = new FormData();
+      form.set('proof', new Blob([new Uint8Array(isi)], { type: 'image/png' }), nama);
+      const res = await fetch(`${URL}/api/sales-invoices/${kedua.id}/transfer-proof`, { method: 'POST', body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const PNG = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+    assert.deepEqual((await tagihan(kedua.id)).options.transfer, { bank_name: 'BCA', account_no: '1234567890', account_name: 'PT Wangi' });
+    assert.equal((await owner('POST', `/sales-orders/${kedua.id}/transfer/accept`)).status, 409);
+    assert.equal((await unggah(Buffer.from('<script>alert(1)</script>'), 'bukti.html')).status, 400);
+    assert.equal((await unggah(PNG, 'bukti.html')).status, 201);
+    const dicek = (await owner('GET', '/sales-orders?status=checking')).body.data;
+    assert.deepEqual(dicek.map((row: any) => row.id), [kedua.id]);
+    assert.match(dicek[0].transfer_proof_url, /\.png$/);
+    assert.equal((await unggah(PNG)).status, 409);
+    assert.equal((await publik('POST', `/${kedua.id}/pay`, { payment_method: 'QRIS' })).status, 409);
+
+    assert.equal((await owner('POST', `/sales-orders/${kedua.id}/transfer/reject`, { reason: 'Uang belum masuk' })).status, 200);
+    assert.equal((await tagihan(kedua.id)).transfer.reject_reason, 'Uang belum masuk');
+    assert.match(waTerakhir().caption, /Uang belum masuk/);
+    assert.equal((await unggah(PNG)).status, 201);
+    const cabangLain = (await karyawan(await role('Gudang', ['Sales Order']), await cabang('B'))).call;
+    assert.equal((await cabangLain('POST', `/sales-orders/${kedua.id}/transfer/accept`)).status, 404);
+    const cocok = await Promise.all([1, 2].map(() => owner('POST', `/sales-orders/${kedua.id}/transfer/accept`)));
+    assert.deepEqual(cocok.map(({ status }) => status).sort(), [200, 409]);
+    const [transfer] = (await riwayat()).filter((row) => row.status === 'paid');
+    assert.deepEqual([transfer.payment_method.value_param, transfer.payment_proof.account_no, transfer.sales_order_id], ['Transfer Bank', '1234567890', kedua.id]);
+    assert.match(waTerakhir().caption, /sudah kami terima/);
+    assert.deepEqual((await owner('GET', '/sales-orders?status=paid')).body.data.map((row: any) => row.id), [kedua.id]);
+
+    // dibatalkan sebelum dibayar: pembayarannya ditutup, tetapi yang terlanjur dibayar tetap lunas
+    const ketiga = await buat();
+    assert.equal((await publik('POST', `/${ketiga.id}/pay`, { payment_method: 'QRIS' })).status, 201);
+    assert.equal((await owner('POST', `/sales-orders/${ketiga.id}/cancel`, { reason: 'Tidak jadi' })).body.data.status, 'cancelled');
+    const keempat = await buat();
+    assert.equal((await publik('POST', `/${keempat.id}/pay`, { payment_method: 'QRIS' })).status, 201);
+    qrisOrders.set((await riwayat()).find((row) => row.status === 'pending').transaction_no, 'settlement');
+    assert.equal((await owner('POST', `/sales-orders/${keempat.id}/cancel`, { reason: 'Tidak jadi' })).status, 409);
+    assert.equal((await owner('GET', `/sales-orders/${keempat.id}`)).body.data.status, 'paid');
+
+    // tanpa WhatsApp, SO tetap jadi dan kirim ulang menjelaskan sebabnya
+    waDevices.delete(profil.id);
+    const kelima = await buat();
+    assert.deepEqual([kelima.invoice_sent_at, kelima.invoice_error], [null, null]);
+    assert.match((await owner('POST', `/sales-orders/${kelima.id}/invoice`)).body.message, /belum terhubung/);
+    waMessages.length = 0;
+  });
+
   it('uang tunai yang diterima dicatat, dan ditolak kalau kurang', async () => {
     const { kasir, produk, metode, stok } = await setupKasir('Kembalian');
     await (await metode('TUNAI'))(true);
@@ -1518,10 +1653,10 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const kurang = await cek(tiga.id);
     assert.deepEqual([kurang.status, kurang.status_note, await stok(nasi)], ['paid', 'Stok kurang saat dibayar: Nasi', 0]);
 
-    // yang ditolak Midtrans tidak meninggalkan transaksi
+    // di atas batas QRIS ditolak sebelum sampai ke Midtrans, dan tidak meninggalkan transaksi
     const mahal = await produk('Emas', 20_000_000, 1);
     const ditolak = await kasir('POST', '/transactions', { payment_method: 'QRIS', total: 22_000_000, items: [{ product_id: mahal, quantity: 1 }] });
-    assert.match(ditolak.body.message, /gross_amount terlalu besar/);
+    assert.match(ditolak.body.message, /QRIS maksimal Rp10\.000\.000/);
     assert.equal((await owner('GET', '/transactions')).body.meta.total, 3);
 
     const lain = await setup('QrisLain');

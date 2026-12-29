@@ -31,6 +31,7 @@ import {
 import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
 import { resolveBusinessType } from './business-type';
+import { parseBankAccount } from './bank-account';
 import { parseTaxRate } from './tax';
 import { CompanyCreationAttributes } from './model';
 import {
@@ -257,6 +258,7 @@ export const createCabangService = async (
       close_time: normalizeTime(input.close_time, 'close_time'),
       tax_rate: parseTaxRate(input.tax_rate ?? 0),
       business_type_id: await resolveBusinessType(input.business_type_id, t),
+      ...parseBankAccount(input),
       user_id: requester.user_id,
       owner_id,
       header_id: pusat.id,
@@ -436,6 +438,7 @@ export const updateCabangService = async (
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
       ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
       ...(input.business_type_id !== undefined && { business_type_id: await resolveBusinessType(input.business_type_id, t) }),
+      ...parseBankAccount(input),
       updated_by: requester.email,
     },
     t

@@ -77,7 +77,7 @@ luma-backend-projek/
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
 │       ├── shops/                      # Toko online partai satu usaha (tanpa login, tanpa tabel sendiri)
-│       ├── sales-orders/               # Sales Order (SO) dari toko online: sisi pembeli dan sisi supplier
+│       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
 │       ├── sales-order-items/          # Produk di setiap SO
 │       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
@@ -615,13 +615,33 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/` | Bearer | Daftar SO, `status` (`waiting`, `confirmed`, `rejected`), `company_id`, `search` |
+| GET | `/` | Bearer | Daftar SO. `status` = `waiting`, `confirmed`, `checking` (bukti transfer perlu dicek), `paid` (yang harus siap duluan di atas), `sent`, `rejected`, `cancelled`, atau `history` (tiga yang terakhir), `company_id`, `search` |
+| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`. Langsung `confirmed` |
 | GET | `/:id` | Bearer | Detail SO |
 | POST | `/:id/confirm` | Bearer | Terima |
 | POST | `/:id/reject` | Bearer | Tolak `{ reason }` |
+| POST | `/:id/transfer/accept` | Bearer | Bukti transfer sesuai: SO lunas. 409 kalau tidak ada bukti yang menunggu |
+| POST | `/:id/transfer/reject` | Bearer | Bukti tidak sesuai `{ reason }`: customer dikabari dan bisa mengirim bukti baru |
+| POST | `/:id/cancel` | Bearer | Batalkan yang belum dibayar `{ reason }`. Pembayaran Midtrans yang terbuka ditutup dulu |
+| POST | `/:id/send` | Bearer | Tandai sudah dikirim. Hanya SO `paid` |
+| POST | `/:id/invoice` | Bearer | Kirim ulang invoice PDF ke WhatsApp customer |
 
+- Alurnya `waiting` → `confirmed` → `paid` → `sent`; berhenti di `rejected` atau `cancelled`
+- Tidak ada endpoint untuk menandai lunas sendiri: hanya dari Midtrans, atau dari bukti transfer yang dikirim customer
+- Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Stok produk tidak dipotong, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`
+- Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
-- Hanya SO `waiting` yang bisa dijawab. Stok belum berubah; stok dipotong saat barangnya dikirim
+
+### Tagihan Sales Order — `/api/sales-invoices`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | Tanpa login | Isi tagihan, statusnya, cara bayar yang bisa dipilih (`options`), dan pembayaran yang sedang berjalan. `id` = id SO |
+| POST | `/:id/pay` | Tanpa login | Bayar penuh `{ payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone }`. Pembayaran sebelumnya yang masih terbuka ditutup |
+| POST | `/:id/transfer-proof` | Tanpa login | Bukti transfer ke rekening cabang (multipart, field `proof`; JPG/PNG/WEBP/PDF, maks 5MB) |
+
+- Id-nya acak dan menjadi link di invoice. Alamat, catatan, file bukti, dan nomor HP utuh tidak dikirim
+- `options` hanya berisi yang bisa menerima jumlah itu (mis. QRIS maksimal Rp10 juta), dan `transfer` hanya ada kalau rekening cabangnya diisi (`bank_name`, `bank_account_no`, `bank_account_name` di `/cabangs`)
+- Nomor VA berlaku 24 jam. Maksimal 5 percobaan per menit per tagihan (429)
 
 ### WhatsApp usaha — `/api/whatsapp`
 Nomor pengirim invoice, yaitu nomor HP Owner di Profil. **Hanya role `Owner`**.

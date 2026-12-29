@@ -71,7 +71,7 @@ const CUSTOMER_ORDER_STATES: Record<CustomerOrderState, { where: WhereOptions; o
 /** Pesanan dari menu QR menurut keadaannya */
 export const findCustomerOrders = async (state: CustomerOrderState, scope: WhereOptions[], page: number, limit: number, t: Transaction) => {
   const { where, order } = CUSTOMER_ORDER_STATES[state];
-  return findAllTransactions({ [Op.and]: [{ customer_phone: { [Op.ne]: null } }, where, ...scope] }, order, page, limit, t);
+  return findAllTransactions({ [Op.and]: [{ customer_phone: { [Op.ne]: null }, sales_order_id: null }, where, ...scope] }, order, page, limit, t);
 };
 
 /** Transaksi tes tetap ada di daftar, tetapi tidak dihitung */
@@ -123,14 +123,27 @@ export const recordInvoice = async (id: string, data: Pick<TransactionAttributes
 export const markPendingTransaction = async (id: string, status_note: string) =>
   SalesTransaction.update({ status_note }, { where: { id, status: 'pending' } });
 
+const PENDING_ATTRIBUTES = ['id', 'transaction_no', 'owner_id', 'is_test'];
+
+/** Pembayaran Sales Order yang masih ditunggu uangnya */
+export const findPendingOrderPayments = async (sales_order_id: string) =>
+  SalesTransaction.findAll({ where: { sales_order_id, status: 'pending' }, attributes: PENDING_ATTRIBUTES });
+
+/** Yang terakhir di antara status itu, lengkap dengan metodenya */
+export const findOrderPayment = async (sales_order_id: string, status: TransactionStatus[]) =>
+  SalesTransaction.findOne({ where: { sales_order_id, status }, include: includeRelations, order: [['created_at', 'DESC']] });
+
+export const countOrderPayments = async (sales_order_id: string, t: Transaction) =>
+  SalesTransaction.count({ where: { sales_order_id, status: 'paid' }, transaction: t });
+
 export const findPendingTransaction = async (id: string) =>
-  SalesTransaction.findOne({ where: { id, status: 'pending' }, attributes: ['id', 'transaction_no', 'owner_id', 'is_test'] });
+  SalesTransaction.findOne({ where: { id, status: 'pending' }, attributes: PENDING_ATTRIBUTES });
 
 /** Yang masih menunggu pembayaran, terbaru dulu */
 export const findPendingTransactions = async (from: Date, until: Date, limit: number) =>
   SalesTransaction.findAll({
     where: { status: 'pending', created_at: { [Op.between]: [from, until] } },
-    attributes: ['id', 'transaction_no', 'owner_id', 'is_test'],
+    attributes: PENDING_ATTRIBUTES,
     order: [['created_at', 'DESC']],
     limit,
   });

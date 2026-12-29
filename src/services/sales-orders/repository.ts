@@ -2,6 +2,7 @@ import { literal, Op, QueryTypes, type OrderItem, type Transaction, type WhereOp
 import sequelize from '../../databases';
 import Company from '../company/model';
 import SalesOrderItem, { type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
+import type { SalesOrderStage } from './types';
 import SalesOrder, { type SalesOrderAttributes, type SalesOrderCreationAttributes } from './model';
 
 // cabang yang sudah dihapus tetap tampil di pesanan lama
@@ -24,16 +25,41 @@ export const bulkCreateSalesOrders = async (orders: (SalesOrderCreationAttribute
 export const findSalesOrders = async (where: WhereOptions, t?: Transaction) =>
   SalesOrder.findAll({ where, include: includeRelations, order: [['so_no', 'ASC']], transaction: t });
 
-export const findAllSalesOrders = async (where: WhereOptions, page: number, limit: number, t?: Transaction) => {
+const HAS_PROOF: WhereOptions = { status: 'confirmed', transfer_proof_url: { [Op.ne]: null }, transfer_reject_reason: null };
+const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
+
+/** Tahap di layar Sales Order, dengan yang paling perlu dikerjakan di atas */
+const STAGES: Record<SalesOrderStage, { where: WhereOptions; order: OrderItem[] }> = {
+  waiting: { where: { status: 'waiting' }, order: NEWEST },
+  confirmed: {
+    where: { status: 'confirmed' },
+    order: [[literal('("SalesOrder"."transfer_proof_url" IS NOT NULL AND "SalesOrder"."transfer_reject_reason" IS NULL)'), 'DESC'], ...NEWEST],
+  },
+  checking: { where: HAS_PROOF, order: [['transfer_proof_at', 'ASC'], ['id', 'ASC']] },
+  // yang harus siap paling dulu; sama dengan hitungan "Harus siap" di layarnya
+  paid: {
+    where: { status: 'paid' },
+    order: [
+      literal(`"SalesOrder"."paid_at" + make_interval(days => (
+        SELECT COALESCE(MAX(i.lead_time_days), 0) FROM sales_order_items i WHERE i.sales_order_id = "SalesOrder"."id"
+      )) ASC`),
+      ['id', 'ASC'],
+    ],
+  },
+  sent: { where: { status: 'sent' }, order: [['sent_at', 'DESC'], ['id', 'DESC']] },
+  rejected: { where: { status: 'rejected' }, order: [['rejected_at', 'DESC'], ['id', 'DESC']] },
+  cancelled: { where: { status: 'cancelled' }, order: [['cancelled_at', 'DESC'], ['id', 'DESC']] },
+  history: {
+    where: { status: ['sent', 'rejected', 'cancelled'] },
+    order: [literal('COALESCE("SalesOrder"."cancelled_at", "SalesOrder"."sent_at", "SalesOrder"."rejected_at") DESC'), ['id', 'DESC']],
+  },
+};
+
+export const findAllSalesOrders = async (scope: WhereOptions, stage: SalesOrderStage | undefined, page: number, limit: number, t?: Transaction) => {
+  const { where: state, order } = stage ? STAGES[stage] : { where: {}, order: NEWEST };
+  const where = { [Op.and]: [scope, state] };
   const [rows, count] = [
-    await SalesOrder.findAll({
-      where,
-      include: includeRelations,
-      order: [['created_at', 'DESC'], ['id', 'DESC']],
-      limit,
-      offset: (page - 1) * limit,
-      transaction: t,
-    }),
+    await SalesOrder.findAll({ where, include: includeRelations, order, limit, offset: (page - 1) * limit, transaction: t }),
     await SalesOrder.count({ where, transaction: t }),
   ];
   return { rows, count };
@@ -41,7 +67,7 @@ export const findAllSalesOrders = async (where: WhereOptions, page: number, limi
 
 export const lockSalesOrder = async (id: string, t: Transaction) => SalesOrder.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
 
-export const updateSalesOrder = async (id: string, data: Partial<SalesOrderAttributes>, t: Transaction) =>
+export const updateSalesOrder = async (id: string, data: Partial<SalesOrderAttributes>, t?: Transaction) =>
   SalesOrder.update(data, { where: { id }, transaction: t });
 
 /** Nomor SO, nomor PO pembeli, nama usaha, nama penerima, atau nama produk */

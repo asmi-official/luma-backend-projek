@@ -1,13 +1,10 @@
-import path from 'path';
 import { VA_BANKS, type VaBank } from '../../clients/midtrans';
-import { collectPdf, withoutEmoji } from '../../utils/pdf';
+import { collectPdf, PDF_COLORS, registerFonts, rupiah, withoutEmoji } from '../../utils/pdf';
 import type TransactionItem from '../transaction-items/model';
 import type SalesTransaction from './model';
 
 type Branch = { company_name: string; address?: string | null };
 type Relations = { items: TransactionItem[]; payment_method: { value_param: string } | null; cashier: { full_name: string } | null };
-
-const fontPath = (weight: string) => path.resolve('assets', 'fonts', `Inter-${weight}.ttf`);
 
 // lebar kertas struk 80 mm, supaya terbaca di HP tanpa diperbesar
 const WIDTH = 227;
@@ -15,16 +12,11 @@ const MARGIN = 16;
 const INNER = WIDTH - MARGIN * 2;
 const GAP = 8;
 
-const TEXT = '#20242d';
-const MUTED = '#6a7789';
-const ACCENT = '#4e5bd6';
-const LINE = '#c5cad5';
+const { text: TEXT, muted: MUTED, accent: ACCENT, line: LINE } = PDF_COLORS;
 
 type Style = { size?: number; bold?: boolean; color?: string; align?: 'left' | 'center' | 'right' };
 
 const METHOD_LABELS: Record<string, string> = { TUNAI: 'Tunai', VA: 'Virtual Account', 'E-WALLET': 'E-Wallet' };
-
-const rupiah = (amount: number | string): string => `Rp${Number(amount).toLocaleString('id-ID')}`;
 
 const paidAtLabel = (at: Date | null): string =>
   `${new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(at ?? new Date())} WIB`;
@@ -50,7 +42,7 @@ const drawLine = (doc: PDFKit.PDFDocument) => {
 
 /** Kepala struk: tempat, lalu nomor besar yang disebutkan pelanggan saat mengambil pesanannya */
 const drawHeader = (doc: PDFKit.PDFDocument, order: SalesTransaction, branch: Branch) => {
-  doc.registerFont('regular', fontPath('Regular')).registerFont('bold', fontPath('Bold'));
+  registerFonts(doc);
   doc.y = MARGIN;
   drawText(doc, branch.company_name, { size: 12, bold: true, align: 'center' });
   if (branch.address) drawText(doc, branch.address, { size: 7.5, color: MUTED, align: 'center' });

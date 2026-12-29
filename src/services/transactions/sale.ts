@@ -18,7 +18,7 @@ import { assertPayableAmount, requestPayment, type OnlinePayment, type PaymentRe
 import { getPromoPrice, getTotals } from './pricing';
 
 /** Asal transaksi di flex_params TRANSACTION_SOURCE */
-export type SaleSource = 'LUMA' | 'QR MENU';
+export type SaleSource = 'LUMA' | 'QR MENU' | 'SALES ORDER';
 
 interface SaleInput {
   source: SaleSource;
@@ -31,7 +31,7 @@ interface SaleInput {
 type SaleBranch = { id: string; owner_id: string; tax_rate: string | number; business_type_id: string };
 
 // nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
-const createTransactionNo = (): string => {
+export const createTransactionNo = (): string => {
   const day = wibDate(new Date()).replace(/-/g, '');
   return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
 };
@@ -69,6 +69,12 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
   });
 };
 
+export const requireSaleSource = async (source: SaleSource, t: Transaction): Promise<string> => {
+  const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [source], t);
+  if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
+  return source_id;
+};
+
 /** Isi penjualan yang sama untuk Kasir dan pesanan pelanggan */
 export const prepareSale = async ({ source, method, quantities, total }: SaleInput, branch: SaleBranch, t: Transaction) => {
   const { id: company_id, owner_id, tax_rate } = branch;
@@ -76,8 +82,7 @@ export const prepareSale = async ({ source, method, quantities, total }: SaleInp
     throw new ConflictError('Jenis usaha cabang ini Supply Chain, jadi tidak menerima penjualan lewat Kasir dan menu QR.');
   }
   const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
-  const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [source], t);
-  if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
+  const source_id = await requireSaleSource(source, t);
 
   const items = await prepareItems(quantities, owner_id, company_id, t);
   const totals = getTotals(items, Number(tax_rate));
@@ -102,6 +107,7 @@ interface OnlineSale {
   items: SaleItems;
   payment: OnlinePayment;
   account: MidtransAccount;
+  va_expiry_minutes?: number;
 }
 
 /**
@@ -109,7 +115,7 @@ interface OnlineSale {
  * kunci stok tidak ditahan selama menunggu Midtrans.
  */
 export const createOnlineSale = async (
-  { data, items, payment, account }: OnlineSale,
+  { data, items, payment, account, va_expiry_minutes }: OnlineSale,
   toProof: (proof: PaymentProof, reply: PaymentReply) => PaymentProof = (proof) => proof
 ) => {
   const id = randomUUID();
@@ -119,6 +125,7 @@ export const createOnlineSale = async (
     transaction_no: data.transaction_no,
     total: Number(data.total),
     callbackUrl: base && `${base}/api/transactions/${id}/midtrans-callback`,
+    va_expiry_minutes,
   });
 
   // disimpan sebelum cara membayarnya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan
