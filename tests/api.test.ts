@@ -1926,7 +1926,10 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await cek(id)).state, 'cancelled');
     const pdf = await fetch(`${URL}/api/purchase-orders/${po.id}/payments/${kedua.id}/document`, { headers: { Authorization: `Bearer ${token}` } });
     assert.deepEqual([pdf.status, pdf.headers.get('content-type')], [200, 'application/pdf']);
-    assert.ok((await pdf.arrayBuffer()).byteLength > 10_000);
+    const isiPdf = Buffer.from(await pdf.arrayBuffer());
+    assert.ok(isiPdf.byteLength > 10_000);
+    // kedua pihak, foto, dan QR-nya muat di satu halaman
+    assert.ok(isiPdf.includes('/Count 1\n'));
 
     // tanpa jawaban: diingatkan sekali di hari ke-2, lalu ditutup di hari ke-3. Yang pernah dibantah tetap menunggu
     const [diam, bantah] = [await poBaru(), await poBaru()];

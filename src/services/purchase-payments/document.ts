@@ -52,8 +52,7 @@ const buildClosing = ({ company, supplier_name }: PurchaseOrder, { state, is_aut
   return state === 'waiting' && deadline ? `${official} Tanpa jawaban sampai batasnya, pembayaran ini ditutup otomatis dan uangnya dianggap sudah diterima supplier.` : official;
 };
 
-const buildFacts = ({ bill_total, paid_total, paid_date, state }: PurchasePayment, deadline: Date | null): OfficialDocument['facts'] => [
-  { label: 'Tanggal transfer', value: writeDay(new Date(paid_date)) },
+const buildFacts = ({ bill_total, paid_total, state }: PurchasePayment, deadline: Date | null): OfficialDocument['facts'] => [
   { label: 'Total PO', value: rupiah(bill_total) },
   { label: 'Sudah dibayar', value: rupiah(paid_total) },
   { label: 'Sisa', value: paid_total >= bill_total ? 'Tidak ada, sudah lunas' : rupiah(bill_total - paid_total) },
@@ -77,7 +76,7 @@ export const renderPaymentDocument = async (order: PurchaseOrder, payment: Purch
     total: { label: TOTAL_LABEL[payment.kind], amount: payment.amount },
     facts: buildFacts(payment, deadline),
     evidence: {
-      title: 'Bukti transfer',
+      title: `Bukti transfer, ${writeDay(new Date(payment.paid_date))}`,
       note: `Diunggah ${payment.recorded_by}, ${writeTime(payment.created_at)}`,
       photo: await readPhoto(payment.proof_url),
       link: supplierPaymentUrl(payment.id),

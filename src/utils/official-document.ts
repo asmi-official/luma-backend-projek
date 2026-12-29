@@ -150,7 +150,7 @@ const drawFacts = (doc: PdfDoc, { facts }: OfficialDocument, top: number): numbe
   return facts.length > 0 ? y - 4 + GAP : top;
 };
 
-const PHOTO = 92;
+const PHOTO = 84;
 
 const drawEvidence = (doc: PdfDoc, { evidence }: OfficialDocument, top: number): number => {
   if (!evidence) return top;
@@ -220,9 +220,9 @@ const drawCheck = (doc: PdfDoc, { check_url, closing, items }: OfficialDocument,
 
 /** Kedua pihak dan QR selalu di halaman yang sama, karena halaman itu yang ditandatangani dan difoto */
 const drawClosing = (doc: PdfDoc, document: OfficialDocument, top: number) => {
-  const { writing_box, signatories } = document;
+  const { writing_box, signatories, check_url } = document;
   let y = top;
-  if (y + (writing_box ? BOX_HEIGHT + 42 : 0) + SIGNATORY_HEIGHT + QR_SIZE + 44 > BOTTOM) {
+  if (y + (writing_box ? BOX_HEIGHT + 42 : 0) + SIGNATORY_HEIGHT + (check_url ? QR_SIZE : 30) + 40 > BOTTOM) {
     doc.addPage();
     y = MARGIN;
   }
