@@ -5,6 +5,7 @@ import type { MidtransAccount } from '../../clients/midtrans';
 import { sellsDirectly } from '../company/business-type';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
+import { lockMaterials } from '../material-uses/service';
 import type PaymentGateway from '../payment-gateway/model';
 import { requireActivePaymentMethod, requireConnectedGateway } from '../payment-methods/service';
 import { findActivePromos } from '../promos/repository';
@@ -42,11 +43,19 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
   const products = await lockProducts(ids, company_id, t);
   if (products.length !== ids.length) throw new NotFoundError('Ada produk yang tidak ditemukan di cabang ini');
 
+  const made = products.filter(({ made_to_order }) => made_to_order);
+  const plans = await lockMaterials(new Map(made.map(({ id }) => [id, quantities.get(id)!])), t);
   const problems = products.flatMap((product) => {
     if (!product.active) return [`${product.name} sedang tidak aktif`];
     if (Number(product.sell_price) <= 0) return [`${product.name} belum punya harga jual`];
-    if (product.stock < quantities.get(product.id)!) return [`Stok ${product.name} tersisa ${product.stock}`];
-    return [];
+    const quantity = quantities.get(product.id)!;
+    if (product.made_to_order) {
+      const { max, materials } = plans.get(product.id)!;
+      if (materials.length === 0) return [`Bahan ${product.name} belum diisi`];
+      if (max >= quantity) return [];
+      return [max === 0 ? `Bahan ${product.name} habis` : `Bahan ${product.name} hanya cukup untuk ${max}`];
+    }
+    return product.stock < quantity ? [`Stok ${product.name} tersisa ${product.stock}`] : [];
   });
   if (problems.length > 0) throw new ConflictError(`Pembayaran dibatalkan: ${problems.join(', ')}`);
 
@@ -65,6 +74,7 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
       price,
       cost_price: Number(product.cost_price),
       promo_id: price < normal_price ? product.promo_id : null,
+      made_to_order: product.made_to_order,
     };
   });
 };

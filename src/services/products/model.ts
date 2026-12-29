@@ -14,6 +14,7 @@ export interface ProductAttributes {
   cost_price: number;
   sell_price: number;
   stock: number;
+  made_to_order: boolean;           // dibuat saat dipesan: yang terpotong bahannya, `stock` tidak dipakai
   bulk_price?: string | number | null;   // harga partai untuk pesanan usaha lain (DECIMAL → string)
   min_order?: number | null;
   lead_time_days?: number | null;
@@ -27,6 +28,7 @@ export interface ProductAttributes {
   owner_id: string;
   company_id?: string | null;
   source_product_id?: string | null;   // khusus hasil salin ke cabang lain: produk paling awal
+  missing_materials?: string[];
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -40,6 +42,7 @@ export interface ProductCreationAttributes
     ProductAttributes,
     | 'id'
     | 'category_id'
+    | 'made_to_order'
     | 'bulk_price'
     | 'min_order'
     | 'lead_time_days'
@@ -65,6 +68,9 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare cost_price: number;
   declare sell_price: number;
   declare stock: number;
+  declare made_to_order: boolean;
+  /** Hanya untuk yang dibuat saat dipesan: bahan yang habis. Diisi di makeable.ts, tidak disimpan */
+  declare missing_materials?: string[];
   declare bulk_price: string | null;
   declare min_order: number | null;
   declare lead_time_days: number | null;
@@ -163,6 +169,12 @@ Product.init(
       allowNull: false,
       defaultValue: 0,
     },
+    made_to_order: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    missing_materials: { type: DataTypes.VIRTUAL },
     bulk_price: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: true,

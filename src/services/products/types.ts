@@ -14,6 +14,7 @@ export interface CreateProductInput extends SupplyInput {
   cost_price: number;
   sell_price?: number;   // kosong untuk produk yang hanya dijual partai
   stock?: number;
+  made_to_order?: boolean;   // true = dibuat saat dipesan, stock diabaikan
   description?: string;
   active?: boolean;
 }
@@ -27,6 +28,7 @@ export interface UpdateProductInput extends SupplyInput {
   cost_price?: number;
   sell_price?: number;
   stock?: number;
+  made_to_order?: boolean;   // true = dibuat saat dipesan, stock diabaikan
   description?: string;
   active?: boolean;
 }

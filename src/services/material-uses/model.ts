@@ -1,0 +1,64 @@
+import { DataTypes, Model, Optional } from 'sequelize';
+import sequelize from '../../databases';
+
+/**
+ * Bahan yang terpakai, satu baris per stok masuk, untuk satu produksi, transaksi, atau DO (salah satu saja yang terisi).
+ * Nama dan satuannya disalin, supaya riwayatnya tetap terbaca.
+ */
+export interface MaterialUseAttributes {
+  id: string;
+  inventory_id: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  production_id: string | null;
+  transaction_id: string | null;
+  delivery_order_id: string | null;
+  /** Terisi kalau batal dipakai, jadi bahannya sudah kembali ke Inventory */
+  returned_at: Date | null;
+  owner_id: string;
+}
+
+export type MaterialUseCreationAttributes = Optional<
+  MaterialUseAttributes,
+  'id' | 'production_id' | 'transaction_id' | 'delivery_order_id' | 'returned_at'
+>;
+
+class MaterialUse extends Model<MaterialUseAttributes, MaterialUseCreationAttributes> implements MaterialUseAttributes {
+  declare id: string;
+  declare inventory_id: string;
+  declare name: string;
+  declare unit: string;
+  declare quantity: number;
+  declare production_id: string | null;
+  declare transaction_id: string | null;
+  declare delivery_order_id: string | null;
+  declare returned_at: Date | null;
+  declare owner_id: string;
+  declare created_at: Date;
+}
+
+MaterialUse.init(
+  {
+    id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    inventory_id: { type: DataTypes.UUID, allowNull: false },
+    name: { type: DataTypes.STRING, allowNull: false },
+    unit: { type: DataTypes.STRING(100), allowNull: false },
+    // DECIMAL dibaca dari postgres sebagai string
+    quantity: {
+      type: DataTypes.DECIMAL(18, 6),
+      allowNull: false,
+      get() {
+        return Number(this.getDataValue('quantity'));
+      },
+    },
+    production_id: { type: DataTypes.UUID, allowNull: true },
+    transaction_id: { type: DataTypes.UUID, allowNull: true },
+    delivery_order_id: { type: DataTypes.UUID, allowNull: true },
+    returned_at: { type: DataTypes.DATE, allowNull: true },
+    owner_id: { type: DataTypes.UUID, allowNull: false },
+  },
+  { sequelize, tableName: 'material_uses', underscored: true, createdAt: 'created_at', updatedAt: false }
+);
+
+export default MaterialUse;

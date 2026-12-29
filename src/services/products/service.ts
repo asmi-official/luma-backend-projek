@@ -18,6 +18,8 @@ import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
+import { hasRunningProduction } from '../productions/repository';
+import { readRecipe, withMakeable } from './makeable';
 import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
 
@@ -88,7 +90,8 @@ export const createProductService = async (
       unit: input.unit,
       cost_price: Number(input.cost_price ?? 0),
       sell_price: Number(input.sell_price ?? 0),
-      stock: Number(input.stock ?? 0),
+      made_to_order: toBoolean(input.made_to_order),
+      stock: toBoolean(input.made_to_order) ? 0 : Number(input.stock ?? 0),
       ...parseSupply(input),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
@@ -136,7 +139,7 @@ export const getAllProductsService = async (
   const { active: _active, ...whereWithoutActive } = effectiveWhere as Record<string, unknown>;
   const summary = await countProductsByActive(whereWithoutActive as WhereOptions, t);
 
-  return { rows, count, ...summary };
+  return { rows: await withMakeable(rows, t), count, ...summary };
 };
 
 export const getProductByIdService = async (
@@ -154,6 +157,12 @@ export const getProductByIdService = async (
 
   return product;
 };
+
+export const getProductDetailService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
+  (await withMakeable([await getProductByIdService(id, requester, t)], t))[0]!;
+
+export const getProductRecipeService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
+  readRecipe((await getProductByIdService(id, requester, t)).id, t);
 
 export const updateProductService = async (
   id: string,
@@ -179,6 +188,11 @@ export const updateProductService = async (
     await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
   }
 
+  const made_to_order = input.made_to_order === undefined ? product.made_to_order : toBoolean(input.made_to_order);
+  // hasil produksinya nanti masuk ke stok, yang tidak dimiliki produk yang dibuat saat dipesan
+  if (made_to_order && !product.made_to_order && (await hasRunningProduction(id, t))) {
+    throw new ConflictError('Produk ini masih diproduksi. Selesaikan atau batalkan produksinya dulu.');
+  }
   const photo = await saveAttachment(
     file,
     { id: product.photo_id, url: product.photo_url },
@@ -196,7 +210,9 @@ export const updateProductService = async (
       description: input.description,
       cost_price: input.cost_price !== undefined ? Number(input.cost_price) : product.cost_price,
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
-      stock: input.stock !== undefined ? Number(input.stock) : product.stock,
+      made_to_order,
+      // yang dibuat saat dipesan mengirim jumlah hitungan, bukan stoknya
+      stock: input.stock !== undefined && !made_to_order ? Number(input.stock) : product.stock,
       ...parseSupply(input),
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
       photo_id: photo.id,
@@ -206,7 +222,7 @@ export const updateProductService = async (
     t
   );
 
-  return findProductById(id, t);
+  return getProductDetailService(id, requester, t);
 };
 
 // 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.

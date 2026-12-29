@@ -142,6 +142,35 @@ export const bulkCreateBatches = async (rows: InventoryCreationAttributes[], ite
 export const lockBatches = async (ids: string[], t: Transaction) =>
   Inventory.findAll({ where: { id: ids }, order: [['created_at', 'DESC'], ['id', 'DESC']], transaction: t, lock: t.LOCK.UPDATE });
 
+/** Bahan dipakai (negatif) atau batal dipakai (positif): hanya sisanya yang berubah */
+export const adjustRemaining = async (changes: Map<string, number>, updated_by: string, t: Transaction): Promise<void> => {
+  await sequelize.query(
+    `UPDATE inventories i SET remaining_stock = i.remaining_stock + c.quantity, updated_by = :updated_by, updated_at = now()
+     FROM unnest(ARRAY[:ids]::uuid[], ARRAY[:quantities]::numeric[]) AS c (id, quantity) WHERE i.id = c.id`,
+    { replacements: { ids: [...changes.keys()], quantities: [...changes.values()], updated_by }, type: QueryTypes.UPDATE, transaction: t }
+  );
+};
+
+/** `per_product` sudah dalam satuan stok masuknya; `conversion` = isi 1 satuan itu dalam satuan dasarnya */
+export type MaterialBatch = { id: string; product_id: string; name: string; unit: string; conversion: number; per_product: number; remaining: number };
+
+/** Semua stok masuk yang dipakai beberapa produk, yang terlama dulu. Yang sudah habis ikut, supaya bahannya tetap terbaca kurang */
+export const findProductBatches = async (product_ids: string[], t: Transaction): Promise<MaterialBatch[]> => {
+  if (product_ids.length === 0) return [];
+  return sequelize.query<MaterialBatch>(
+    `SELECT i.id, ii.product_id, i.name, u.value_param AS unit, u.conversion::float8 AS conversion, i.remaining_stock::float8 AS remaining,
+       (ii.quantity * iu.conversion / u.conversion)::float8 AS per_product
+     FROM inventory_items ii
+     JOIN products p ON p.id = ii.product_id
+     JOIN inventories i ON i.id = ii.inventory_id AND i.deleted_at IS NULL AND i.company_id = p.company_id
+     JOIN flex_params u ON u.id = i.unit_id
+     JOIN flex_params iu ON iu.id = ii.unit_id
+     WHERE ii.product_id IN (:product_ids) AND ii.deleted_at IS NULL
+     ORDER BY i.created_at, i.id`,
+    { replacements: { product_ids }, type: QueryTypes.SELECT, transaction: t }
+  );
+};
+
 /** Jumlah masuk dan sisanya sama-sama berubah; kalau hanya sisanya, selisihnya terbaca sebagai terpakai */
 export const adjustBatches = async (changes: Map<string, number>, updated_by: string, t: Transaction): Promise<void> => {
   await sequelize.query(

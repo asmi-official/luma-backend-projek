@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type TransactionItem from '../transaction-items/model';
 
 // - pending   : QRIS, nomor VA, atau tagihan e-wallet sudah dibuat, uangnya belum diterima
 // - paid      : lunas, stok produk sudah berkurang
@@ -112,6 +113,7 @@ class SalesTransaction
   declare delivered_at: Date | null;
   declare sales_order_id: string | null;
   declare created_at: Date;
+  declare items: TransactionItem[];
   declare created_by: string;
   declare updated_at: Date;
   declare updated_by: string;

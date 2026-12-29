@@ -8,8 +8,9 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
   products: [
     'GET /products: daftar produk. Query: page, limit (maks. 100), search, filter',
     'GET /products/:id',
+    'GET /products/:id/materials: bahan untuk satu produk, sisanya di Inventory, dan berapa yang bisa dibuat (max)',
     'GET /products/:id/sales-analytics: penjualan 30 hari terakhir satu produk',
-    'POST /products: company_id?, name, category, category_id, unit, cost_price, sell_price, stock, description?, active?, bulk_price? (harga partai), min_order?, lead_time_days? (cabang Supply Chain atau Keduanya)',
+    'POST /products: company_id?, name, category, category_id, unit, cost_price, sell_price, stock, made_to_order? (true = dibuat saat dipesan: bahannya yang terpotong, stock diabaikan), description?, active?, bulk_price? (harga partai), min_order?, lead_time_days? (cabang Supply Chain atau Keduanya)',
     'POST /products/copy: from_company_id, company_ids[], product_ids[]?, update_existing?, update_price?',
     'PUT /products/:id: hanya isian yang berubah',
     'DELETE /products/:id',
@@ -38,7 +39,7 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
     'POST /transactions: company_id, payment_method (TUNAI | QRIS | VA | E-WALLET), items: [{ product_id, quantity }], total?, cash_received?, bank? (VA), ewallet? dan phone? (E-WALLET)',
     'POST /transactions/:id/check-payment',
     'POST /transactions/:id/cancel-payment',
-    'POST /transactions/:id/refund: reason',
+    'POST /transactions/:id/refund: reason, is_made? (wajib kalau ada item made_to_order: true = sudah dibuat, false = bahannya kembali)',
   ],
   payment_methods: ['GET /payment-methods', 'GET /payment-methods/:id'],
   inventory: [

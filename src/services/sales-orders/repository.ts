@@ -21,7 +21,7 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'deliveries',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }, includeReturn],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }, includeReturn],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],
   },
@@ -106,3 +106,23 @@ export const findBuyerSuppliers = async (buyer_id: string): Promise<BuyerSupplie
      ORDER BY o.last_ordered_at DESC`,
     { replacements: { buyer_id }, type: QueryTypes.SELECT }
   );
+
+/** Per produk: jumlah di semua SO lunas yang belum masuk DO. DO pengganti return di luar jumlah yang dipesan */
+export const sumOutstanding = async (product_ids: string[], t: Transaction): Promise<Map<string, number>> => {
+  if (product_ids.length === 0) return new Map();
+  const rows = await sequelize.query<{ product_id: string; quantity: number }>(
+    `SELECT i.product_id, SUM(i.quantity - COALESCE(d.quantity, 0))::int AS quantity
+     FROM sales_order_items i
+     JOIN sales_orders o ON o.id = i.sales_order_id AND o.status = 'paid'
+     LEFT JOIN LATERAL (
+       SELECT SUM(di.quantity) AS quantity
+       FROM delivery_order_items di
+       JOIN delivery_orders d ON d.id = di.delivery_order_id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
+       WHERE di.sales_order_item_id = i.id
+     ) d ON true
+     WHERE i.product_id IN (:product_ids)
+     GROUP BY i.product_id`,
+    { replacements: { product_ids }, type: QueryTypes.SELECT, transaction: t }
+  );
+  return new Map(rows.map(({ product_id, quantity }) => [product_id, quantity]));
+};

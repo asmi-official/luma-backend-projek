@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getCustomerOrders, getTransactionById, midtransCallback, refundTransaction, sendReceipt, setOrderDelivered } from './controller';
+import { cancelPayment, checkPayment, createTransaction, getAllTransactions, getCustomerOrders, getTransactionById, getTransactionMaterials, midtransCallback, refundTransaction, sendReceipt, setOrderDelivered } from './controller';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 
@@ -17,6 +17,8 @@ router.post('/', kasir, createTransaction);
 router.get('/', history, getAllTransactions);
 router.get('/customer-orders', customerOrders, getCustomerOrders);
 router.get('/:id', history, getTransactionById);
+// kasir tidak perlu tahu isi gudang
+router.get('/:id/materials', history, requireMenu({ write: ['Inventory'] }), getTransactionMaterials);
 router.post('/:id/receipt', history, sendReceipt);
 router.post('/:id/delivery', customerOrders, setOrderDelivered);
 router.post('/:id/check-payment', history, checkPayment);

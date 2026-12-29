@@ -42,6 +42,8 @@ export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderI
       price: Number(price),
       cost_price: costs.get(product_id) ?? 0,
       promo_id: null,
+      // yang dipotong saat DO, bukan saat dibayar
+      made_to_order: false,
     })),
   };
 };

@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
+import { Transaction, WhereOptions, OrderItem, Op, QueryTypes, fn, col } from "sequelize";
 import sequelize from "../../databases";
 import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
@@ -146,7 +146,7 @@ const SOLD_DIRECTLY = { active: true, sell_price: { [Op.gt]: 0 } };
 export const findMenuProducts = async (company_id: string, t: Transaction) => {
   return Product.findAll({
     where: { company_id, ...SOLD_DIRECTLY },
-    attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'promo_id', 'promo_discount'],
+    attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'made_to_order', 'promo_id', 'promo_discount'],
     order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     transaction: t,
   });
@@ -238,14 +238,31 @@ export const deleteProduct = async (
   return Product.destroy({ where: { id }, transaction: t });
 };
 
-/** Produk aktif yang stoknya menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
+/** Produk aktif yang stoknya sendiri menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
 export const findLowStockProducts = async (company_id: string | string[], limit: number, t: Transaction) => {
   const { count, rows } = await Product.findAndCountAll({
-    where: { company_id, ...SOLD_DIRECTLY, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
+    where: { company_id, ...SOLD_DIRECTLY, made_to_order: false, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
     attributes: ['id', 'name', 'category', 'stock', 'unit'],
     order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     limit,
     transaction: t,
   });
   return { count, items: rows };
+};
+
+/** Dikunci dengan urutan yang sama seperti di Kasir, supaya dua pengurangan stok yang berbarengan tidak saling menunggu */
+export const lockProductStocks = async (ids: string[], t: Transaction) =>
+  Product.findAll({ where: { id: ids }, attributes: ['id', 'stock', 'made_to_order'], order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
+
+export const findProductStocks = async (ids: string[], t: Transaction) =>
+  Product.findAll({ where: { id: [...new Set(ids)] }, attributes: ['id', 'stock', 'made_to_order'], transaction: t });
+
+/** Menambah (positif) atau mengurangi (negatif) stok beberapa produk sekaligus */
+export const adjustProductStocks = async (changes: Map<string, number>, updated_by: string, t: Transaction): Promise<void> => {
+  if (changes.size === 0) return;
+  await sequelize.query(
+    `UPDATE products p SET stock = p.stock + c.quantity, updated_by = :updated_by, updated_at = now()
+     FROM unnest(ARRAY[:ids]::uuid[], ARRAY[:quantities]::int[]) AS c (id, quantity) WHERE p.id = c.id`,
+    { replacements: { ids: [...changes.keys()], quantities: [...changes.values()], updated_by }, type: QueryTypes.UPDATE, transaction: t }
+  );
 };

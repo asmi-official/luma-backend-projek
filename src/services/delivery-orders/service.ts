@@ -5,6 +5,7 @@ import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
 import { findCompanyById } from '../company/repository';
+import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { getSalesOrderService, readOwnOrder } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
@@ -13,6 +14,7 @@ import { assertStatus, lockOwnOrder, pickDelivery, signerName, type OrderWithIte
 import type DeliveryOrder from './model';
 import { noteFileName, renderDeliveryNote } from './note';
 import { createDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
+import { returnDeliveryStock, takeDeliveryStock } from './stock';
 import type { CreateDeliveryOrderInput } from './types';
 import { parseDeliveryOrder, type parseShipping } from './validation';
 import { sendDeliveryNote } from './whatsapp';
@@ -29,15 +31,23 @@ const assertWithinRest = (order: OrderWithItems, deliveries: DeliveryOrder[], qu
 
 type DeliveryDraft = { order: OrderWithItems; quantities: Map<string, number>; shipping: ReturnType<typeof parseShipping>; return_order_id?: string };
 
-/** Menerbitkan DO; jumlahnya sudah diperiksa pemanggil, yang juga mengunci SO-nya */
+/** Menerbitkan DO dan memotong stoknya; jumlahnya sudah diperiksa pemanggil, yang juga mengunci SO-nya */
 export const issueDelivery = async ({ order, quantities, shipping, return_order_id }: DeliveryDraft, requester: JwtPayload, t: Transaction): Promise<string> => {
   const id = randomUUID();
   const { owner_id, company_id } = order;
   const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
   const [do_no] = await generateSerialNumbers({ type_naming_series: 'DELIVERY_ORDER', owner_id, prefix: 'DO', year: new Date().getFullYear(), company_code }, 1, t);
   const author = { created_by: requester.email, updated_by: requester.email };
-  const items = [...quantities].map(([sales_order_item_id, quantity]) => ({ delivery_order_id: id, sales_order_item_id, quantity, owner_id }));
+  const { stocks, plans } = await takeDeliveryStock(order, quantities, requester.email, t);
+  const items = [...quantities].map(([sales_order_item_id, quantity]) => ({
+    delivery_order_id: id,
+    sales_order_item_id,
+    quantity,
+    ...stocks.get(sales_order_item_id),
+    owner_id,
+  }));
   await createDeliveryOrder({ id, do_no: do_no!, sales_order_id: order.id, return_order_id, ...shipping, issued_by: await signerName(requester, t), company_id, owner_id, ...author }, items, t);
+  await recordMaterialUses(plans, { delivery_order_id: id }, { owner_id, email: requester.email }, t);
   return id;
 };
 
@@ -66,11 +76,13 @@ export const getDeliveryNoteService = async (order_id: string, id: string, reque
 };
 
 /** DO yang terbit tidak bisa diubah atau dihapus. Yang salah dibatalkan dengan alasan dan tetap tersimpan; jumlahnya dikirim lagi dengan DO baru */
-export const cancelDeliveryOrderService = async (order_id: string, id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
+export const cancelDeliveryOrderService = async (order_id: string, id: string, input: { reason?: unknown; is_made?: unknown } | undefined, requester: JwtPayload) => {
   const cancel_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
-    const delivery = pickDelivery((await lockOwnOrder(order_id, requester, t)).deliveries, id);
+    const { order, deliveries } = await lockOwnOrder(order_id, requester, t);
+    const delivery = pickDelivery(deliveries, id);
     assertStatus(delivery, 'shipping');
+    await returnDeliveryStock(order, delivery, input?.is_made, requester.email, t);
     await updateDeliveryOrder(delivery.id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
   });
   return getSalesOrderService(order_id, requester);

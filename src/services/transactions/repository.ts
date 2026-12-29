@@ -7,14 +7,14 @@ import Company from '../company/model';
 import User from '../users/model';
 import Product from '../products/model';
 import type { CustomerOrderState } from './types';
-import type { SoldProduct } from '../notifications/events';
+import type { ReducedProduct } from './stock';
 
 // kasir, cabang, dan metode yang sudah dihapus tetap tampil di riwayat
 const includeRelations = [
   {
     model: TransactionItem,
     as: 'items',
-    attributes: ['id', 'product_id', 'product_name', 'quantity', 'normal_price', 'price', 'promo_id'],
+    attributes: ['id', 'product_id', 'product_name', 'quantity', 'normal_price', 'price', 'promo_id', 'made_to_order'],
     separate: true,
     order: [['product_name', 'ASC']] as OrderItem[],
   },
@@ -155,13 +155,13 @@ export const findPendingTransactions = async (from: Date, until: Date, limit: nu
 export const lockProducts = async (ids: string[], company_id: string, t: Transaction) =>
   Product.findAll({ where: { id: ids, company_id }, order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
 
-/** Mengurangi stok semua produk di satu transaksi. Yang stoknya kurang menjadi 0 dan `is_short`-nya true */
-export const reduceProductStock = async (transaction_id: string, updated_by: string, t: Transaction): Promise<(SoldProduct & { is_short: boolean })[]> =>
+/** Mengurangi stok semua produk di satu transaksi, selain yang dibuat saat dipesan. Yang stoknya kurang menjadi 0 dan `is_short`-nya true */
+export const reduceProductStock = async (transaction_id: string, updated_by: string, t: Transaction): Promise<ReducedProduct[]> =>
   sequelize.query(
     `WITH sold AS (
        SELECT i.product_id, i.product_name, i.quantity, p.stock
        FROM transaction_items i JOIN products p ON p.id = i.product_id
-       WHERE i.transaction_id = :transaction_id
+       WHERE i.transaction_id = :transaction_id AND NOT i.made_to_order
        ORDER BY p.id
        FOR UPDATE OF p
      ), reduced AS (
@@ -180,7 +180,7 @@ export const returnProductStock = async (transaction_id: string, updated_by: str
     `WITH returned AS (
        SELECT i.product_id, i.quantity
        FROM transaction_items i JOIN products p ON p.id = i.product_id
-       WHERE i.transaction_id = :transaction_id
+       WHERE i.transaction_id = :transaction_id AND NOT i.made_to_order
        ORDER BY p.id
        FOR UPDATE OF p
      )
@@ -190,3 +190,6 @@ export const returnProductStock = async (transaction_id: string, updated_by: str
     { replacements: { transaction_id, updated_by }, type: QueryTypes.UPDATE, transaction: t }
   );
 };
+
+export const findMadeItems = async (transaction_id: string, t: Transaction) =>
+  TransactionItem.findAll({ where: { transaction_id, made_to_order: true }, order: [['product_name', 'ASC']], transaction: t });

@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type SalesOrderItem from '../sales-order-items/model';
 import type DeliveryOrder from '../delivery-orders/model';
 
 // waiting   → menunggu supplier
@@ -77,6 +78,7 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare updated_by: string;
   declare created_at: Date;
   declare updated_at: Date;
+  declare items: SalesOrderItem[];
   declare deliveries: DeliveryOrder[];
 
   static associate(models: Record<string, any>): void {

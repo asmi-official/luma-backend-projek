@@ -11,6 +11,7 @@ import type SalesOrder from './model';
 import type { SalesOrderAttributes, SalesOrderStatus } from './model';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
+import { withStock } from './stock';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderListQuery } from './types';
 import { parseReason, parseStage } from './validation';
 
@@ -43,7 +44,8 @@ export const getSalesOrdersService = async (requester: JwtPayload, { status, com
   return sequelize.transaction(async (t) => {
     const conditions: WhereOptions[] = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
     if (search?.trim()) conditions.push(searchCondition(search.trim()));
-    return findAllSalesOrders({ [Op.and]: conditions }, stage, page, limit, t);
+    const { rows, count } = await findAllSalesOrders({ [Op.and]: conditions }, stage, page, limit, t);
+    return { rows: await withStock(rows, t), count };
   });
 };
 
@@ -55,7 +57,8 @@ export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transac
   return order;
 };
 
-export const getSalesOrderService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readOwnOrder(id, requester, t));
+export const getSalesOrderService = (id: string, requester: JwtPayload) =>
+  sequelize.transaction(async (t) => (await withStock([await readOwnOrder(id, requester, t)], t))[0]!);
 
 const STATUS_LABELS: Record<SalesOrderStatus, string> = {
   waiting: 'belum diterima',
