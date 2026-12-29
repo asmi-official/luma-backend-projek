@@ -16,6 +16,7 @@ import { sendDeliveryNote } from '../delivery-orders/whatsapp';
 import { uploadDocumentService } from '../documents/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { parseReason } from '../sales-orders/validation';
+import { findAvailableStocks } from '../products/makeable';
 import { findPaidOrderPayment } from '../transactions/repository';
 import { OWNER_ROLE } from '../users/model';
 import type ReturnOrder from './model';
@@ -43,7 +44,18 @@ const readOwnReturn = async (id: string, requester: JwtPayload, t: Transaction):
   return found;
 };
 
-export const getReturnOrderService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readOwnReturn(id, requester, t));
+/** Untuk layar return: stok sekarang di setiap barangnya, supaya terlihat apakah penggantinya bisa dikirim */
+const withStock = async (returns: ReturnOrder[], t: Transaction) => {
+  const stocks = await findAvailableStocks(returns.flatMap(({ items }) => items.map(({ sales_order_item }) => sales_order_item.product_id)), t);
+  return returns.map((row) => ({
+    ...(row.toJSON() as unknown as ReturnOrder),
+    items: row.items.map((item) => ({ ...item.toJSON(), stock: stocks.get(item.sales_order_item.product_id) ?? null })),
+  }));
+};
+
+const readReturnView = async (id: string, requester: JwtPayload, t: Transaction) => (await withStock([await readOwnReturn(id, requester, t)], t))[0]!;
+
+export const getReturnOrderService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readReturnView(id, requester, t));
 
 export const getReturnOrdersService = async (requester: JwtPayload, { status, company_id, search }: ReturnOrderListQuery, page: number, limit: number) => {
   const state = parseReturnStatus(status);
@@ -51,7 +63,8 @@ export const getReturnOrdersService = async (requester: JwtPayload, { status, co
     const conditions: WhereOptions[] = [{ type: 'sales' }, await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
     if (state) conditions.push({ status: state });
     if (search?.trim()) conditions.push(searchReturns(search.trim()));
-    return findAllReturnOrders({ [Op.and]: conditions }, page, limit, t);
+    const { rows, count } = await findAllReturnOrders({ [Op.and]: conditions }, page, limit, t);
+    return { rows: await withStock(rows, t), count };
   });
 };
 
@@ -129,7 +142,7 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput | u
       [...quantities].map(([sales_order_item_id, quantity]) => ({ return_order_id: id, sales_order_item_id, quantity, owner_id })),
       t
     );
-    return readOwnReturn(id, requester, t);
+    return readReturnView(id, requester, t);
   });
 };
 
@@ -150,7 +163,7 @@ export const sendReplacementService = async (id: string, input: CreateDeliveryOr
     if (activeDelivery) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${activeDelivery.do_no}`);
     const quantities = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
     const delivery_id = await issueDelivery({ order: locked.order, quantities, shipping, return_order_id: current.id }, requester, t);
-    return { delivery_id, result: await readOwnReturn(id, requester, t) };
+    return { delivery_id, result: await readReturnView(id, requester, t) };
   });
   if (shipping.courier) await sendDeliveryNote(delivery_id);
   return { delivery_id, return_order: result };
@@ -180,7 +193,7 @@ export const refundReturnService = async (id: string, input: { amount?: unknown 
       },
       t
     );
-    return readOwnReturn(id, requester, t);
+    return readReturnView(id, requester, t);
   });
 };
 
@@ -190,6 +203,6 @@ export const cancelReturnOrderService = async (id: string, input: { reason?: unk
     const { activeDelivery } = await lockOpenReturn(id, requester, t);
     if (activeDelivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${activeDelivery.do_no}`);
     await updateReturnOrder(id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
-    return readOwnReturn(id, requester, t);
+    return readReturnView(id, requester, t);
   });
 };

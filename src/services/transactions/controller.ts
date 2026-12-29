@@ -6,6 +6,7 @@ import {
   getAllTransactionsService,
   getCustomerOrdersService,
   getTransactionByIdService,
+  getTransactionMaterialsService,
   midtransCallbackService,
   refundTransactionService,
   sendReceiptService,
@@ -73,6 +74,14 @@ export const setOrderDelivered = async (req: Request, res: Response): Promise<vo
 export const getTransactionById = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await getTransactionByIdService(req.params['id'] as string, req.user!), 'Berhasil mengambil detail transaksi');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getTransactionMaterials = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getTransactionMaterialsService(req.params['id'] as string, req.user!), 'Berhasil mengambil bahan yang terpakai');
   } catch (err) {
     handleError(err, res);
   }

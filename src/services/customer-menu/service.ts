@@ -4,6 +4,7 @@ import { isUuid } from '../../utils/quantity';
 import { findBulkSellers, sellsDirectly } from '../company/business-type';
 import { findCompanyById, findPusatByOwner } from '../company/repository';
 import { getCustomerPaymentMethods } from '../payment-methods/service';
+import { withMakeable } from '../products/makeable';
 import { findMenuProducts } from '../products/repository';
 import { findActivePromos } from '../promos/repository';
 import { getPromoPrice } from '../transactions/pricing';
@@ -30,7 +31,7 @@ export const getCustomerMenuService = async (company_id: string, t: Transaction)
   const branch = await findMenuBranch(company_id, t);
 
   const sells_direct = await sellsDirectly(branch, t);
-  const products = sells_direct ? await findMenuProducts(company_id, t) : [];
+  const products = sells_direct ? await withMakeable(await findMenuProducts(company_id, t), t) : [];
   // harga promonya dihitung seperti di Kasir, supaya pelanggan membayar harga yang ia lihat
   const promoIds = [...new Set(products.flatMap((product) => product.promo_id ?? []))];
   const promos = promoIds.length > 0 ? await findActivePromos({ id: promoIds, company_id }, t) : [];

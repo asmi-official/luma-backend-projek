@@ -137,7 +137,7 @@ const copyProducts = (input: CopyProductsInput, requester: CopyActor): CopyWork 
   const updatedRows = copies.filter((copy) => copy.target).map(sharedFields);
   await saveInBatches(updatedRows, (rows) => bulkUpdateCopiedProducts(rows, input.update_price === true, t), onProgress);
   const createdRows = created.map((copy) => ({
-    ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock,
+    ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock, made_to_order: copy.source.made_to_order,
     owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
   }));
   await saveInBatches(createdRows, (rows) => bulkCreateProducts(rows, t), onProgress);

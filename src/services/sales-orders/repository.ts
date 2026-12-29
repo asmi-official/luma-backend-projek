@@ -21,7 +21,7 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'deliveries',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }, includeReturn],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }, includeReturn],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],
   },

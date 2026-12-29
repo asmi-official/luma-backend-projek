@@ -20,6 +20,7 @@ import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing
 import { comparePosts } from '../src/services/marketing-contents/evaluation';
 import { upcomingMoments } from '../src/services/marketing-contents/moments';
 import { categoryOn, mediaTypeFor, slotsBetween, weeklyHorizon, type SlotSchedule } from '../src/services/marketing-schedules/slots';
+import { countMakeable, planMaterials, planProducts } from '../src/services/inventory/materials';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -32,6 +33,34 @@ import {
   parseFilterQuery,
   parseSortQuery,
 } from '../src/utils/query-filter';
+
+describe('hitungan bahan', () => {
+  const batch = (id: string, name: string, remaining: number, per_product: number, lain = {}) =>
+    ({ id, product_id: 'kopi', name, unit: 'gram', conversion: 1, per_product, remaining, ...lain });
+
+  it('yang terlama dipakai dulu, dengan takaran dan satuannya sendiri', () => {
+    const batches = [batch('lama', 'Susu', 100, 20), batch('baru', 'SUSU', 1, 0.01, { unit: 'kg', conversion: 1000 })];
+    const { max, materials } = planMaterials(batches, 10);
+    assert.equal(max, 105);
+    assert.deepEqual(materials[0]!.uses, [
+      { inventory_id: 'lama', name: 'SUSU', unit: 'gram', quantity: 100 },
+      { inventory_id: 'baru', name: 'SUSU', unit: 'kg', quantity: 0.05 },
+    ]);
+    assert.deepEqual([materials[0]!.unit, materials[0]!.needed, materials[0]!.stock, materials[0]!.short], ['kg', 0.15, 1.1, 0]);
+  });
+
+  it('dibatasi bahan paling sedikit, dan takaran yang tidak habis dibagi tidak terbaca kurang', () => {
+    assert.equal(countMakeable([batch('a', 'Susu', 100, 10), batch('b', 'Gula', 15, 5)]), 3);
+    assert.equal(countMakeable([]), 0);
+    assert.deepEqual([planMaterials([batch('a', 'Susu', 0.999999, 0.333333)], 3).max, planMaterials([batch('a', 'Susu', 1, 0.1)], 10).materials[0]!.short], [3, 0]);
+  });
+
+  it('bahan yang dipakai dua produk tidak dihitung dua kali', () => {
+    const batches = [batch('a', 'Susu', 100, 10), batch('a', 'Susu', 100, 10, { product_id: 'teh' })];
+    const plans = planProducts(batches, new Map([['kopi', 8], ['teh', 5]]));
+    assert.deepEqual([plans.get('kopi')!.max, plans.get('teh')!.max, plans.get('teh')!.materials[0]!.short], [10, 2, 30]);
+  });
+});
 
 describe('tanggal WIB', () => {
   it('berganti hari pukul 00.00 WIB, bukan 07.00', () => {

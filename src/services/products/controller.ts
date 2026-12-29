@@ -3,7 +3,7 @@ import sequelize from '../../databases';
 import {
   createProductService,
   getAllProductsService,
-  getProductByIdService,
+  getProductDetailService,
   updateProductService,
   deleteProductService,
 } from './service';
@@ -24,6 +24,7 @@ const PRODUCT_FILTERABLE_KEYS = [
   'cost_price',
   'sell_price',
   'stock',
+  'made_to_order',
   'bulk_price',
   'min_order',
   'lead_time_days',
@@ -101,7 +102,7 @@ export const getAllProducts = async (req: Request, res: Response): Promise<void>
 export const getProductById = async (req: Request, res: Response): Promise<void> => {
   const t = await sequelize.transaction();
   try {
-    const result = await getProductByIdService(
+    const result = await getProductDetailService(
       req.params['id'] as string,
       req.user!,
       t

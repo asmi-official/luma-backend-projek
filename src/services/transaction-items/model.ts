@@ -12,10 +12,11 @@ export interface TransactionItemAttributes {
   price: string | number;         // harga satuan yang dibayar
   cost_price: string | number;    // harga modal, untuk menghitung laba
   promo_id?: string | null;
+  made_to_order: boolean;         // dibuat saat dipesan, jadi bahannya yang terpotong
   owner_id: string;
 }
 
-export interface TransactionItemCreationAttributes extends Optional<TransactionItemAttributes, 'id' | 'promo_id'> {}
+export interface TransactionItemCreationAttributes extends Optional<TransactionItemAttributes, 'id' | 'promo_id' | 'made_to_order'> {}
 
 class TransactionItem
   extends Model<TransactionItemAttributes, TransactionItemCreationAttributes>
@@ -30,6 +31,7 @@ class TransactionItem
   declare price: string;
   declare cost_price: string;
   declare promo_id: string | null;
+  declare made_to_order: boolean;
   declare owner_id: string;
 }
 
@@ -44,6 +46,7 @@ TransactionItem.init(
     price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     cost_price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     promo_id: { type: DataTypes.UUID, allowNull: true },
+    made_to_order: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },
   { sequelize, tableName: 'transaction_items', underscored: true, timestamps: false }

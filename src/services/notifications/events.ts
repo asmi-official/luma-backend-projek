@@ -9,6 +9,8 @@ export interface SoldProduct {
   product_name: string;
   stock_before: number;
   stock_after: number;
+  /** Dibuat saat dipesan: angkanya jumlah yang bisa dibuat dari bahannya */
+  made_to_order?: boolean;
 }
 
 interface SoldTransaction {
@@ -23,12 +25,20 @@ type Publication = { id: string; company_id: string | null; owner_id: string };
 
 /** Hanya saat stoknya baru melewati batas, supaya produk yang sama tidak dikabarkan di setiap penjualan */
 const stockNotifications = (products: SoldProduct[], { company_id, owner_id }: SoldTransaction): NotificationCreationAttributes[] =>
-  products.flatMap(({ product_id, product_name, stock_before, stock_after }): NotificationCreationAttributes[] => {
+  products.flatMap(({ product_id, product_name, stock_before, stock_after, made_to_order }): NotificationCreationAttributes[] => {
+    const isEmpty = stock_after === 0 && stock_before > 0;
+    const isLow = stock_after <= LOW_STOCK_LIMIT && stock_before > LOW_STOCK_LIMIT;
     const base = { menu: 'Produk', reference_id: product_id, company_id, owner_id };
-    if (stock_after === 0 && stock_before > 0) {
+    if (made_to_order && isEmpty) {
+      return [{ ...base, type: 'STOCK_EMPTY', title: 'Bahan habis', message: `Bahan ${product_name} habis, jadi tidak bisa dijual di Kasir sampai bahannya diisi di Inventory.` }];
+    }
+    if (made_to_order && isLow) {
+      return [{ ...base, type: 'STOCK_LOW', title: 'Bahan menipis', message: `Bahan ${product_name} cukup untuk ${stock_after} lagi.` }];
+    }
+    if (isEmpty) {
       return [{ ...base, type: 'STOCK_EMPTY', title: 'Stok habis', message: `${product_name} habis dan tidak bisa dijual di Kasir sampai stoknya diisi.` }];
     }
-    if (stock_after <= LOW_STOCK_LIMIT && stock_before > LOW_STOCK_LIMIT) {
+    if (isLow) {
       return [{ ...base, type: 'STOCK_LOW', title: 'Stok menipis', message: `${product_name} tersisa ${stock_after}.` }];
     }
     return [];

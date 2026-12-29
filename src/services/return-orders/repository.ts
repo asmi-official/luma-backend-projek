@@ -10,7 +10,7 @@ import SalesOrder from '../sales-orders/model';
 import ReturnOrder, { type ReturnOrderAttributes, type ReturnOrderCreationAttributes } from './model';
 
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
-const ITEM_ATTRIBUTES = ['id', 'product_name', 'unit', 'price'];
+const ITEM_ATTRIBUTES = ['id', 'product_id', 'product_name', 'unit', 'price'];
 
 // cabang yang sudah dihapus tetap tampil di return lama
 const includeRelations = [
@@ -25,7 +25,7 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'replacements',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }],
     separate: true,
     order: NEWEST,
   },

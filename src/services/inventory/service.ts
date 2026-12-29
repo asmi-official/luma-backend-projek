@@ -2,10 +2,11 @@ import { Transaction, WhereOptions, OrderItem, Op } from 'sequelize';
 import { createBatch, deleteInventory, findAllBatches, findBatch, findBatchProductIds, syncBatchItems, updateInventory } from './repository';
 import { assertBranchAccess, branchCondition, resolveOwnerId } from '../access/service';
 import { findProductsByIds } from '../products/repository';
+import { findRunningProductionNo } from '../productions/repository';
 import { findCompanyById } from '../company/repository';
 import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
 import { findFlexParamsByIdsAndType } from '../flex-params/repository';
-import { NotFoundError, invalid } from '../../utils/app-error';
+import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import { assertUuid, formatQuantity, isUuid, parseQuantity, roundQuantity } from '../../utils/quantity';
 import { BatchItemInput, CreateBatchInput, UpdateBatchInput } from './types';
 
@@ -187,6 +188,9 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
 
 export const deleteBatchService = async (id: string, requester: Requester, t: Transaction) => {
   await getBatchByIdService(id, requester, t);
+  // produksi yang dibatalkan mengembalikan bahannya ke stok masuk ini
+  const production_no = await findRunningProductionNo(id, t);
+  if (production_no) throw new ConflictError(`Bahan ini sedang dipakai ${production_no}. Selesaikan atau batalkan produksinya dulu`);
   await syncBatchItems(id, [], requester.email, t);
   await deleteInventory(id, requester.email, t);
 };
