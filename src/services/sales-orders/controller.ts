@@ -11,7 +11,6 @@ import {
   getBuyerSuppliersService,
   getSalesOrderService,
   getSalesOrdersService,
-  markSalesOrderSentService,
   rejectSalesOrderService,
   resendInvoiceService,
 } from './service';
@@ -99,14 +98,6 @@ export const createAdminSalesOrder = async (req: Request, res: Response): Promis
 export const cancelSalesOrder = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await cancelSalesOrderService(req.params['id'] as string, req.body, req.user!), 'Sales Order dibatalkan');
-  } catch (err) {
-    handleError(err, res);
-  }
-};
-
-export const markSalesOrderSent = async (req: Request, res: Response): Promise<void> => {
-  try {
-    sendSuccess(res, await markSalesOrderSentService(req.params['id'] as string, req.user!), 'Sales Order ditandai sudah dikirim');
   } catch (err) {
     handleError(err, res);
   }

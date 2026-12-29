@@ -9,6 +9,7 @@ import { createAdminOrder, createShopOrders } from './create';
 import { resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
 import type { SalesOrderAttributes, SalesOrderStatus } from './model';
+import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderListQuery } from './types';
 import { parseReason, parseStage } from './validation';
@@ -18,7 +19,7 @@ const NOT_FOUND = 'Pesanan tidak ditemukan';
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
   const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, ...rest } = order.toJSON();
-  return rest;
+  return { ...rest, deliveries: toCustomerDeliveries(order.deliveries) };
 };
 
 export const createSalesOrdersService = async (input: CreateSalesOrderInput | undefined, requester: JwtPayload) =>
@@ -91,11 +92,6 @@ type ReasonInput = { reason?: unknown } | undefined;
 
 export const rejectSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
   await moveOrder(id, 'waiting', { status: 'rejected', rejected_at: new Date(), reject_reason: parseReason(input?.reason) }, requester);
-  return getSalesOrderService(id, requester);
-};
-
-export const markSalesOrderSentService = async (id: string, requester: JwtPayload) => {
-  await moveOrder(id, 'paid', { status: 'sent', sent_at: new Date() }, requester);
   return getSalesOrderService(id, requester);
 };
 
