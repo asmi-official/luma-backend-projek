@@ -1,0 +1,98 @@
+import type { Transaction } from 'sequelize';
+import sequelize from '../../databases';
+import { ConflictError } from '../../utils/app-error';
+import { parseEvidence } from '../../utils/file-signature';
+import type { JwtPayload } from '../../utils/jwt';
+import { uploadDocumentService } from '../documents/service';
+import { notifyDeliveryReceipt } from '../notifications/events';
+import { createPurchaseService } from '../purchases/service';
+import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
+import { getSalesOrderService } from '../sales-orders/service';
+import { parseReason } from '../sales-orders/validation';
+import { assertStatus, lockOwnOrder, pickDelivery, signerName, type LockedOrder } from './lock';
+import type DeliveryOrder from './model';
+import { findDeliveryOrder, sumQuantities, updateDeliveryOrder } from './repository';
+import { sendDeliveryNote } from './whatsapp';
+
+export const parsePhoto = (file: Express.Multer.File | undefined) => parseEvidence(file, 'photo', 'Foto surat jalan', 'surat-jalan');
+
+const today = (): string => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'Asia/Jakarta' }).format(new Date());
+
+/** Ongkir yang ditanggung penjual. Dicatat saat DO selesai, karena sebelumnya DO masih bisa dibatalkan */
+const recordShippingCost = async ({ courier, do_no, shipping_paid_by, shipping_cost, company_id }: DeliveryOrder, requester: JwtPayload, t: Transaction) => {
+  if (shipping_paid_by !== 'company' || !shipping_cost) return;
+  await createPurchaseService(
+    {
+      purchase_date: today(),
+      company_id,
+      supplier_name: courier,
+      note: `Ongkir ${do_no}`,
+      status: 'Selesai',
+      items: [{ item_name: `Ongkir ${do_no}`, quantity: 1, unit: 'kali', unit_price: shipping_cost }],
+    },
+    requester,
+    t
+  );
+};
+
+/** Menyelesaikan DO, dan SO-nya kalau semua barangnya sudah diterima */
+const finishDelivery = async ({ order, status, deliveries }: LockedOrder, delivery: DeliveryOrder, receipt_url: string, requester: JwtPayload, t: Transaction) => {
+  const received_at = new Date();
+  await updateDeliveryOrder(delivery.id, { status: 'received', receipt_url, received_at, received_by: await signerName(requester, t), receipt_reject_reason: null, updated_by: requester.email }, t);
+  await recordShippingCost(delivery, requester, t);
+
+  const received = sumQuantities(deliveries, (row) => row.status === 'received' || row.id === delivery.id);
+  const isComplete = order.items.every((item) => (received.get(item.id) ?? 0) >= item.quantity);
+  // SO yang uangnya sudah dikembalikan tetap batal
+  if (isComplete && status === 'paid') await updateSalesOrder(order.id, { status: 'sent', sent_at: received_at, updated_by: requester.email }, t);
+};
+
+/** Foto dari tim sendiri, atau yang dikirim customer lewat chat; pengunggahnya sudah melihatnya, jadi langsung selesai */
+export const receiveDeliveryOrderService = async (order_id: string, id: string, file: Express.Multer.File | undefined, requester: JwtPayload) => {
+  const photo = parsePhoto(file);
+  await sequelize.transaction(async (t) => {
+    const locked = await lockOwnOrder(order_id, requester, t);
+    const delivery = pickDelivery(locked.deliveries, id);
+    assertStatus(delivery, 'shipping', 'checking');
+    const author = { created_by: requester.email, updated_by: requester.email };
+    const { file_url } = await uploadDocumentService(photo, { ...author, user_id: requester.user_id, ref_id: delivery.id, ref_type: 'FILE_DELIVERY_ORDER' }, t);
+    await finishDelivery(locked, delivery, file_url, requester, t);
+  });
+  return getSalesOrderService(order_id, requester);
+};
+
+export const acceptReceiptService = async (order_id: string, id: string, requester: JwtPayload) => {
+  await sequelize.transaction(async (t) => {
+    const locked = await lockOwnOrder(order_id, requester, t);
+    const delivery = pickDelivery(locked.deliveries, id);
+    assertStatus(delivery, 'checking');
+    await finishDelivery(locked, delivery, delivery.receipt_url!, requester, t);
+  });
+  return getSalesOrderService(order_id, requester);
+};
+
+/** Customer dikabari lewat WhatsApp beserta alasannya, dan bisa mengunggah foto baru */
+export const rejectReceiptService = async (order_id: string, id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
+  const receipt_reject_reason = parseReason(input?.reason);
+  await sequelize.transaction(async (t) => {
+    const delivery = pickDelivery((await lockOwnOrder(order_id, requester, t)).deliveries, id);
+    assertStatus(delivery, 'checking');
+    await updateDeliveryOrder(delivery.id, { status: 'shipping', receipt_url: null, receipt_uploaded_at: null, receipt_reject_reason, updated_by: requester.email }, t);
+  });
+  await sendDeliveryNote(id);
+  return getSalesOrderService(order_id, requester);
+};
+
+/** Foto dari customer lewat link; DO baru selesai sesudah penjual mencocokkannya */
+export const saveCustomerReceipt = (id: string, sales_order_id: string, photo: Express.Multer.File): Promise<void> =>
+  sequelize.transaction(async (t) => {
+    const order = (await lockSalesOrder(sales_order_id, t))!;
+    const delivery = (await findDeliveryOrder(id, t))!;
+    if (!delivery.courier) throw new ConflictError('Foto surat jalan untuk DO ini diunggah oleh penjual');
+    assertStatus(delivery, 'shipping');
+
+    const author = { created_by: 'pelanggan', updated_by: 'pelanggan' };
+    const { file_url } = await uploadDocumentService(photo, { ...author, user_id: order.owner_id, ref_id: id, ref_type: 'FILE_DELIVERY_ORDER' }, t);
+    await updateDeliveryOrder(id, { status: 'checking', receipt_url: file_url, receipt_uploaded_at: new Date(), receipt_reject_reason: null, updated_by: author.updated_by }, t);
+    await notifyDeliveryReceipt(order, delivery.do_no, t);
+  });
