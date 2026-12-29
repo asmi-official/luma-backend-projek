@@ -1057,7 +1057,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   });
 
   it('Sales Order: dibuat admin, dibayar penuh lewat Midtrans atau transfer yang dicek, dikerjakan, dikirim, dan di-refund', async () => {
-    const { owner, pusat, cabang, role, karyawan, produk, metode, stok } = await setupKasir('BayarSO');
+    const { token, owner, pusat, cabang, role, karyawan, produk, metode, stok } = await setupKasir('BayarSO');
     const publik = async (method: string, route: string, body?: object) => {
       const res = await fetch(`${URL}/api/sales-invoices${route}`, {
         method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }),
@@ -1131,8 +1131,42 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await publik('POST', `/${so.id}/pay`, { payment_method: 'QRIS' })).status, 409);
     assert.equal((await owner('POST', `/sales-orders/${so.id}/cancel`, { reason: 'x' })).status, 409);
 
-    assert.equal((await owner('POST', `/sales-orders/${so.id}/send`)).body.data.status, 'sent');
-    assert.equal((await owner('POST', `/sales-orders/${so.id}/send`)).status, 409);
+    // DO bertahap: SO baru selesai sesudah semua barangnya punya foto surat jalan yang ditandatangani
+    const deliveries = `/sales-orders/${so.id}/deliveries`;
+    const item_id = lunas.items[0].id;
+    const buatDo = (quantity: number, lain = {}) =>
+      owner('POST', deliveries, { items: [{ item_id, quantity }], recipient_name: 'Rina', sender_name: 'Budi', address: 'Jl. Mawar 1', ...lain });
+    const unggahFoto = async (id: string, isi: Buffer) => {
+      const form = new FormData();
+      form.set('photo', new Blob([new Uint8Array(isi)], { type: 'image/png' }), 'foto.png');
+      const res = await fetch(`${URL}/api${deliveries}/${id}/receipt`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, data: ((await res.json()) as any).data };
+    };
+    const FOTO = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+    assert.equal((await buatDo(0)).status, 400);
+    assert.equal((await buatDo(10, { recipient_name: ' ' })).status, 400);
+    assert.equal((await buatDo(101)).status, 409);
+    const doPertama = await buatDo(60);
+    assert.equal(doPertama.status, 201, JSON.stringify(doPertama.body));
+    const pertama = doPertama.body.data.delivery_id;
+    assert.match(doPertama.body.data.order.deliveries[0].do_no, /^DO\/\d{4}\/\w+\/0000001$/);
+    // dua orang mengirim sisa yang sama bersamaan: hanya satu yang jadi
+    const rebutan = await Promise.all([buatDo(40), buatDo(40)]);
+    assert.deepEqual(rebutan.map((res) => res.status).sort(), [201, 409]);
+    const salah = rebutan.find((res) => res.status === 201)!.body.data.delivery_id;
+    assert.equal((await owner('POST', `${deliveries}/${salah}/cancel`)).status, 200);
+    assert.equal((await unggahFoto(salah, FOTO)).status, 409);
+    const nota = await fetch(`${URL}/api${deliveries}/${pertama}/note`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.deepEqual([nota.status, nota.headers.get('content-type'), Buffer.from(await nota.arrayBuffer()).subarray(0, 5).toString()], [200, 'application/pdf', '%PDF-']);
+    assert.equal((await unggahFoto(pertama, Buffer.from('<script>'))).status, 400);
+    assert.equal((await unggahFoto(pertama, FOTO)).data.status, 'paid');
+    assert.equal((await owner('POST', `${deliveries}/${pertama}/cancel`)).status, 409);
+    const dilihatCustomer = await tagihan(so.id);
+    assert.deepEqual(dilihatCustomer.deliveries.map((row: any) => [row.status, row.items[0].quantity]), [['received', 60]]);
+    for (const rahasia of ['Rina', 'Jl. Mawar', 'receipt_url']) assert.ok(!JSON.stringify(dilihatCustomer).includes(rahasia), rahasia);
+    const sisa = (await buatDo(40)).body.data.delivery_id;
+    assert.equal((await unggahFoto(sisa, FOTO)).data.status, 'sent');
+    assert.equal((await buatDo(1)).status, 409);
     assert.deepEqual((await owner('GET', '/sales-orders?status=history')).body.data.map((row: any) => row.id), [so.id]);
     assert.equal((await owner('POST', `/transactions/${tx.id}/refund`, { reason: 'Barang rusak' })).status, 200);
     const batal = (await owner('GET', `/sales-orders/${so.id}`)).body.data;

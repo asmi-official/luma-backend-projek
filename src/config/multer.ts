@@ -1,5 +1,6 @@
 import multer from 'multer';
-import { Request } from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import { sendBadRequest } from '../utils/api-response';
 
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
   const allowedMimeTypes = [
@@ -98,6 +99,18 @@ export const feedbackUpload = multer({
 // Bukti transfer Sales Order, diunggah tanpa login lewat link tagihan. Isi filenya diperiksa lagi di service
 export const TRANSFER_PROOF_MAX_SIZE = 5 * 1024 * 1024;
 export const transferProofUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: TRANSFER_PROOF_MAX_SIZE } });
+
+// Foto surat jalan yang ditandatangani, langsung dari kamera HP. Isi filenya diperiksa lagi di service
+export const deliveryReceiptUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 10 * 1024 * 1024 } });
+
+/** Satu file bukti; yang terlalu besar dibalas dengan pesan yang bisa dibaca pengguna */
+export const singleEvidence = (uploader: multer.Multer, field: string, tooLarge: string) => (req: Request, res: Response, next: NextFunction) => {
+  uploader.single(field)(req, res, (err: unknown) => {
+    if (!err) return next();
+    const isTooLarge = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE';
+    sendBadRequest(res, 'Validasi gagal', [{ field, message: isTooLarge ? tooLarge : 'File tidak valid' }]);
+  });
+};
 
 // Lampiran Chat AI. Jenisnya diperiksa dari nama & isi file di service (ai-analyst/attachments.ts), karena HP
 // sering mengirim .md dan .csv dengan tipe yang salah

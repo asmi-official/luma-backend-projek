@@ -1,0 +1,34 @@
+import { DataTypes, Model, Optional } from 'sequelize';
+import sequelize from '../../databases';
+
+/** Nama dan satuan produknya dibaca dari sales_order_items, yang tidak berubah sejak dipesan */
+export interface DeliveryOrderItemAttributes {
+  id: string;
+  delivery_order_id: string;
+  sales_order_item_id: string;
+  quantity: number;
+  owner_id: string;
+}
+
+export type DeliveryOrderItemCreationAttributes = Optional<DeliveryOrderItemAttributes, 'id'>;
+
+class DeliveryOrderItem extends Model<DeliveryOrderItemAttributes, DeliveryOrderItemCreationAttributes> implements DeliveryOrderItemAttributes {
+  declare id: string;
+  declare delivery_order_id: string;
+  declare sales_order_item_id: string;
+  declare quantity: number;
+  declare owner_id: string;
+}
+
+DeliveryOrderItem.init(
+  {
+    id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    delivery_order_id: { type: DataTypes.UUID, allowNull: false },
+    sales_order_item_id: { type: DataTypes.UUID, allowNull: false },
+    quantity: { type: DataTypes.INTEGER, allowNull: false },
+    owner_id: { type: DataTypes.UUID, allowNull: false },
+  },
+  { sequelize, tableName: 'delivery_order_items', underscored: true, timestamps: false }
+);
+
+export default DeliveryOrderItem;

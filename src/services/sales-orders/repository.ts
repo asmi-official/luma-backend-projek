@@ -1,6 +1,8 @@
 import { literal, Op, QueryTypes, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import Company from '../company/model';
+import DeliveryOrderItem from '../delivery-order-items/model';
+import DeliveryOrder from '../delivery-orders/model';
 import SalesOrderItem, { type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
 import type { SalesOrderStage } from './types';
 import SalesOrder, { type SalesOrderAttributes, type SalesOrderCreationAttributes } from './model';
@@ -13,6 +15,14 @@ const includeRelations = [
     attributes: ['id', 'product_id', 'product_name', 'unit', 'quantity', 'price', 'lead_time_days'],
     separate: true,
     order: [['product_name', 'ASC']] as OrderItem[],
+  },
+  {
+    model: DeliveryOrder,
+    as: 'deliveries',
+    attributes: ['id', 'do_no', 'status', 'recipient_name', 'sender_name', 'address', 'receipt_url', 'received_at', 'cancelled_at', 'created_at'],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
+    separate: true,
+    order: [['created_at', 'DESC']] as OrderItem[],
   },
   { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
 ];
