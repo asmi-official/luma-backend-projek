@@ -95,6 +95,10 @@ export const feedbackUpload = multer({
   },
 });
 
+// Bukti transfer Sales Order, diunggah tanpa login lewat link tagihan. Isi filenya diperiksa lagi di service
+export const TRANSFER_PROOF_MAX_SIZE = 5 * 1024 * 1024;
+export const transferProofUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: TRANSFER_PROOF_MAX_SIZE } });
+
 // Lampiran Chat AI. Jenisnya diperiksa dari nama & isi file di service (ai-analyst/attachments.ts), karena HP
 // sering mengirim .md dan .csv dengan tipe yang salah
 export const CHAT_MAX_FILES = 10;

@@ -93,14 +93,17 @@ export interface MidtransQris {
   proof: PaymentProof;
 }
 
-/** Bank yang nomor VA-nya bisa diminta; `min` = batas terkecil dari banknya */
+/** Batas terbesar satu transaksi QRIS */
+export const QRIS_MAX = 10_000_000;
+
+/** Bank yang nomor VA-nya bisa diminta; `min` dan `max` = batas satu transaksi di banknya (docs.midtrans.com) */
 export const VA_BANKS = {
-  bca: { label: 'BCA', min: 10_000 },
-  bni: { label: 'BNI', min: 1 },
-  bri: { label: 'BRI', min: 1 },
-  mandiri: { label: 'Mandiri', min: 1 },
-  permata: { label: 'Permata', min: 1 },
-  cimb: { label: 'CIMB Niaga', min: 1 },
+  bca: { label: 'BCA', min: 10_000, max: 20_000_000_000 },
+  bni: { label: 'BNI', min: 1, max: Infinity },
+  bri: { label: 'BRI', min: 1, max: 20_000_000_000 },
+  mandiri: { label: 'Mandiri', min: 1, max: 50_000_000_000 },
+  permata: { label: 'Permata', min: 1, max: 9_999_999_999 },
+  cimb: { label: 'CIMB Niaga', min: 1, max: 250_000_000 },
 } as const;
 export type VaBank = keyof typeof VA_BANKS;
 export const isVaBank = (value: unknown): value is VaBank => typeof value === 'string' && Object.keys(VA_BANKS).includes(value);
@@ -116,6 +119,8 @@ export interface MidtransVa {
 
 /** E-wallet yang bisa ditagih lewat Core API. DANA di Midtrans hanya lewat Snap atau BI-SNAP */
 export const EWALLETS = { gopay: 'GoPay', shopeepay: 'ShopeePay', ovo: 'OVO' } as const;
+/** Batas terbesar satu transaksi, untuk akun yang sudah terverifikasi di aplikasinya */
+export const EWALLET_MAX: Record<keyof typeof EWALLETS, number> = { gopay: 20_000_000, shopeepay: 20_000_000, ovo: 99_999_999 };
 export type Ewallet = keyof typeof EWALLETS;
 export const isEwallet = (value: unknown): value is Ewallet => typeof value === 'string' && Object.keys(EWALLETS).includes(value);
 
@@ -183,7 +188,7 @@ const request = async (
 const DEFAULT_EXPIRY_MS = 15 * 60 * 1000;
 
 // pelanggan membayar di depan kasir, jadi tidak perlu sampai 24 jam seperti bawaan Midtrans
-const VA_EXPIRY_MINUTES = 60;
+export const VA_EXPIRY_MINUTES = 60;
 
 // ditentukan OVO dan tidak bisa diatur
 const OVO_EXPIRY_MS = 65 * 1000;
@@ -263,7 +268,8 @@ export const createMidtransVa = async (
   order_id: string,
   amount: number,
   bank: VaBank,
-  callbackUrl: string | null
+  callbackUrl: string | null,
+  expiry_minutes: number = VA_EXPIRY_MINUTES
 ): Promise<MidtransVa> => {
   const { body, fail } = await charge(
     account,
@@ -271,7 +277,7 @@ export const createMidtransVa = async (
     {
       ...getVaCharge(bank),
       transaction_details: { order_id, gross_amount: amount },
-      custom_expiry: { expiry_duration: VA_EXPIRY_MINUTES, unit: 'minute' },
+      custom_expiry: { expiry_duration: expiry_minutes, unit: 'minute' },
     },
     callbackUrl
   );
@@ -282,7 +288,7 @@ export const createMidtransVa = async (
     bank,
     va_number: proof.va_number,
     biller_code: proof.biller_code ?? null,
-    expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + VA_EXPIRY_MINUTES * 60 * 1000)),
+    expires_at: parseMidtransTime(body.expiry_time, new Date(Date.now() + expiry_minutes * 60 * 1000)),
     proof,
   };
 };

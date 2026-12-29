@@ -1,96 +1,31 @@
-import { randomUUID } from 'node:crypto';
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
-import { ConflictError, NotFoundError, TooManyRequestsError } from '../../utils/app-error';
+import { ConflictError, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
-import { hitRateLimit } from '../../utils/rate-limit';
-import { assertBranchAccess, branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
-import { generateSerialNumbers } from '../naming-series/service';
-import { notifySalesOrders } from '../notifications/events';
-import type Product from '../products/model';
-import { findBulkProducts } from '../products/repository';
-import { findShop } from '../shops/service';
-import { OWNER_ROLE } from '../users/model';
+import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
+import { closeOrderPayments } from '../transactions/service';
+import { createAdminOrder, createShopOrders } from './create';
+import { resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
-import {
-  bulkCreateSalesOrders,
-  findAllSalesOrders,
-  findBuyerSuppliers,
-  findSalesOrders,
-  lockSalesOrder,
-  searchCondition,
-  updateSalesOrder,
-} from './repository';
-import type { CreateSalesOrderInput, SalesOrderListQuery } from './types';
-import { parseRejectReason, parseSalesOrder, parseStatus } from './validation';
+import type { SalesOrderAttributes, SalesOrderStatus } from './model';
+import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
+import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderListQuery } from './types';
+import { parseReason, parseStage } from './validation';
 
 const NOT_FOUND = 'Pesanan tidak ditemukan';
-const ORDERS_PER_MINUTE = 5;
-const MAX_TOTAL = 1e15; // batas aman NUMERIC(18,2)
-
-/** Harga, minimal order, dan satuan dibaca dari server; dari pembeli hanya produk dan jumlahnya */
-const readProducts = async (quantities: Map<string, number>, company_ids: string[], t: Transaction): Promise<Product[]> => {
-  const ids = [...quantities.keys()];
-  const products = await findBulkProducts(company_ids, ids, t);
-  if (products.length !== ids.length) throw new ConflictError('Ada produk yang sudah tidak dijual. Muat ulang toko lalu periksa keranjangnya.');
-
-  const short = products.filter(({ id, min_order }) => quantities.get(id)! < (min_order ?? 1));
-  if (short.length > 0) {
-    throw new ConflictError(`Jumlahnya kurang dari minimal order: ${short.map(({ name, min_order, unit }) => `${name} minimal ${min_order} ${unit}`).join(', ')}`);
-  }
-  return products;
-};
-
-const sumTotal = (products: Product[], quantities: Map<string, number>): number =>
-  Math.round(products.reduce((sum, { id, bulk_price }) => sum + Number(bulk_price) * quantities.get(id)!, 0) * 100) / 100;
-
-/** Satu keranjang menjadi satu SO per cabang */
-export const createSalesOrdersService = async (input: CreateSalesOrderInput | undefined, requester: JwtPayload) => {
-  const { shop_id, quantities, buyer } = parseSalesOrder(input);
-  const wait = hitRateLimit(`sales-order:${requester.user_id}`, ORDERS_PER_MINUTE);
-  if (wait > 0) throw new TooManyRequestsError(`Terlalu banyak pesanan. Coba lagi dalam ${wait} detik.`, wait);
-
-  return sequelize.transaction(async (t) => {
-    const { owner_id, branches } = await findShop(shop_id, t);
-    const products = await readProducts(quantities, branches.map(({ id }) => id), t);
-    const total = sumTotal(products, quantities);
-    if (total !== input?.total) throw new ConflictError('Harga baru saja berubah. Muat ulang toko lalu periksa totalnya.');
-    if (total >= MAX_TOTAL) throw new ConflictError('Total pesanan terlalu besar');
-
-    const ordered = branches.filter(({ id }) => products.some(({ company_id }) => company_id === id));
-    const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
-    const key = { type_naming_series: 'SALES_ORDER' as const, owner_id, prefix: 'SO', year: new Date().getFullYear(), company_code };
-    const numbers = await generateSerialNumbers(key, ordered.length, t);
-
-    const orders = ordered.map((branch, index) => {
-      const own = products.filter(({ company_id }) => company_id === branch.id);
-      const author = { created_by: requester.email, updated_by: requester.email };
-      return {
-        order: { id: randomUUID(), so_no: numbers[index]!, buyer_id: requester.user_id, ...buyer, total: sumTotal(own, quantities), company_id: branch.id, owner_id, ...author },
-        products: own,
-      };
-    });
-    const items = orders.flatMap(({ order, products: own }) =>
-      own.map(({ id, name, unit, bulk_price, lead_time_days }) => ({
-        sales_order_id: order.id, product_id: id, product_name: name, unit, quantity: quantities.get(id)!, price: bulk_price!, lead_time_days, owner_id,
-      }))
-    );
-    await bulkCreateSalesOrders(orders.map(({ order }) => order), items, t);
-    await notifySalesOrders(orders.map(({ order }) => order), t);
-    return (await findSalesOrders({ id: orders.map(({ order }) => order.id) }, t)).map(toBuyerOrder);
-  });
-};
 
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
-  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, ...rest } = order.toJSON();
+  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, ...rest } = order.toJSON();
   return rest;
 };
 
+export const createSalesOrdersService = async (input: CreateSalesOrderInput | undefined, requester: JwtPayload) =>
+  (await findSalesOrders({ id: await createShopOrders(input, requester) })).map(toBuyerOrder);
+
 export const getBuyerOrdersService = async (requester: JwtPayload, { status }: SalesOrderListQuery, page: number, limit: number) => {
-  const state = parseStatus(status);
-  const { rows, count } = await findAllSalesOrders({ buyer_id: requester.user_id, ...(state && { status: state }) }, page, limit);
+  const { rows, count } = await findAllSalesOrders({ buyer_id: requester.user_id }, parseStage(status), page, limit);
   return { rows: rows.map(toBuyerOrder), count };
 };
 
@@ -103,16 +38,15 @@ export const getBuyerOrderService = async (id: string, requester: JwtPayload) =>
 export const getBuyerSuppliersService = (requester: JwtPayload) => findBuyerSuppliers(requester.user_id);
 
 export const getSalesOrdersService = async (requester: JwtPayload, { status, company_id, search }: SalesOrderListQuery, page: number, limit: number) => {
-  const state = parseStatus(status);
+  const stage = parseStage(status);
   return sequelize.transaction(async (t) => {
     const conditions: WhereOptions[] = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
-    if (state) conditions.push({ status: state });
     if (search?.trim()) conditions.push(searchCondition(search.trim()));
-    return findAllSalesOrders({ [Op.and]: conditions }, page, limit, t);
+    return findAllSalesOrders({ [Op.and]: conditions }, stage, page, limit, t);
   });
 };
 
-const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
+export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
   const owner_id = await resolveOwnerId(requester, t);
   const [order] = await findSalesOrders({ id: assertUuid(id, 'id', 'Pesanan'), owner_id }, t);
   if (!order) throw new NotFoundError(NOT_FOUND);
@@ -122,20 +56,62 @@ const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): 
 
 export const getSalesOrderService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readOwnOrder(id, requester, t));
 
-type Answer = { status: 'confirmed'; confirmed_at: Date } | { status: 'rejected'; rejected_at: Date; reject_reason: string };
+const STATUS_LABELS: Record<SalesOrderStatus, string> = {
+  waiting: 'belum diterima',
+  confirmed: 'sudah diterima dan menunggu pembayaran',
+  paid: 'sudah lunas',
+  sent: 'sudah dikirim',
+  rejected: 'sudah ditolak',
+  cancelled: 'sudah dibatalkan',
+};
 
-/** Hanya SO yang masih menunggu, supaya dua karyawan tidak menjawabnya berbeda */
-const answerOrder = (id: string, answer: Answer, requester: JwtPayload) =>
+/** Hanya dari status sebelumnya, supaya dua karyawan tidak menjawabnya berbeda */
+const moveOrder = (id: string, from: SalesOrderStatus, change: Partial<SalesOrderAttributes>, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
     await readOwnOrder(id, requester, t);
-    const order = (await lockSalesOrder(id, t))!;
-    if (order.status !== 'waiting') throw new ConflictError(`Pesanan ini sudah ${order.status === 'confirmed' ? 'diterima' : 'ditolak'}`);
-    await updateSalesOrder(id, { ...answer, updated_by: requester.email }, t);
-    return readOwnOrder(id, requester, t);
+    const { status } = (await lockSalesOrder(id, t))!;
+    if (status !== from) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}`);
+    await updateSalesOrder(id, { ...change, updated_by: requester.email }, t);
   });
 
-export const confirmSalesOrderService = (id: string, requester: JwtPayload) =>
-  answerOrder(id, { status: 'confirmed', confirmed_at: new Date() }, requester);
+/** Tanpa akun dan langsung ditagih; invoice berisi link bayarnya dikirim ke WhatsApp customer */
+export const createAdminSalesOrderService = async (input: CreateAdminSalesOrderInput | undefined, requester: JwtPayload) => {
+  const id = await createAdminOrder(input, requester);
+  await sendOrderInvoice(id);
+  return getSalesOrderService(id, requester);
+};
 
-export const rejectSalesOrderService = async (id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) =>
-  answerOrder(id, { status: 'rejected', rejected_at: new Date(), reject_reason: parseRejectReason(input?.reason) }, requester);
+export const confirmSalesOrderService = async (id: string, requester: JwtPayload) => {
+  await moveOrder(id, 'waiting', { status: 'confirmed', confirmed_at: new Date() }, requester);
+  await sendOrderInvoice(id);
+  return getSalesOrderService(id, requester);
+};
+
+type ReasonInput = { reason?: unknown } | undefined;
+
+export const rejectSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
+  await moveOrder(id, 'waiting', { status: 'rejected', rejected_at: new Date(), reject_reason: parseReason(input?.reason) }, requester);
+  return getSalesOrderService(id, requester);
+};
+
+export const markSalesOrderSentService = async (id: string, requester: JwtPayload) => {
+  await moveOrder(id, 'paid', { status: 'sent', sent_at: new Date() }, requester);
+  return getSalesOrderService(id, requester);
+};
+
+/** Yang sudah lunas dibatalkan lewat refund di Riwayat Transaksi, supaya uangnya ikut tercatat kembali */
+export const cancelSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
+  const reject_reason = parseReason(input?.reason);
+  const { status } = await getSalesOrderService(id, requester);
+  // ditutup lebih dulu, supaya nomor VA yang masih berlaku tidak dibayar sesudah dibatalkan
+  if (status === 'confirmed') await closeOrderPayments(id, 'Sales Order dibatalkan', requester.email);
+  await moveOrder(id, 'confirmed', { status: 'cancelled', cancelled_at: new Date(), reject_reason }, requester);
+  return getSalesOrderService(id, requester);
+};
+
+export const resendInvoiceService = async (id: string, requester: JwtPayload) => {
+  const { status } = await getSalesOrderService(id, requester);
+  if (!['confirmed', 'paid', 'sent'].includes(status)) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}, jadi tidak punya invoice`);
+  await resendOrderInvoice(id);
+  return getSalesOrderService(id, requester);
+};

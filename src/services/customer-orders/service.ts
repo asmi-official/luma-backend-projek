@@ -5,11 +5,10 @@ import { hitRateLimit } from '../../utils/rate-limit';
 import { findCompanyById } from '../company/repository';
 import { findMenuBranch } from '../customer-menu/service';
 import { CASH_VALUE_PARAM } from '../payment-methods/service';
-import type { PaymentProof } from '../transactions/model';
-import type { OnlinePayment, PaymentReply } from '../transactions/payment';
+import { toPublicPayment, withInstructions, type OnlinePayment } from '../transactions/payment';
 import { findTransactionById } from '../transactions/repository';
 import { createOnlineSale, prepareSale, requirePaymentAccount } from '../transactions/sale';
-import { parseItems, parsePayment, parsePhone } from '../transactions/validation';
+import { maskPhone, parseItems, parsePayment, parsePhone } from '../transactions/validation';
 import type TransactionItem from '../transaction-items/model';
 import type { CreateCustomerOrderInput } from './types';
 
@@ -41,16 +40,6 @@ const parseOnlinePayment = (input: CreateCustomerOrderInput, customer_phone: str
   return payment;
 };
 
-// link pesanan bisa dibuka lagi kapan saja, jadi cara membayarnya ikut disimpan sampai lunas atau kedaluwarsa
-const withInstructions = (proof: PaymentProof, { qris, va, ewallet }: PaymentReply): PaymentProof => ({
-  ...proof,
-  request: {
-    qr_url: qris?.qr_url ?? ewallet?.qr_url ?? null,
-    pay_url: ewallet?.pay_url ?? null,
-    expires_at: (qris ?? va ?? ewallet)!.expires_at.toISOString(),
-  },
-});
-
 /** Pesanan pelanggan dari menu QR; disimpan sebagai transaksi pending sampai Midtrans menerima uangnya */
 export const createCustomerOrderService = async (input: CreateCustomerOrderInput = {}) => {
   const customer_name = parseName(input.customer_name);
@@ -70,9 +59,6 @@ export const createCustomerOrderService = async (input: CreateCustomerOrderInput
   return getCustomerOrderService(id);
 };
 
-/** "0812****7890": link pesanan bisa diteruskan ke orang lain, jadi nomornya tidak ditulis utuh */
-const maskPhone = (phone: string): string => `${phone.slice(0, 4)}****${phone.slice(-4)}`;
-
 type OrderRelations = { items: TransactionItem[]; payment_method: { value_param: string } | null };
 
 /**
@@ -81,11 +67,11 @@ type OrderRelations = { items: TransactionItem[]; payment_method: { value_param:
  */
 export const getCustomerOrderService = async (id: string) => {
   const order = isUuid(id) ? await findTransactionById(id) : null;
-  if (!order?.customer_phone) throw new NotFoundError('Pesanan tidak ditemukan');
+  // tagihan Sales Order dibuka di /sales-invoices
+  if (!order?.customer_phone || order.sales_order_id) throw new NotFoundError('Pesanan tidak ditemukan');
 
   const { items, payment_method } = order as unknown as OrderRelations;
   const branch = await findCompanyById(order.company_id);
-  const { bank, va_number, biller_code, issuer, request } = order.payment_proof ?? {};
   return {
     id: order.id,
     invoice_no: order.transaction_no,
@@ -101,15 +87,6 @@ export const getCustomerOrderService = async (id: string) => {
     tax_rate: Number(order.tax_rate),
     tax: Number(order.tax),
     total: Number(order.total),
-    payment: {
-      method: payment_method?.value_param ?? null,
-      issuer: issuer ?? null,
-      bank: bank ?? null,
-      va_number: va_number ?? null,
-      biller_code: biller_code ?? null,
-      qr_url: request?.qr_url ?? null,
-      pay_url: request?.pay_url ?? null,
-      expires_at: request?.expires_at ?? null,
-    },
+    payment: toPublicPayment(payment_method?.value_param ?? null, order.payment_proof),
   };
 };

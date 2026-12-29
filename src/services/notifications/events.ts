@@ -101,6 +101,37 @@ export const notifySalesOrders = async (
   );
 };
 
+type OrderEvent = { id: string; so_no: string; buyer_name: string; total: string | number; company_id: string; owner_id: string };
+
+const notifyOrder = (
+  { id, company_id, owner_id }: OrderEvent,
+  notification: Pick<NotificationCreationAttributes, 'type' | 'title' | 'message'>,
+  t: Transaction
+) => createNotifications([{ ...notification, menu: 'Sales Order', reference_id: id, company_id, owner_id }], t);
+
+export const notifySalesOrderPaid = async (order: OrderEvent, t: Transaction): Promise<void> => {
+  const message = `${order.buyer_name} melunasi ${order.so_no} senilai Rp${Number(order.total).toLocaleString('id-ID')}. Pesanannya bisa mulai dikerjakan.`;
+  await notifyOrder(order, { type: 'SALES_ORDER_PAID', title: 'Sales Order lunas', message }, t);
+};
+
+export const notifyTransferProof = async (order: OrderEvent, t: Transaction): Promise<void> => {
+  const message = `${order.buyer_name} mengirim bukti transfer untuk ${order.so_no}. Cocokkan dengan uang yang masuk ke rekening.`;
+  await notifyOrder(order, { type: 'SALES_ORDER_TRANSFER', title: 'Cek bukti transfer', message }, t);
+};
+
+/** Customer membayar SO yang sudah lunas, jadi uangnya perlu dikembalikan */
+export const notifyDoublePayment = async (
+  { id, total, company_id, owner_id }: Omit<SoldTransaction, 'transaction_no'>,
+  so_no: string,
+  t: Transaction
+): Promise<void> => {
+  const message = `Rp${Number(total).toLocaleString('id-ID')} masuk lagi untuk ${so_no} yang sudah lunas. Kembalikan uangnya lalu refund transaksinya.`;
+  await createNotifications(
+    [{ type: 'SALES_ORDER_DOUBLE_PAID', title: 'Pembayaran ganda', message, menu: 'Riwayat Transaksi', reference_id: id, company_id, owner_id }],
+    t
+  );
+};
+
 /** Uang di laci tidak cocok saat kasir ditutup. `difference` negatif = kurang */
 export const notifyShiftDifference = async (
   shift: { id: string; note: string | null; company_id: string; owner_id: string; cashier?: { full_name: string } | null },

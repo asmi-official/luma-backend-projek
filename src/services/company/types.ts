@@ -46,6 +46,9 @@ export interface CreateCabangInput {
   close_time: string;         // Jam Operasional (Tutup)
   tax_rate?: string | number; // Pajak di Kasir dalam persen, default 0
   business_type_id?: string;  // Jenis usaha (flex_params BUSINESS_TYPE), default Layanan & Penjualan
+  bank_name?: string;         // Rekening untuk transfer Sales Order; ketiganya atau tidak sama sekali
+  bank_account_no?: string;
+  bank_account_name?: string;
   manager?: CabangManagerInput | null;
 }
 
@@ -69,5 +72,8 @@ export interface UpdateCabangInput {
   close_time?: string;
   tax_rate?: string | number;
   business_type_id?: string;
+  bank_name?: string;         // Rekening untuk transfer Sales Order; ketiganya atau tidak sama sekali
+  bank_account_no?: string;
+  bank_account_name?: string;
   manager?: UpdateCabangManagerInput | null;
 }

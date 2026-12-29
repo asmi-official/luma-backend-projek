@@ -21,6 +21,9 @@ export const parsePhone = (value: unknown, field: string, label: string): string
   return phone;
 };
 
+/** "0812****7890": link pesanan bisa diteruskan ke orang lain, jadi nomornya tidak ditulis utuh */
+export const maskPhone = (phone: string): string => `${phone.slice(0, 4)}****${phone.slice(-4)}`;
+
 // batas aman NUMERIC(14,2)
 const MAX_CASH = 999_999_999_999;
 const MAX_REASON = 200;

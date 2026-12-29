@@ -14,6 +14,8 @@ import {
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
+import { sendOrderInvoice } from '../sales-orders/delivery';
+import { cancelRefundedOrder, settleSalesOrder } from '../sales-orders/settlement';
 import { sendCashierReceipt, sendPaidInvoice } from '../whatsapp/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
@@ -21,6 +23,7 @@ import {
   createTransaction,
   findAllTransactions,
   findCustomerOrders,
+  findPendingOrderPayments,
   findPendingTransaction,
   findPendingTransactions,
   findTransactionById,
@@ -92,6 +95,12 @@ const recordPayment = (id: string, payment: MidtransPayment, updated_by: string)
       await updateTransaction(id, { status: 'cancelled', status_note: transaction.status_note ?? EXPIRED_NOTE, payment_proof: payment.proof, updated_by }, t);
       return null;
     }
+    if (transaction.sales_order_id) {
+      // pesanan partai dibuat dulu sesudah lunas, jadi stok produknya tidak dipotong
+      const status_note = await settleSalesOrder(transaction, payment.paid_at, updated_by, t);
+      await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, status_note, updated_by }, t);
+      return transaction;
+    }
     if (transaction.is_test) {
       await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
       return transaction;
@@ -120,7 +129,8 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
   if (payment.status === 'pending') return;
   const paid = await recordPayment(id, payment, updated_by);
   // sesudah commit, supaya kunci stok tidak menunggu WhatsApp
-  if (paid) await sendPaidInvoice(paid);
+  if (!paid) return;
+  await (paid.sales_order_id ? sendOrderInvoice(paid.sales_order_id) : sendPaidInvoice(paid));
 };
 
 /** Mode asal transaksinya, karena owner bisa mengganti mode selagi pembayarannya masih ditunggu */
@@ -167,8 +177,9 @@ export const refundTransactionService = async (id: string, input: { reason?: unk
       { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, updated_by: requester.email },
       t
     );
-    // pembayaran tes tidak pernah memotong stok
-    if (!transaction.is_test) await returnProductStock(id, requester.email, t);
+    if (transaction.sales_order_id) await cancelRefundedOrder(transaction.sales_order_id, reason, requester.email, t);
+    // pembayaran tes dan Sales Order tidak pernah memotong stok
+    else if (!transaction.is_test) await returnProductStock(id, requester.email, t);
     const refunded = (await findTransactionById(id, t))!;
     if (!transaction.is_test) await notifyRefund(refunded, reason, t);
     return refunded;
@@ -196,7 +207,7 @@ export const setOrderDeliveredService = async (id: string, input: { delivered?: 
   return sequelize.transaction(async (t) => {
     await readOwnTransaction(id, requester, t);
     const transaction = (await lockTransaction(id, t))!;
-    if (!transaction.customer_phone) throw new NotFoundError('Pesanan tidak ditemukan');
+    if (!transaction.customer_phone || transaction.sales_order_id) throw new NotFoundError('Pesanan tidak ditemukan');
     if (transaction.status !== 'paid') throw new ConflictError('Hanya pesanan lunas yang bisa ditandai');
     // dua karyawan bisa menekannya bersamaan; jam yang pertama yang dipakai
     if (delivered !== (transaction.delivered_at !== null)) {
@@ -206,21 +217,31 @@ export const setOrderDeliveredService = async (id: string, input: { delivered?: 
   });
 };
 
-/** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR, nomor VA, atau tagihannya lebih dulu */
+type PendingPayment = Pick<SalesTransaction, 'id' | 'transaction_no' | 'owner_id' | 'is_test'>;
+
+/** Mencocokkan satu pembayaran dengan Midtrans; `cancel_note` menutup QR, nomor VA, atau tagihannya lebih dulu */
+const checkPending = async (transaction: PendingPayment, updated_by: string, cancel_note?: string): Promise<void> => {
+  const { id, transaction_no } = transaction;
+  const account = await getAccount(transaction);
+  if (cancel_note) {
+    // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
+    await markPendingTransaction(id, cancel_note);
+    await expireMidtransPayment(account, transaction_no);
+  }
+  // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
+  await applyPayment(id, await getMidtransPayment(account, transaction_no), updated_by);
+};
+
 export const checkPaymentService = async (id: string, requester: Requester, { cancel = false } = {}) => {
   const transaction = await findOwnTransaction(id, requester);
   if (transaction.status !== 'pending') return transaction;
-
-  const account = await getAccount(transaction);
-  if (cancel) {
-    // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
-    await markPendingTransaction(id, CANCELLED_NOTE);
-    await expireMidtransPayment(account, transaction.transaction_no);
-  }
-  // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
-  const payment = await getMidtransPayment(account, transaction.transaction_no);
-  await applyPayment(id, payment, requester.email);
+  await checkPending(transaction, requester.email, cancel ? CANCELLED_NOTE : undefined);
   return findOwnTransaction(id, requester);
+};
+
+/** Menutup semua pembayaran Sales Order yang masih terbuka. Yang ternyata sudah dibayar tetap menjadi lunas */
+export const closeOrderPayments = async (sales_order_id: string, note: string, updated_by: string): Promise<void> => {
+  for (const transaction of await findPendingOrderPayments(sales_order_id)) await checkPending(transaction, updated_by, note);
 };
 
 /**
