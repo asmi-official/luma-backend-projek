@@ -3,10 +3,11 @@ import { isUuid } from '../../utils/quantity';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { findCompanyById } from '../company/repository';
 import { findSalesOrders } from '../sales-orders/repository';
-import type { OrderWithItems } from './lock';
+import { assertStatus, type OrderWithItems } from './lock';
 import type DeliveryOrder from './model';
 import { parsePhoto, saveCustomerReceipt } from './receipt';
 import { findDeliveryOrder } from './repository';
+import { buildDeliveryNote } from './whatsapp';
 
 const UPLOADS_PER_MINUTE = 5;
 
@@ -40,6 +41,14 @@ export const getPublicDeliveryNoteService = async (id: string) => {
       return item ? [{ id: item_id, product_name, unit, quantity: item.quantity }] : [];
     }),
   };
+};
+
+/** Dokumen yang sama dengan yang dikirim ke WhatsApp customer, supaya bisa diunduh lagi kalau hilang */
+export const getPublicDeliveryNoteFileService = async (id: string) => {
+  const delivery = await readDelivery(id);
+  assertStatus(delivery, 'shipping', 'checking', 'received');
+  const [order] = await findSalesOrders({ id: delivery.sales_order_id });
+  return buildDeliveryNote(order as OrderWithItems, delivery);
 };
 
 export const sendCustomerReceiptService = async (id: string, file: Express.Multer.File | undefined) => {

@@ -4,9 +4,11 @@ import { ConflictError, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
+import { signerName } from '../delivery-orders/lock';
+import type SalesOrderItem from '../sales-order-items/model';
 import { closeOrderPayments } from '../transactions/service';
 import { createAdminOrder, createShopOrders } from './create';
-import { resendOrderInvoice, sendOrderInvoice } from './delivery';
+import { buildInvoice, resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
 import type { SalesOrderAttributes, SalesOrderStatus } from './model';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
@@ -19,7 +21,7 @@ const NOT_FOUND = 'Pesanan tidak ditemukan';
 
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
-  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, ...rest } = order.toJSON();
+  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, ...rest } = order.toJSON();
   return { ...rest, deliveries: toCustomerDeliveries(order.deliveries) };
 };
 
@@ -70,12 +72,12 @@ const STATUS_LABELS: Record<SalesOrderStatus, string> = {
 };
 
 /** Hanya dari status sebelumnya, supaya dua karyawan tidak menjawabnya berbeda */
-const moveOrder = (id: string, from: SalesOrderStatus, change: Partial<SalesOrderAttributes>, requester: JwtPayload) =>
+const moveOrder = (id: string, from: SalesOrderStatus, change: (t: Transaction) => Partial<SalesOrderAttributes> | Promise<Partial<SalesOrderAttributes>>, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
     await readOwnOrder(id, requester, t);
     const { status } = (await lockSalesOrder(id, t))!;
     if (status !== from) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}`);
-    await updateSalesOrder(id, { ...change, updated_by: requester.email }, t);
+    await updateSalesOrder(id, { ...(await change(t)), updated_by: requester.email }, t);
   });
 
 /** Tanpa akun dan langsung ditagih; invoice berisi link bayarnya dikirim ke WhatsApp customer */
@@ -86,7 +88,7 @@ export const createAdminSalesOrderService = async (input: CreateAdminSalesOrderI
 };
 
 export const confirmSalesOrderService = async (id: string, requester: JwtPayload) => {
-  await moveOrder(id, 'waiting', { status: 'confirmed', confirmed_at: new Date() }, requester);
+  await moveOrder(id, 'waiting', async (t) => ({ status: 'confirmed', confirmed_at: new Date(), confirmed_by: await signerName(requester, t) }), requester);
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);
 };
@@ -94,7 +96,8 @@ export const confirmSalesOrderService = async (id: string, requester: JwtPayload
 type ReasonInput = { reason?: unknown } | undefined;
 
 export const rejectSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
-  await moveOrder(id, 'waiting', { status: 'rejected', rejected_at: new Date(), reject_reason: parseReason(input?.reason) }, requester);
+  const reject_reason = parseReason(input?.reason);
+  await moveOrder(id, 'waiting', () => ({ status: 'rejected', rejected_at: new Date(), reject_reason }), requester);
   return getSalesOrderService(id, requester);
 };
 
@@ -104,13 +107,23 @@ export const cancelSalesOrderService = async (id: string, input: ReasonInput, re
   const { status } = await getSalesOrderService(id, requester);
   // ditutup lebih dulu, supaya nomor VA yang masih berlaku tidak dibayar sesudah dibatalkan
   if (status === 'confirmed') await closeOrderPayments(id, 'Sales Order dibatalkan', requester.email);
-  await moveOrder(id, 'confirmed', { status: 'cancelled', cancelled_at: new Date(), reject_reason }, requester);
+  await moveOrder(id, 'confirmed', () => ({ status: 'cancelled', cancelled_at: new Date(), reject_reason }), requester);
   return getSalesOrderService(id, requester);
 };
 
-export const resendInvoiceService = async (id: string, requester: JwtPayload) => {
-  const { status } = await getSalesOrderService(id, requester);
+/** Yang ditolak atau batal tidak punya invoice lagi, supaya tidak ada yang membayar atau memakainya */
+export const assertHasInvoice = ({ status }: Pick<SalesOrder, 'status'>): void => {
   if (!['confirmed', 'paid', 'sent'].includes(status)) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}, jadi tidak punya invoice`);
+};
+
+export const getInvoiceFileService = async (id: string, requester: JwtPayload) => {
+  const order = await sequelize.transaction((t) => readOwnOrder(id, requester, t));
+  assertHasInvoice(order);
+  return buildInvoice(order as SalesOrder & { items: SalesOrderItem[] });
+};
+
+export const resendInvoiceService = async (id: string, requester: JwtPayload) => {
+  assertHasInvoice(await getSalesOrderService(id, requester));
   await resendOrderInvoice(id);
   return getSalesOrderService(id, requester);
 };

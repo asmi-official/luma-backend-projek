@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { findBulkSellers } from '../company/business-type';
+import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { notifySalesOrders } from '../notifications/events';
 import type Product from '../products/model';
@@ -93,7 +94,7 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
     const products = await readProducts(quantities, [branch.id], t);
     assertSameTotal(products, quantities, input?.total);
     const author = { created_by: requester.email, updated_by: requester.email };
-    const base = { ...buyer, ...author, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date() };
+    const base = { ...buyer, ...author, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], products, quantities, t);
     return order!.id;
   });
