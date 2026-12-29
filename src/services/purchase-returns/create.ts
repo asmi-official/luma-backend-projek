@@ -4,7 +4,7 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
-import { formatQuantity } from '../../utils/quantity';
+import { formatQuantity, roundQuantity } from '../../utils/quantity';
 import { resolveCompanyCode } from '../access/service';
 import Company from '../company/model';
 import { signerName } from '../delivery-orders/lock';
@@ -31,7 +31,7 @@ const pickReturnedItems = async (order: PurchaseOrder, amounts: Map<string, numb
   return [...amounts].map(([id, quantity]) => {
     const item = order.items.find((row) => row.id === id);
     if (!item) throw invalid('items', 'Ada barang yang tidak ada di PO ini');
-    const rest = (available.get(id) ?? 0) + (own.get(id) ?? 0);
+    const rest = roundQuantity((available.get(id) ?? 0) + (own.get(id) ?? 0));
     if (quantity > rest) throw new ConflictError(`${item.name} dari PO ini tinggal ${formatQuantity(rest)} ${item.unit} yang bisa dikembalikan`);
     return { item, quantity };
   });
@@ -90,11 +90,27 @@ export const createPurchaseReturnService = async (input: CreatePurchaseReturnInp
   return getPurchaseReturnService(id, requester);
 };
 
+const lockProposal = async (id: string, requester: JwtPayload, t: Transaction) => {
+  const { order, current } = await lockReturn(id, requester, t, 'proposed', 'revising');
+  return { order, current, own: new Map(current.items.map(({ purchase_order_item_id, quantity }) => [purchase_order_item_id!, quantity])) };
+};
+
+/** Semua barang PO untuk form Ubah Jumlah: isinya sekarang (`quantity`) dan paling banyaknya (`rest`) */
+export const getRevisableGoodsService = (id: string, requester: JwtPayload) =>
+  sequelize.transaction(async (t) => {
+    const { order, own } = await lockProposal(id, requester, t);
+    const available = await findReturnableAmounts([order.id], t);
+    return order.items.flatMap(({ id: item_id, name, unit, price }) => {
+      const quantity = own.get(item_id) ?? 0;
+      const rest = roundQuantity((available.get(item_id) ?? 0) + quantity);
+      return rest > 0 ? [{ item_id, name, unit, price: Number(price), rest, quantity }] : [];
+    });
+  });
+
 export const revisePurchaseReturnService = async (id: string, input: ReviseReturnInput = {}, requester: JwtPayload) => {
   const amounts = parseItemAmounts(input.items, 'dikembalikan');
   await sequelize.transaction(async (t) => {
-    const { order, current } = await lockReturn(id, requester, t, 'proposed', 'revising');
-    const own = new Map(current.items.map(({ purchase_order_item_id, quantity }) => [purchase_order_item_id!, quantity]));
+    const { order, current, own } = await lockProposal(id, requester, t);
     const returned = await pickReturnedItems(order, amounts, own, t);
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
     await updateReturnOrder(

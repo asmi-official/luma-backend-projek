@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
-import { createReturnOrderService, reviseReturnOrderService } from './create';
+import { createReturnOrderService, getRevisableGoodsService, reviseReturnOrderService } from './create';
 import { cancelReturnOrderService, refundReturnService, sendReplacementService } from './finish';
 import { readOwnReturn } from './lock';
 import { getReturnFile, recordApproval, resendDocument } from './seller-approval';
@@ -112,6 +112,14 @@ export const getReturnOrderFile = async (req: Request, res: Response): Promise<v
   try {
     const { name, content } = await getReturnFile(readOwnReturn, idOf(req), req.user!);
     res.type('application/pdf').attachment(name).send(content);
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getReturnOrderGoods = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getRevisableGoodsService(idOf(req), req.user!), 'Berhasil mengambil barang');
   } catch (err) {
     handleError(err, res);
   }

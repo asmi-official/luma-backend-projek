@@ -3,7 +3,7 @@ import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../
 import { handleError } from '../../utils/app-error';
 import { getReturnFile, recordApproval, resendDocument } from '../return-orders/seller-approval';
 import type { ReturnOrderListQuery } from '../return-orders/types';
-import { createPurchaseReturnService, revisePurchaseReturnService } from './create';
+import { createPurchaseReturnService, getRevisableGoodsService, revisePurchaseReturnService } from './create';
 import { cancelPurchaseReturnService, receiveRefundService, receiveReplacementService } from './finish';
 import { readOwnReturn } from './lock';
 import { getPurchaseReturnService, getPurchaseReturnsService, getReturnableOrdersService } from './service';
@@ -100,6 +100,14 @@ export const getPurchaseReturnFile = async (req: Request, res: Response): Promis
   try {
     const { name, content } = await getReturnFile(readOwnReturn, idOf(req), req.user!);
     res.type('application/pdf').attachment(name).send(content);
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getPurchaseReturnGoods = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getRevisableGoodsService(idOf(req), req.user!), 'Berhasil mengambil barang');
   } catch (err) {
     handleError(err, res);
   }

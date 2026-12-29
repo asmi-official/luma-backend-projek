@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type { ReturnType } from '../return-orders/model';
 import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 
 // PAYMENT_SUCCESS     → pembayaran lewat Midtrans (QRIS, VA, e-wallet) masuk; Tunai tidak dikirim
@@ -45,8 +46,8 @@ export type NotificationType =
   | 'RETURN_CHANGE_REQUESTED'
   | 'SALES_ORDER_DOUBLE_PAID';
 
-/** Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */
-export type NotificationDetails = CopyProgress | CopyReport | { feedback_id: string };
+/** RETURN_*: tab menu Return yang memuatnya. Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */
+export type NotificationDetails = CopyProgress | CopyReport | { feedback_id: string } | { return_type: ReturnType };
 
 export interface NotificationAttributes {
   id: string;

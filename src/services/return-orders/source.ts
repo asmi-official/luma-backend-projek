@@ -102,6 +102,15 @@ const readUnsentRest = async ({ order, status, deliveries }: LockedOrder, own: M
 
 type Source = { locked: LockedOrder; delivery: DeliveryOrder | null };
 
+/** Semua barang dari sumbernya untuk form Ubah Jumlah: isinya sekarang (`quantity`) dan paling banyaknya (`rest`) */
+export const readSourceGoods = async ({ locked, delivery }: Source, own: Map<string, number>, t: Transaction) => {
+  const restOf = delivery ? await readDamagedRest(delivery, own, t) : await readUnsentRest(locked, own, t);
+  return locked.order.items.flatMap(({ id, product_name, unit, price }) => {
+    const rest = restOf(id);
+    return rest === null || rest <= 0 ? [] : [{ item_id: id, name: product_name, unit, price: Number(price), rest, quantity: own.get(id) ?? 0 }];
+  });
+};
+
 /** Barang yang dikembalikan, sesudah dipastikan tidak melebihi sisanya. `rest` = barang SO yang tetap dikirim */
 export const pickReturnedItems = async ({ locked, delivery }: Source, quantities: Map<string, number>, own: Map<string, number>, t: Transaction): Promise<{ returned: ReturnedItem[]; rest: ReturnedItem[] }> => {
   const { order, status } = locked;

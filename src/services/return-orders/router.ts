@@ -12,6 +12,7 @@ import {
   refundReturn,
   sendReplacement,
   getReturnOrderFile,
+  getReturnOrderGoods,
   recordReturnOrderApproval,
   reviseReturnOrder,
   sendReturnOrderDocument,
@@ -28,6 +29,7 @@ router.get('/orders', getUnsentOrders);
 router.get('/:id', getReturnOrder);
 router.post('/:id/replacement', sendReplacement);
 router.post('/:id/refund', singleEvidence(transferProofUpload, 'proof', 'Ukuran file maksimal 5 MB'), refundReturn);
+router.get('/:id/goods', getReturnOrderGoods);
 router.put('/:id', reviseReturnOrder);
 router.post('/:id/approval', singleEvidence(transferProofUpload, 'proof', 'Ukuran file maksimal 5 MB'), recordReturnOrderApproval);
 router.post('/:id/send', sendReturnOrderDocument);

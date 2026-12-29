@@ -681,6 +681,7 @@ Status: `proposed` (menunggu persetujuan customer) → `open` (resmi, terkunci) 
 | GET | `/orders` | Bearer | SO lunas yang barangnya belum semua dikirim (`items[].rest`). `company_id`, `search`, `order_id` |
 | POST | `/` | Bearer | Buat usulan (multipart): `kind`, `items` (teks JSON `[{ item_id, quantity }]`), `reason`. `damaged`: `delivery_order_id`, foto di field `photo` (maks 10MB), `resolution` `replacement`/`refund`, dan `refund_amount` (kosong = seharga barangnya). `unfulfilled`: `sales_order_id`, selalu uang kembali seharga barangnya |
 | GET | `/:id` | Bearer | Detail return, riwayat usulannya (`history`), dan DO penggantinya (`replacements`) |
+| GET | `/:id/goods` | Bearer | Barang untuk form ubah jumlah selama belum resmi, dengan paling banyaknya (`rest`) |
 | PUT | `/:id` | Bearer | Usulkan jumlah baru `{ items, refund_amount }` selama belum resmi; harus disetujui lagi |
 | POST | `/:id/approval` | Bearer | Catat persetujuan customer di luar link (multipart): `name`, `account` (rekening, kalau uang kembali), dan buktinya di field `proof` (wajib) |
 | POST | `/:id/send` | Bearer | Kirim ulang dokumen dan link-nya ke WhatsApp |
@@ -775,11 +776,11 @@ Ongkir yang ditanggung penjual (`shipping_paid_by` = `company`) dicatat ke Penge
 
 ### Cek Keaslian Dokumen — `/api/document-checks`
 
-Tanpa login, dibuka dari QR di invoice dan surat jalan (`/cek/:kind/:code` di frontend).
+Tanpa login, dibuka dari QR di invoice, surat jalan, dan return (`/cek/:kind/:code` di frontend).
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`; `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
+| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `rt`; `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
 
 Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolom `check_code`, fungsi `check...` di modulnya, lalu satu baris di `document-checks/service.ts`.
 

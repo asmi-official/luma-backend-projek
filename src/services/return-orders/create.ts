@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
@@ -10,7 +11,7 @@ import { proposalFields } from './agreement';
 import { lockReturn, saveReturnFile } from './lock';
 import { createReturnOrder, replaceReturnItems, updateReturnOrder } from './repository';
 import { getReturnOrderService } from './service';
-import { lockSource, pickReturnedItems, type ReturnedItem } from './source';
+import { lockSource, pickReturnedItems, readSourceGoods, type ReturnedItem } from './source';
 import type { CreateReturnOrderInput, ReviseReturnInput } from './types';
 import { parseProposal, parseRefundAmount, parseReturnedQuantities } from './validation';
 import { sendReturnDocument } from './whatsapp';
@@ -62,14 +63,25 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput = {
   return getReturnOrderService(id, requester);
 };
 
+const lockProposal = async (id: string, requester: JwtPayload, t: Transaction) => {
+  const { locked, current } = await lockReturn(id, requester, t, 'proposed', 'revising');
+  const delivery = locked.deliveries.find((row) => row.id === current.delivery_order_id) ?? null;
+  const own = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
+  return { source: { locked, delivery }, current, own };
+};
+
+export const getRevisableGoodsService = (id: string, requester: JwtPayload) =>
+  sequelize.transaction(async (t) => {
+    const { source, own } = await lockProposal(id, requester, t);
+    return readSourceGoods(source, own, t);
+  });
+
 /** Jumlahnya masih boleh berubah selama belum disetujui; setiap perubahan harus disetujui lagi */
 export const reviseReturnOrderService = async (id: string, input: ReviseReturnInput = {}, requester: JwtPayload) => {
   const quantities = parseReturnedQuantities(input.items);
   await sequelize.transaction(async (t) => {
-    const { locked, current } = await lockReturn(id, requester, t, 'proposed', 'revising');
-    const delivery = locked.deliveries.find((row) => row.id === current.delivery_order_id) ?? null;
-    const own = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
-    const { returned, rest } = await pickReturnedItems({ locked, delivery }, quantities, own, t);
+    const { source, current, own } = await lockProposal(id, requester, t);
+    const { returned, rest } = await pickReturnedItems(source, quantities, own, t);
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
     await updateReturnOrder(
       id,

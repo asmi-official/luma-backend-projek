@@ -1502,6 +1502,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await publik(id, '/approve', { name: 'Rina', account: 'BCA 99887766 a.n. Rina', version: 1 })).status, 409);
     assert.ok((await owner('GET', '/notifications')).body.data.some((row: any) => row.type === 'RETURN_CHANGE_REQUESTED' && row.reference_id === id && row.menu === 'Return'));
     assert.equal((await owner('POST', `/return-orders/${id}/send`)).status, 409);
+    assert.deepEqual((await owner('GET', `/return-orders/${id}/goods`)).body.data.map((row: any) => [row.name, row.quantity, row.rest]).sort(), [['Oud', 0, 10], ['Rose', 40, 40]]);
     const baru = (await owner('PUT', `/return-orders/${id}`, { items: [{ item_id: so.item(rose), quantity: 30 }] })).body.data;
     assert.deepEqual([baru.status, baru.refund_amount, baru.history.map((row: any) => row.type)], ['proposed', '750000.00', ['proposed', 'change_requested', 'proposed']]);
 

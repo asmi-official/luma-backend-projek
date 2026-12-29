@@ -1,6 +1,7 @@
 import { Transaction } from 'sequelize';
 import logger from '../../config/logger';
 import { LOW_STOCK_LIMIT } from '../products/model';
+import type ReturnOrder from '../return-orders/model';
 import type { NotificationCreationAttributes } from './model';
 import { createNotifications } from './repository';
 
@@ -191,9 +192,9 @@ export const notifyDeliveryReceipt = async (order: OrderEvent, do_no: string, t:
 
 /** Jawaban customer atau supplier atas usulan return */
 export const notifyReturnAnswer = async (
-  { id, company_id, owner_id }: { id: string; company_id: string; owner_id: string },
+  { id, type: return_type, company_id, owner_id }: Pick<ReturnOrder, 'id' | 'type' | 'company_id' | 'owner_id'>,
   notification: Pick<NotificationCreationAttributes, 'type' | 'title' | 'message'>,
   t: Transaction
 ): Promise<void> => {
-  await createNotifications([{ ...notification, menu: 'Return', reference_id: id, company_id, owner_id }], t);
+  await createNotifications([{ ...notification, menu: 'Return', reference_id: id, details: { return_type }, company_id, owner_id }], t);
 };
