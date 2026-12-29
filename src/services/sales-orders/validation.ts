@@ -7,13 +7,13 @@ import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderStage
 // pesanan partai bisa jauh lebih banyak daripada satu transaksi Kasir
 const MAX_QUANTITY = 10_000_000;
 
-const parseText = (value: unknown, field: string, label: string, max: number): string | null => {
+export const parseText = (value: unknown, field: string, label: string, max: number): string | null => {
   const text = typeof value === 'string' ? value.trim() : '';
   if (text.length > max) throw invalid(field, `${label} maksimal ${max} karakter`);
   return text || null;
 };
 
-const requireText = (value: unknown, field: string, label: string, max: number): string => {
+export const requireText = (value: unknown, field: string, label: string, max: number): string => {
   const text = parseText(value, field, label, max);
   if (!text) throw invalid(field, `${label} wajib diisi`);
   return text;

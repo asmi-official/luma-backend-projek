@@ -1,6 +1,7 @@
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
-import { ConflictError, InternalServerError, invalid } from '../../utils/app-error';
+import { ConflictError, InternalServerError } from '../../utils/app-error';
+import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { findCompanyById } from '../company/repository';
 import { uploadDocumentService } from '../documents/service';
@@ -18,23 +19,8 @@ import { parseReason } from './validation';
 
 const TRANSFER_VALUE_PARAM = 'TRANSFER BANK';
 
-const SIGNATURES = [
-  { type: 'image/jpeg', extension: 'jpg', matches: (file: Buffer) => file.subarray(0, 3).toString('hex') === 'ffd8ff' },
-  { type: 'image/png', extension: 'png', matches: (file: Buffer) => file.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' },
-  { type: 'image/webp', extension: 'webp', matches: (file: Buffer) => file.subarray(0, 4).toString() === 'RIFF' && file.subarray(8, 12).toString() === 'WEBP' },
-  { type: 'application/pdf', extension: 'pdf', matches: (file: Buffer) => file.subarray(0, 5).toString() === '%PDF-' },
-];
-
-/**
- * Pengunggahnya tidak login dan filenya bisa dibuka dari alamat API, jadi jenisnya dikenali dari isinya dan nama
- * aslinya tidak dipakai: file .html yang mengaku gambar tidak pernah tersimpan.
- */
-export const parseProof = (file: Express.Multer.File | undefined): Express.Multer.File => {
-  if (!file) throw invalid('proof', 'Bukti transfer wajib diisi');
-  const known = SIGNATURES.find(({ matches }) => matches(file.buffer));
-  if (!known) throw invalid('proof', 'Bukti transfer harus berupa JPG, PNG, WEBP, atau PDF');
-  return { ...file, originalname: `bukti-transfer.${known.extension}`, mimetype: known.type };
-};
+/** Pengunggahnya tidak login, jadi hanya foto atau PDF sungguhan yang disimpan */
+export const parseProof = (file: Express.Multer.File | undefined) => parseEvidence(file, 'proof', 'Bukti transfer', 'bukti-transfer');
 
 /** Bukti dari customer; SO-nya baru lunas sesudah supplier mencocokkannya dengan uang yang masuk */
 export const saveTransferProof = (id: string, file: Express.Multer.File): Promise<void> =>

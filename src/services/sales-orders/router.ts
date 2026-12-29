@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
+import deliveryOrders from '../delivery-orders/router';
 import {
   acceptTransfer,
   cancelSalesOrder,
@@ -8,7 +9,6 @@ import {
   createAdminSalesOrder,
   getSalesOrder,
   getSalesOrders,
-  markSalesOrderSent,
   rejectSalesOrder,
   rejectTransfer,
   resendInvoice,
@@ -24,10 +24,12 @@ router.get('/:id', getSalesOrder);
 router.post('/:id/confirm', confirmSalesOrder);
 router.post('/:id/reject', rejectSalesOrder);
 router.post('/:id/cancel', cancelSalesOrder);
-router.post('/:id/send', markSalesOrderSent);
 router.post('/:id/invoice', resendInvoice);
 // tidak ada jalan untuk menandai lunas sendiri: hanya Midtrans, atau bukti transfer dari customer
 router.post('/:id/transfer/accept', acceptTransfer);
 router.post('/:id/transfer/reject', rejectTransfer);
+
+// SO menjadi sent sesudah semua barangnya diterima lewat DO
+router.use('/:id/deliveries', deliveryOrders);
 
 export default router;

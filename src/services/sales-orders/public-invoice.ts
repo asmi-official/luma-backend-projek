@@ -3,6 +3,7 @@ import { ConflictError, invalid, NotFoundError, TooManyRequestsError } from '../
 import { isUuid } from '../../utils/quantity';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { findCompanyById } from '../company/repository';
+import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import type FlexParam from '../flex-params/model';
 import { CASH_VALUE_PARAM, getCustomerPaymentMethods, requireActivePaymentMethod } from '../payment-methods/service';
 import type SalesOrderItem from '../sales-order-items/model';
@@ -82,6 +83,7 @@ export const getSalesInvoiceService = async (id: string) => {
     total: order.total,
     options: await getOptions(order, branch),
     payment: toPayment(payment),
+    deliveries: toCustomerDeliveries(order.deliveries),
     transfer: order.transfer_proof_at ? { sent_at: order.transfer_proof_at, reject_reason: order.transfer_reject_reason } : null,
   };
 };

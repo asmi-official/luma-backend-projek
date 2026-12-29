@@ -1,10 +1,11 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type DeliveryOrder from '../delivery-orders/model';
 
 // waiting   → menunggu supplier
 // confirmed → diterima supplier atau dibuat admin, menunggu dibayar penuh
 // paid      → lunas, sedang dikerjakan
-// sent      → sudah dikirim
+// sent      → semua barangnya sudah diterima lewat Delivery Order
 // rejected  → ditolak supplier, alasannya di reject_reason
 // cancelled → dibatalkan sesudah diterima atau uangnya dikembalikan, alasannya di reject_reason
 export const SALES_ORDER_STATUSES = ['waiting', 'confirmed', 'paid', 'sent', 'rejected', 'cancelled'] as const;
@@ -76,10 +77,12 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare updated_by: string;
   declare created_at: Date;
   declare updated_at: Date;
+  declare deliveries: DeliveryOrder[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
     SalesOrder.hasMany(models['SalesOrderItem'], { foreignKey: 'sales_order_id', as: 'items', constraints: false });
+    SalesOrder.hasMany(models['DeliveryOrder'], { foreignKey: 'sales_order_id', as: 'deliveries', constraints: false });
     SalesOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }
 }
