@@ -3,11 +3,11 @@ import { rupiah } from '../../utils/pdf';
 import { assertUuid } from '../../utils/quantity';
 import { parseQuantities } from '../delivery-orders/validation';
 import { requireText } from '../sales-orders/validation';
-import type ReturnOrderItem from '../return-order-items/model';
 import { RETURN_STATUSES, type ReturnOrderStatus, type ReturnResolution } from './model';
 import type { CreateReturnOrderInput } from './types';
 
-const readJson = (value: unknown): unknown => {
+/** items di kiriman multipart berupa teks JSON */
+export const readJson = (value: unknown): unknown => {
   if (typeof value !== 'string') return value;
   try {
     return JSON.parse(value);
@@ -16,7 +16,7 @@ const readJson = (value: unknown): unknown => {
   }
 };
 
-const parseResolution = (value: unknown): ReturnResolution => {
+export const parseResolution = (value: unknown): ReturnResolution => {
   if (value !== 'replacement' && value !== 'refund') throw invalid('resolution', 'Pilih barang pengganti atau uang kembali');
   return value;
 };
@@ -38,9 +38,9 @@ export const parseReturnStatus = (value: unknown): ReturnOrderStatus | undefined
   return status;
 };
 
-type RefundItem = Pick<ReturnOrderItem, 'id' | 'quantity' | 'sales_order_item'>;
+type RefundItem = { id: string; quantity: number; price: number };
 
-const valueOf = ({ quantity, sales_order_item }: RefundItem): number => quantity * Number(sales_order_item.price);
+const valueOf = ({ quantity, price }: RefundItem): number => quantity * price;
 
 /** Uangnya dibagi menurut nilai tiap produk; pembulatannya masuk ke produk terakhir supaya jumlahnya pas */
 export const splitRefund = (items: RefundItem[], value: unknown): { amount: number; shares: Map<string, number> } => {

@@ -37,7 +37,7 @@ const NOT_FOUND = 'Return tidak ditemukan';
 
 const readOwnReturn = async (id: string, requester: JwtPayload, t: Transaction): Promise<ReturnOrder> => {
   const owner_id = await resolveOwnerId(requester, t);
-  const found = await findReturnOrder({ id: assertUuid(id, 'id', 'Return'), owner_id }, t);
+  const found = await findReturnOrder({ id: assertUuid(id, 'id', 'Return'), owner_id, type: 'sales' }, t);
   if (!found) throw new NotFoundError(NOT_FOUND);
   await assertBranchAccess(requester, found.company_id, t, NOT_FOUND);
   return found;
@@ -48,7 +48,7 @@ export const getReturnOrderService = (id: string, requester: JwtPayload) => sequ
 export const getReturnOrdersService = async (requester: JwtPayload, { status, company_id, search }: ReturnOrderListQuery, page: number, limit: number) => {
   const state = parseReturnStatus(status);
   return sequelize.transaction(async (t) => {
-    const conditions: WhereOptions[] = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
+    const conditions: WhereOptions[] = [{ type: 'sales' }, await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
     if (state) conditions.push({ status: state });
     if (search?.trim()) conditions.push(searchReturns(search.trim()));
     return findAllReturnOrders({ [Op.and]: conditions }, page, limit, t);
@@ -135,7 +135,7 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput | u
 
 /** SO-nya dikunci seperti di DO, lalu return-nya dibaca ulang karena bisa saja baru diselesaikan orang lain */
 const lockOpenReturn = async (id: string, requester: JwtPayload, t: Transaction) => {
-  const locked = await lockOwnOrder((await readOwnReturn(id, requester, t)).sales_order_id, requester, t);
+  const locked = await lockOwnOrder((await readOwnReturn(id, requester, t)).sales_order_id!, requester, t);
   const current = await readOwnReturn(id, requester, t);
   if (current.status !== 'open') throw new ConflictError(current.status === 'done' ? 'Return ini sudah selesai' : 'Return ini sudah dibatalkan');
   return { locked, current, activeDelivery: current.replacements.find(({ status }) => status !== 'cancelled') };
@@ -148,7 +148,7 @@ export const sendReplacementService = async (id: string, input: CreateDeliveryOr
     const { locked, current, activeDelivery } = await lockOpenReturn(id, requester, t);
     if (current.resolution !== 'replacement') throw new ConflictError('Return ini diselesaikan dengan uang kembali');
     if (activeDelivery) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${activeDelivery.do_no}`);
-    const quantities = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id, quantity]));
+    const quantities = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
     const delivery_id = await issueDelivery({ order: locked.order, quantities, shipping, return_order_id: current.id }, requester, t);
     return { delivery_id, result: await readOwnReturn(id, requester, t) };
   });
@@ -162,7 +162,10 @@ export const refundReturnService = async (id: string, input: { amount?: unknown 
   return sequelize.transaction(async (t) => {
     const { current } = await lockOpenReturn(id, requester, t);
     if (current.resolution !== 'refund') throw new ConflictError('Return ini diselesaikan dengan barang pengganti');
-    const { amount, shares } = splitRefund(current.items, input?.amount);
+    const { amount, shares } = splitRefund(
+      current.items.map(({ id: item_id, quantity, sales_order_item: { price } }) => ({ id: item_id, quantity, price: Number(price) })),
+      input?.amount
+    );
     await saveRefundShares(shares, t);
     await updateReturnOrder(
       id,
@@ -170,7 +173,7 @@ export const refundReturnService = async (id: string, input: { amount?: unknown 
         status: 'done',
         refund_amount: amount,
         refund_proof_url: await saveFile(proof, id, requester, t),
-        is_test: (await findPaidOrderPayment(current.sales_order_id, t))?.is_test ?? false,
+        is_test: (await findPaidOrderPayment(current.sales_order_id!, t))?.is_test ?? false,
         finished_at: new Date(),
         finished_by: await signerName(requester, t),
         updated_by: requester.email,

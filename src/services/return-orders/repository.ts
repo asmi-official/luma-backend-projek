@@ -148,7 +148,7 @@ export const findBlockingReturn = async (sales_order_id: string, t: Transaction)
 /** Uang yang dikembalikan lewat return, menurut tanggal kembalinya */
 export const sumReturnRefunds = async (where: WhereOptions, t: Transaction): Promise<number> => {
   const row = (await ReturnOrder.findOne({
-    where: { [Op.and]: [where, { status: 'done', resolution: 'refund', is_test: false }] },
+    where: { [Op.and]: [where, { type: 'sales', status: 'done', resolution: 'refund', is_test: false }] },
     attributes: [[fn('SUM', col('refund_amount')), 'total']],
     raw: true,
     transaction: t,

@@ -6,7 +6,7 @@ import { findCompanyById } from '../company/repository';
 import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
 import { findFlexParamsByIdsAndType } from '../flex-params/repository';
 import { NotFoundError, invalid } from '../../utils/app-error';
-import { assertUuid, formatQuantity, parseQuantity, roundQuantity } from '../../utils/quantity';
+import { assertUuid, formatQuantity, isUuid, parseQuantity, roundQuantity } from '../../utils/quantity';
 import { BatchItemInput, CreateBatchInput, UpdateBatchInput } from './types';
 
 type Requester = { user_id: string; role: string; email: string };
@@ -21,7 +21,7 @@ const parseName = (value: unknown): string => {
 const parseNotes = (value: unknown): string | null => (typeof value === 'string' && value.trim()) || null;
 
 // master satuan bersifat global (owner_id null)
-const findUnits = async (ids: string[], t: Transaction): Promise<Map<string, FlexParam>> => {
+export const findUnits = async (ids: string[], t: Transaction): Promise<Map<string, FlexParam>> => {
   const units = await findFlexParamsByIdsAndType(Array.from(new Set(ids)), UNIT_TYPE_PARAM, t);
   return new Map(units.filter((unit) => unit.owner_id === null).map((unit) => [unit.id, unit]));
 };
@@ -29,7 +29,39 @@ const findUnits = async (ids: string[], t: Transaction): Promise<Map<string, Fle
 // satuan sejenis punya satuan dasar yang sama (gram & ons → kg)
 const baseUnitId = (unit: FlexParam): string => unit.header_id ?? unit.id;
 
-// hubungkan stok masuk ke produk-produk yang memakainya (sync penuh), minimal 1 dan tidak boleh ada yang sama
+type UsageContext = { stockUnit: FlexParam; units: Map<string, FlexParam>; allowedIds: Set<string> };
+
+/** Produk yang memakai satu bahan dan takarannya: minimal 1, tidak ada yang sama, dan satuannya sejenis dengan stoknya */
+export const parseUsage = (items: BatchItemInput[] | undefined, { stockUnit, units, allowedIds }: UsageContext, path = 'items') => {
+  if (!Array.isArray(items) || items.length === 0) throw invalid(path, 'Pilih minimal 1 produk yang memakai barang ini');
+  const used = new Set<string>();
+
+  return items.map((item, i) => {
+    const product_id = assertUuid(item?.product_id, `${path}[${i}].product_id`, 'Produk');
+    const unit_id = assertUuid(item.unit_id, `${path}[${i}].unit_id`, 'Satuan');
+    if (!allowedIds.has(product_id)) throw invalid(`${path}[${i}].product_id`, 'Produk tidak ditemukan');
+    if (used.has(product_id)) throw invalid(`${path}[${i}].product_id`, 'Produk sudah ada di daftar');
+    used.add(product_id);
+
+    const quantity = parseQuantity(item.quantity, `${path}[${i}].quantity`, { positive: true });
+    const unit = units.get(unit_id);
+    if (!unit) throw invalid(`${path}[${i}].unit_id`, 'Satuan tidak ditemukan');
+    if (baseUnitId(unit) !== baseUnitId(stockUnit)) {
+      throw invalid(`${path}[${i}].unit_id`, `Satuan harus sejenis dengan ${stockUnit.value_param}`);
+    }
+    // lebih kecil dari ketelitian stok berarti tidak akan pernah mengurangi apa pun
+    if (roundQuantity((quantity * Number(unit.conversion)) / Number(stockUnit.conversion)) <= 0) {
+      throw invalid(`${path}[${i}].quantity`, 'Takaran terlalu kecil');
+    }
+    return { product_id, quantity, unit_id };
+  });
+};
+
+/** Id yang bentuknya salah dilewati, karena ditolak dengan pesan per baris di parseUsage */
+export const collectUsageIds = (items: BatchItemInput[] | undefined, key: 'product_id' | 'unit_id'): string[] =>
+  Array.isArray(items) ? items.map((item) => item?.[key]).filter(isUuid) : [];
+
+// hubungkan stok masuk ke produk-produk yang memakainya (sync penuh)
 const syncItems = async (
   inventory: { id: string; unit_id: string; company_id: string },
   items: BatchItemInput[] | undefined,
@@ -37,50 +69,18 @@ const syncItems = async (
   email: string,
   t: Transaction
 ): Promise<void> => {
-  if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Pilih minimal 1 produk yang memakai barang ini');
-
-  const productIds = items.map((item, i) => assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk'));
-  const unitIds = items.map((item, i) => assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan'));
-
   // produknya dari cabang yang sama, kecuali yang sudah tersambung sebelum produk dibagi per cabang
-  const products = await findProductsByIds(productIds, owner_id, t);
+  const products = await findProductsByIds(collectUsageIds(items, 'product_id'), owner_id, t);
   const attachedIds = await findBatchProductIds(inventory.id, t);
   const allowedIds = new Set(
     products
       .filter((product) => product.company_id === inventory.company_id || attachedIds.includes(product.id))
       .map((product) => product.id)
   );
-  const units = await findUnits([inventory.unit_id, ...unitIds], t);
-  const stockUnit = units.get(inventory.unit_id)!;
+  const units = await findUnits([inventory.unit_id, ...collectUsageIds(items, 'unit_id')], t);
+  const usage = parseUsage(items, { stockUnit: units.get(inventory.unit_id)!, units, allowedIds });
 
-  const rows = items.map((item, i) => {
-    if (!allowedIds.has(item.product_id)) throw invalid(`items[${i}].product_id`, 'Produk tidak ditemukan');
-    if (productIds.indexOf(item.product_id) !== i) {
-      throw invalid(`items[${i}].product_id`, 'Produk sudah ada di daftar');
-    }
-
-    const quantity = parseQuantity(item.quantity, `items[${i}].quantity`, { positive: true });
-    const unit = units.get(item.unit_id);
-    if (!unit) throw invalid(`items[${i}].unit_id`, 'Satuan tidak ditemukan');
-    if (baseUnitId(unit) !== baseUnitId(stockUnit)) {
-      throw invalid(`items[${i}].unit_id`, `Satuan harus sejenis dengan ${stockUnit.value_param}`);
-    }
-    // lebih kecil dari ketelitian stok berarti tidak akan pernah mengurangi apa pun
-    if (roundQuantity((quantity * Number(unit.conversion)) / Number(stockUnit.conversion)) <= 0) {
-      throw invalid(`items[${i}].quantity`, 'Takaran terlalu kecil');
-    }
-
-    return {
-      inventory_id: inventory.id,
-      product_id: item.product_id,
-      quantity,
-      unit_id: item.unit_id,
-      owner_id,
-      created_by: email,
-      updated_by: email,
-    };
-  });
-
+  const rows = usage.map((item) => ({ ...item, inventory_id: inventory.id, owner_id, created_by: email, updated_by: email }));
   await syncBatchItems(inventory.id, rows, email, t);
 };
 

@@ -16,7 +16,7 @@ import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
 import { findProductsByIds } from '../products/repository';
 import { assertOwnDocuments, deleteDocumentService, saveAttachment } from '../documents/service';
-import { NotFoundError, BadRequestError } from '../../utils/app-error';
+import { NotFoundError, BadRequestError, ConflictError } from '../../utils/app-error';
 import type { PurchaseItemCreationAttributes } from '../purchase-items/model';
 import { CreatePurchaseInput, UpdatePurchaseInput, PurchaseItemInput } from './types';
 
@@ -353,6 +353,7 @@ export const deletePurchaseService = async (
   t: Transaction
 ) => {
   const purchase = await getPurchaseByIdService(id, requester, t);
+  if (purchase.purchase_order_id) throw new ConflictError('Pengeluaran ini tercatat dari Purchase Order, jadi tidak bisa dihapus');
 
   // bukti belanja ikut dihapus supaya filenya tidak tertinggal di disk
   if (purchase.attachment_id) {

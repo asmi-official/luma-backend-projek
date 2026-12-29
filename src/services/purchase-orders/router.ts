@@ -1,0 +1,34 @@
+import { Router } from 'express';
+import { deliveryReceiptUpload, singleEvidence, transferProofUpload } from '../../config/multer';
+import { authenticate } from '../../middlewares/authenticate';
+import { requireMenu } from '../../middlewares/require-menu';
+import {
+  cancelPurchaseOrder,
+  closePurchaseOrder,
+  createPurchaseOrder,
+  getMaterials,
+  getPurchaseOrder,
+  getPurchaseOrderNote,
+  getPurchaseOrders,
+  payPurchaseOrder,
+  receiveGoods,
+  resendPurchaseOrder,
+} from './controller';
+
+const router = Router();
+const proof = singleEvidence(transferProofUpload, 'proof', 'Ukuran file maksimal 5 MB');
+
+router.use(authenticate, requireMenu({ write: ['Purchase Order'] }));
+
+router.get('/', getPurchaseOrders);
+router.post('/', createPurchaseOrder);
+router.get('/materials', getMaterials);
+router.get('/:id', getPurchaseOrder);
+router.get('/:id/note', getPurchaseOrderNote);
+router.post('/:id/note/send', resendPurchaseOrder);
+router.post('/:id/receipts', singleEvidence(deliveryReceiptUpload, 'photo', 'Ukuran foto maksimal 10 MB'), receiveGoods);
+router.post('/:id/payment', proof, payPurchaseOrder);
+router.post('/:id/close', proof, closePurchaseOrder);
+router.post('/:id/cancel', proof, cancelPurchaseOrder);
+
+export default router;

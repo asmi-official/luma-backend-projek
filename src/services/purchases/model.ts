@@ -21,6 +21,8 @@ export interface PurchaseAttributes {
   // bukti pembelian (foto struk / invoice), opsional
   attachment_id?: string | null;
   attachment_url?: string | null;
+  /** Terisi untuk pembayaran PO dan uang kembali dari supplier; baris ini tidak bisa diubah atau dihapus */
+  purchase_order_id?: string | null;
   user_id: string;
   owner_id: string;
   created_at?: Date;
@@ -41,6 +43,7 @@ export interface PurchaseCreationAttributes
     | 'status'
     | 'attachment_id'
     | 'attachment_url'
+    | 'purchase_order_id'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -59,6 +62,7 @@ class Purchase
   declare status: PurchaseStatus;
   declare attachment_id: string | null;
   declare attachment_url: string | null;
+  declare purchase_order_id: string | null;
   declare user_id: string;
   declare owner_id: string;
   declare created_at: Date;
@@ -84,6 +88,12 @@ class Purchase
       foreignKey: 'company_id',
       targetKey: 'id',
       as: 'company',
+      constraints: false,
+    });
+
+    Purchase.belongsTo(models['PurchaseOrder'], {
+      foreignKey: 'purchase_order_id',
+      as: 'purchase_order',
       constraints: false,
     });
   }
@@ -131,14 +141,12 @@ Purchase.init(
       allowNull: true,
       defaultValue: null,
     },
-    // dihitung server dari penjumlahan subtotal item, bukan dikirim client
+    // dihitung server dari penjumlahan subtotal item, bukan dikirim client.
+    // negatif hanya untuk uang kembali dari supplier PO
     total_amount: {
       type: DataTypes.DECIMAL(14, 2),
       allowNull: false,
       defaultValue: 0,
-      validate: {
-        min: { args: [0], msg: 'Total pembelian tidak boleh negatif' },
-      },
     },
     // pakai STRING + isIn, bukan ENUM: menambah nilai ENUM baru lewat
     // sync({ alter: true }) sering gagal di postgres
@@ -162,6 +170,11 @@ Purchase.init(
     },
     attachment_url: {
       type: DataTypes.STRING,
+      allowNull: true,
+      defaultValue: null,
+    },
+    purchase_order_id: {
+      type: DataTypes.UUID,
       allowNull: true,
       defaultValue: null,
     },

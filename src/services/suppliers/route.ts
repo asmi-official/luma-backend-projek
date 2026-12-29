@@ -6,7 +6,8 @@ import { requireMenu } from '../../middlewares/require-menu';
 const router = Router();
 
 router.use(authenticate);
-router.use(requireMenu({ write: ['Supplier'] }));
+// form Purchase Order memilih supplier dari sini
+router.use(requireMenu({ read: ['Supplier', 'Purchase Order'], write: ['Supplier'] }));
 
 router.post('/', createSupplier);
 router.get('/', getSuppliers);

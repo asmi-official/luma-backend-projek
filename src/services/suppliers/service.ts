@@ -3,8 +3,9 @@ import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId, typ
 import { parseBankAccount } from '../company/bank-account';
 import type Company from '../company/model';
 import { generateCompanyCode } from '../company/service';
+import { supplierHasOrder } from '../purchase-orders/repository';
 import { parsePhone } from '../transactions/validation';
-import { invalid, NotFoundError } from '../../utils/app-error';
+import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { createSupplier, deleteSupplier, findSupplierById, findSupplierByName, findSuppliers, updateSupplier } from './repository';
 import type { SupplierInput } from './types';
@@ -134,5 +135,6 @@ export const updateSupplierService = async (id: string, input: SupplierInput, re
 
 export const deleteSupplierService = async (id: string, requester: Actor, t: Transaction): Promise<void> => {
   await findOwnSupplier(id, requester, t);
+  if (await supplierHasOrder(id, t)) throw new ConflictError('Supplier ini sudah punya Purchase Order. Nonaktifkan saja supaya tidak bisa dipesan lagi');
   await deleteSupplier(id, requester.email, t);
 };
