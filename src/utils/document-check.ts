@@ -8,3 +8,9 @@ export const checkUrl = (kind: DocumentKind, check_code: string): string | null 
   const base = frontendUrl();
   return base && `${base}/cek/${kind}/${check_code}`;
 };
+
+/** Halaman supplier untuk menyetujui PO dan mengunduh dokumennya */
+export const supplierOrderUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/pesanan-supplier/${id}`;
+};

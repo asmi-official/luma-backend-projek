@@ -23,7 +23,7 @@ export const billedLines = (order: PurchaseOrder) => (order.closed_at ? received
 
 export const toView = (order: PurchaseOrder) => {
   const received = sumReceived(order);
-  const { owner_id: _owner, created_by: _created, updated_by: _updated, ...rest } = order.toJSON() as unknown as PurchaseOrder;
+  const { owner_id: _owner, check_code: _code, created_by: _created, updated_by: _updated, ...rest } = order.toJSON() as unknown as PurchaseOrder;
   return {
     ...rest,
     items: order.items.map(({ id, name, unit, quantity, price }) => ({ id, name, unit, quantity, price, received: received.get(id) ?? 0 })),
