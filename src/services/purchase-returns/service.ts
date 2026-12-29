@@ -13,7 +13,7 @@ import { generateSerialNumbers } from '../naming-series/service';
 import { lockOwnPurchaseOrder, saveOrderFile } from '../purchase-orders/lock';
 import type PurchaseOrder from '../purchase-orders/model';
 import { parseTransferProof } from '../purchase-orders/payment';
-import { parseSupplierNote, saveArrival } from '../purchase-orders/receipt';
+import { acceptedLine, parseSupplierNote, saveArrival } from '../purchase-orders/receipt';
 import type { ReceiveGoodsInput } from '../purchase-orders/types';
 import { parseItemAmounts, parseReceipt } from '../purchase-orders/validation';
 import { recordOrderRefund } from '../purchases/purchase-order';
@@ -80,7 +80,7 @@ const assertReturnable = async (order: PurchaseOrder, amounts: Map<string, numbe
 
 /** Stok masuk milik satu barang PO, dari semua kedatangannya */
 const batchesOf = (order: PurchaseOrder, item_id: string): string[] =>
-  order.receipts.flatMap(({ items }) => items.filter(({ purchase_order_item_id }) => purchase_order_item_id === item_id).map(({ inventory_id }) => inventory_id));
+  order.receipts.flatMap(({ items }) => items.filter(({ purchase_order_item_id }) => purchase_order_item_id === item_id).flatMap(({ inventory_id }) => inventory_id ?? []));
 
 /** Yang terbit tidak bisa diubah atau dihapus. Stoknya langsung berkurang, karena barangnya kembali ke supplier */
 export const createPurchaseReturnService = async (input: CreatePurchaseReturnInput = {}, file: File, requester: JwtPayload) => {
@@ -157,7 +157,7 @@ export const receiveReplacementService = async (id: string, input: ReceiveGoodsI
     if ([...amounts.keys()].some((item_id) => !current.items.some((item) => item.purchase_order_item_id === item_id))) {
       throw invalid('items', 'Ada barang yang tidak ada di return ini');
     }
-    await saveArrival(order, { amounts, received_by, photo, return_order_id: id, notes: `Pengganti ${current.return_no}` }, requester, t);
+    await saveArrival(order, { lines: new Map([...amounts].map(([item_id, quantity]) => [item_id, acceptedLine(quantity)])), received_by, photo, return_order_id: id, notes: `Pengganti ${current.return_no}` }, requester, t);
     if (rests.every((rest) => rest === 0)) await updateReturnOrder(id, { ...(await finished(requester, t)), updated_by: requester.email }, t);
     return readOwnReturn(id, requester, t);
   });

@@ -52,6 +52,13 @@ export const parseDelivered = (value: unknown): boolean => {
   return value;
 };
 
+/** Barang yang dibatalkan masih bisa dijual atau tidak. Aplikasi luar yang belum mengirimnya tetap mengembalikan stok seperti dulu */
+export const parseSellable = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw invalid('is_sellable', 'Pilih barangnya masih bisa dijual atau tidak');
+  return value;
+};
+
 export const parseRefundReason = (value: unknown): string => {
   const reason = typeof value === 'string' ? value.trim() : '';
   if (!reason) throw invalid('reason', 'Alasan pembatalan wajib diisi');

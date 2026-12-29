@@ -1,12 +1,14 @@
 import logger from '../../config/logger';
 import { sendWhatsappFile } from '../../clients/whatsapp';
 import { ConflictError, NotFoundError } from '../../utils/app-error';
+import { rupiah } from '../../utils/pdf';
 import { findCompanyById } from '../company/repository';
 import type FlexParam from '../flex-params/model';
 import type SalesOrderItem from '../sales-order-items/model';
 import { findOrderPayment } from '../transactions/repository';
 import { renderSalesOrderInvoice } from './invoice';
 import type SalesOrder from './model';
+import { payableTotal, transferredAmount } from './model';
 import { findSalesOrders, updateSalesOrder } from './repository';
 
 const MAX_ERROR = 255;
@@ -17,11 +19,21 @@ const payUrl = (id: string): string => {
   return `${frontendUrl}/tagihan/${id}`;
 };
 
+/** Kelebihan transfer yang akan atau sudah dikembalikan */
+const refundLine = ({ refund_due, refunded_at }: SalesOrder): string => {
+  if (!refund_due) return '';
+  return refunded_at ? ` Kelebihan transfer ${rupiah(refund_due)} sudah kami kembalikan.` : ` Ada kelebihan transfer ${rupiah(refund_due)} yang akan kami kembalikan.`;
+};
+
 const buildCaption = (order: SalesOrder, seller: string, url: string): string => {
   const { contact_name, so_no, paid_at, transfer_reject_reason } = order;
-  if (paid_at) return `Halo ${contact_name}, pembayaran *${so_no}* di *${seller}* sudah kami terima. Ini invoice lunasnya.\n\nStatus pesanan: ${url}`;
+  if (paid_at) return `Halo ${contact_name}, pembayaran *${so_no}* di *${seller}* sudah kami terima.${refundLine(order)} Ini invoice lunasnya.\n\nStatus pesanan: ${url}`;
   if (transfer_reject_reason) {
     return `Halo ${contact_name}, bukti transfer untuk *${so_no}* di *${seller}* belum sesuai: ${transfer_reject_reason}\n\nKirim bukti baru atau pilih cara bayar lain di sini: ${url}`;
+  }
+  const transferred = transferredAmount(order);
+  if (transferred > 0) {
+    return `Halo ${contact_name}, transfer ${rupiah(transferred)} untuk *${so_no}* di *${seller}* sudah kami terima. Masih kurang *${rupiah(payableTotal(order) - transferred)}*.\n\nKirim sisanya dan bukti transfernya di sini: ${url}`;
   }
   return `Halo ${contact_name}, ini invoice pesanan *${so_no}* di *${seller}*.\n\nBayar di sini: ${url}`;
 };
@@ -39,7 +51,7 @@ export const buildInvoice = async (order: SalesOrder & { items: SalesOrderItem[]
 const send = async (order: SalesOrder & { items: SalesOrderItem[] }): Promise<void> => {
   const { name, content, seller } = await buildInvoice(order);
   // yang otomatis dikirim sekali per keadaan; kirim ulang boleh lagi semenit kemudian
-  const key = `sales-order-${order.id}-${order.status}-${Math.floor(Date.now() / 60_000)}`;
+  const key = `sales-order-${order.id}-${order.status}-${transferredAmount(order)}-${order.refunded_at ? 'refunded' : ''}-${Math.floor(Date.now() / 60_000)}`;
   await sendWhatsappFile(order.owner_id, {
     phone: order.contact_phone,
     content,

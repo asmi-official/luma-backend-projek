@@ -9,11 +9,12 @@ import { generateSerialNumbers } from '../naming-series/service';
 import { getSalesOrderService, readOwnOrder } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
 import { OWNER_ROLE } from '../users/model';
+import { parseReturned, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type OrderWithItems } from './lock';
 import type DeliveryOrder from './model';
 import { createDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
-import { returnDeliveryStock, takeDeliveryStock } from './stock';
-import type { CreateDeliveryOrderInput } from './types';
+import { restockReturned, returnDeliveryMaterials, takeDeliveryStock } from './stock';
+import type { CreateDeliveryOrderInput, DeliveryOutcomeInput } from './types';
 import { parseDeliveryOrder, type parseShipping } from './validation';
 import { buildDeliveryNote, sendDeliveryNote } from './whatsapp';
 
@@ -71,14 +72,17 @@ export const getDeliveryNoteService = async (order_id: string, id: string, reque
   return buildDeliveryNote(order, delivery);
 };
 
-/** DO yang terbit tidak bisa diubah atau dihapus. Yang salah dibatalkan dengan alasan dan tetap tersimpan; jumlahnya dikirim lagi dengan DO baru */
-export const cancelDeliveryOrderService = async (order_id: string, id: string, input: { reason?: unknown; is_made?: unknown } | undefined, requester: JwtPayload) => {
+/** DO yang terbit tidak bisa diubah atau dihapus. Yang salah dibatalkan dengan alasan dan tetap tersimpan; jumlahnya dikirim lagi dengan DO baru. Barang yang hilang atau rusak di jalan tidak kembali ke stok */
+export const cancelDeliveryOrderService = async (order_id: string, id: string, input: DeliveryOutcomeInput | undefined, requester: JwtPayload) => {
   const cancel_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
     const { order, deliveries } = await lockOwnOrder(order_id, requester, t);
     const delivery = pickDelivery(deliveries, id);
     assertStatus(delivery, 'shipping');
-    await returnDeliveryStock(order, delivery, input?.is_made, requester.email, t);
+    const returned = parseReturned(input, delivery);
+    await returnDeliveryMaterials(delivery, input?.is_made, requester.email, t);
+    await restockReturned(order, delivery, returned, requester.email, t);
+    await saveHandovers(delivery, returned, t);
     await updateDeliveryOrder(delivery.id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
   });
   return getSalesOrderService(order_id, requester);

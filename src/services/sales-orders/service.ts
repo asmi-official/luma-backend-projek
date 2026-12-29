@@ -10,7 +10,8 @@ import { closeOrderPayments } from '../transactions/service';
 import { createAdminOrder, createShopOrders } from './create';
 import { buildInvoice, resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
-import type { SalesOrderAttributes, SalesOrderStatus } from './model';
+import { isTransferToCheck, transferredAmount, type SalesOrderAttributes, type SalesOrderStatus } from './model';
+import { parseRefundProof, saveRefund } from './refund';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
 import { withStock } from './stock';
@@ -21,8 +22,12 @@ const NOT_FOUND = 'Pesanan tidak ditemukan';
 
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
-  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, ...rest } = order.toJSON();
-  return { ...rest, deliveries: toCustomerDeliveries(order.deliveries) };
+  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, refunded_by: _refunder, ...rest } = order.toJSON();
+  return {
+    ...rest,
+    deliveries: toCustomerDeliveries(order.deliveries),
+    transfers: order.transfers.map(({ id, amount, created_at }) => ({ id, amount, created_at })),
+  };
 };
 
 export const createSalesOrdersService = async (input: CreateSalesOrderInput | undefined, requester: JwtPayload) =>
@@ -71,12 +76,15 @@ const STATUS_LABELS: Record<SalesOrderStatus, string> = {
   cancelled: 'sudah dibatalkan',
 };
 
+const assertMovable = (status: SalesOrderStatus, from: SalesOrderStatus): void => {
+  if (status !== from) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}`);
+};
+
 /** Hanya dari status sebelumnya, supaya dua karyawan tidak menjawabnya berbeda */
 const moveOrder = (id: string, from: SalesOrderStatus, change: (t: Transaction) => Partial<SalesOrderAttributes> | Promise<Partial<SalesOrderAttributes>>, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
     await readOwnOrder(id, requester, t);
-    const { status } = (await lockSalesOrder(id, t))!;
-    if (status !== from) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}`);
+    assertMovable((await lockSalesOrder(id, t))!.status, from);
     await updateSalesOrder(id, { ...(await change(t)), updated_by: requester.email }, t);
   });
 
@@ -102,12 +110,22 @@ export const rejectSalesOrderService = async (id: string, input: ReasonInput, re
 };
 
 /** Yang sudah lunas dibatalkan lewat refund di Riwayat Transaksi, supaya uangnya ikut tercatat kembali */
-export const cancelSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
+export const cancelSalesOrderService = async (id: string, input: ReasonInput, file: Express.Multer.File | undefined, requester: JwtPayload) => {
   const reject_reason = parseReason(input?.reason);
-  const { status } = await getSalesOrderService(id, requester);
+  const { status, transfers } = await getSalesOrderService(id, requester);
+  // yang sudah ditransfer sebagian harus kembali ke customer
+  const proof = status === 'confirmed' && transfers.length > 0 ? parseRefundProof(file) : null;
   // ditutup lebih dulu, supaya nomor VA yang masih berlaku tidak dibayar sesudah dibatalkan
   if (status === 'confirmed') await closeOrderPayments(id, 'Sales Order dibatalkan', requester.email);
-  await moveOrder(id, 'confirmed', () => ({ status: 'cancelled', cancelled_at: new Date(), reject_reason }), requester);
+  await sequelize.transaction(async (t) => {
+    const order = await readOwnOrder(id, requester, t);
+    const locked = (await lockSalesOrder(id, t))!;
+    assertMovable(locked.status, 'confirmed');
+    if (isTransferToCheck(locked)) throw new ConflictError('Ada bukti transfer yang belum dicek. Cek dulu uangnya, lalu batalkan');
+    if (order.transfers.length > transfers.length) throw new ConflictError('Baru ada transfer yang dicatat. Muat ulang halamannya');
+    const refund = proof && { refund_due: transferredAmount(order), ...(await saveRefund(id, proof, requester, t)) };
+    await updateSalesOrder(id, { status: 'cancelled', cancelled_at: new Date(), reject_reason, ...refund, updated_by: requester.email }, t);
+  });
   return getSalesOrderService(id, requester);
 };
 

@@ -15,6 +15,7 @@ import {
   rejectSalesOrderService,
   resendInvoiceService,
 } from './service';
+import { refundExcessService } from './refund';
 import { acceptTransferService, rejectTransferService } from './transfer';
 import type { SalesOrderListQuery } from './types';
 
@@ -98,7 +99,7 @@ export const createAdminSalesOrder = async (req: Request, res: Response): Promis
 
 export const cancelSalesOrder = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await cancelSalesOrderService(req.params['id'] as string, req.body, req.user!), 'Sales Order dibatalkan');
+    sendSuccess(res, await cancelSalesOrderService(req.params['id'] as string, req.body, req.file, req.user!), 'Sales Order dibatalkan');
   } catch (err) {
     handleError(err, res);
   }
@@ -123,7 +124,8 @@ export const getInvoiceFile = async (req: Request, res: Response): Promise<void>
 
 export const acceptTransfer = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await acceptTransferService(req.params['id'] as string, req.user!), 'Sales Order lunas');
+    const order = await acceptTransferService(req.params['id'] as string, req.body, req.user!);
+    sendSuccess(res, order, order.paid_at ? 'Sales Order lunas' : 'Transfer dicatat, sisanya ditagih ke customer');
   } catch (err) {
     handleError(err, res);
   }
@@ -132,6 +134,14 @@ export const acceptTransfer = async (req: Request, res: Response): Promise<void>
 export const rejectTransfer = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await rejectTransferService(req.params['id'] as string, req.body, req.user!), 'Customer diminta mengirim bukti baru');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const refundExcess = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await refundExcessService(req.params['id'] as string, req.file, req.user!), 'Kelebihan transfer sudah dikembalikan');
   } catch (err) {
     handleError(err, res);
   }

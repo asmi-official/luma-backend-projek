@@ -28,6 +28,7 @@ export interface UpdateProductInput extends SupplyInput {
   cost_price?: number;
   sell_price?: number;
   stock?: number;
+  stock_reason?: string;     // alasan koreksi, wajib kalau stok produk yang punya bahan diubah
   made_to_order?: boolean;   // true = dibuat saat dipesan, stock diabaikan
   description?: string;
   active?: boolean;

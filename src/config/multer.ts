@@ -1,5 +1,5 @@
 import multer from 'multer';
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { sendBadRequest } from '../utils/api-response';
 
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
@@ -103,17 +103,27 @@ export const transferProofUpload = multer({ storage: multer.memoryStorage(), lim
 // Foto surat jalan yang ditandatangani, langsung dari kamera HP. Isi filenya diperiksa lagi di service
 export const deliveryReceiptUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 10 * 1024 * 1024 } });
 
+// Barang PO datang: foto surat jalan supplier, dan foto barang yang ditolak kalau ada
+export const arrivalPhotosUpload = multer({ storage: multer.memoryStorage(), limits: { files: 2, fileSize: 10 * 1024 * 1024 } });
+
 // Foto barang rusak untuk return, langsung dari kamera HP. Isi filenya diperiksa lagi di service
 export const returnPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 10 * 1024 * 1024 } });
 
-/** Satu file bukti; yang terlalu besar dibalas dengan pesan yang bisa dibaca pengguna */
-export const singleEvidence = (uploader: multer.Multer, field: string, tooLarge: string) => (req: Request, res: Response, next: NextFunction) => {
-  uploader.single(field)(req, res, (err: unknown) => {
+/** File yang terlalu besar dibalas dengan pesan yang bisa dibaca pengguna */
+const readEvidence = (read: RequestHandler, field: string, tooLarge: string) => (req: Request, res: Response, next: NextFunction) => {
+  read(req, res, (err: unknown) => {
     if (!err) return next();
     const isTooLarge = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE';
-    sendBadRequest(res, 'Validasi gagal', [{ field, message: isTooLarge ? tooLarge : 'File tidak valid' }]);
+    const source = err instanceof multer.MulterError ? err.field : undefined;
+    sendBadRequest(res, 'Validasi gagal', [{ field: source ?? field, message: isTooLarge ? tooLarge : 'File tidak valid' }]);
   });
 };
+
+export const singleEvidence = (uploader: multer.Multer, field: string, tooLarge: string) => readEvidence(uploader.single(field), field, tooLarge);
+
+/** Beberapa foto bukti sekaligus, satu untuk tiap field. Terbaca di req.files */
+export const evidenceFiles = (uploader: multer.Multer, fields: [string, ...string[]], tooLarge: string) =>
+  readEvidence(uploader.fields(fields.map((name) => ({ name, maxCount: 1 }))), fields[0], tooLarge);
 
 // Lampiran Chat AI. Jenisnya diperiksa dari nama & isi file di service (ai-analyst/attachments.ts), karena HP
 // sering mengirim .md dan .csv dengan tipe yang salah

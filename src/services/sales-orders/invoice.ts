@@ -1,14 +1,15 @@
 import { checkUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type OfficialDocument, type Signatory } from '../../utils/official-document';
-import { writeDay } from '../../utils/pdf';
+import { rupiah, writeDay } from '../../utils/pdf';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from './model';
+import { payableTotal, transferredAmount } from './model';
 
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
 type InvoiceOrder = Pick<
   SalesOrder,
   | 'so_no' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
-  | 'paid_at' | 'check_code'
+  | 'paid_at' | 'check_code' | 'transfers'
 > & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'quantity' | 'price'>[] };
 type Payment = { method: string; is_test: boolean } | null;
 
@@ -25,7 +26,9 @@ const buildParties = (order: InvoiceOrder, payment: Payment): OfficialDocument['
   },
 ];
 
-const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, confirmed_by, paid_at }: InvoiceOrder, company: string): [Signatory, Signatory] => [
+const unpaidLabel = (order: Pick<SalesOrder, 'transfers'>): string => (transferredAmount(order) > 0 ? 'DIBAYAR SEBAGIAN' : 'BELUM DIBAYAR');
+
+const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, confirmed_by, paid_at, transfers }: InvoiceOrder, company: string): [Signatory, Signatory] => [
   { role: 'Penjual', party: company, mark: { label: 'DITERBITKAN', tone: 'good' }, name: confirmed_by ?? company, note: writeTime(confirmed_at ?? created_at) },
   {
     role: 'Customer',
@@ -33,19 +36,30 @@ const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, 
     name: contact_name,
     ...(paid_at
       ? { mark: { label: 'DIBAYAR', tone: 'good' as const }, note: writeTime(paid_at) }
-      : { mark: { label: 'BELUM DIBAYAR', tone: 'wait' as const }, note: 'Pesanan dikerjakan setelah lunas' }),
+      : { mark: { label: unpaidLabel({ transfers }), tone: 'wait' as const }, note: 'Pesanan dikerjakan setelah lunas' }),
   },
 ];
 
+/** Baru ditransfer sebagian: berapa yang masuk dan berapa sisanya */
+export const transferFacts = (order: Pick<SalesOrder, 'paid_at' | 'total' | 'transfers'>): { label: string; value: string }[] => {
+  const transferred = transferredAmount(order);
+  if (order.paid_at || transferred === 0) return [];
+  return [
+    { label: 'Sudah ditransfer', value: rupiah(transferred) },
+    { label: 'Sisa tagihan', value: rupiah(payableTotal(order) - transferred) },
+  ];
+};
+
 /** Rekening sengaja tidak dicetak: PDF yang diedit bisa mengalihkan uangnya, sedangkan link tagihan tidak */
-const buildFacts = ({ paid_at, note }: InvoiceOrder, payUrl: string | null): OfficialDocument['facts'] => [
-  ...(!paid_at && payUrl
+const buildFacts = (order: InvoiceOrder, payUrl: string | null): OfficialDocument['facts'] => [
+  ...transferFacts(order),
+  ...(!order.paid_at && payUrl
     ? [
         { label: 'Bayar di sini', value: payUrl.replace(/^https?:\/\//, ''), link: payUrl },
         { label: 'Penting', value: 'Rekening tujuan yang benar hanya yang tampil di link itu.' },
       ]
     : []),
-  ...(note ? [{ label: 'Catatan', value: note }] : []),
+  ...(order.note ? [{ label: 'Catatan', value: order.note }] : []),
 ];
 
 /** Invoice satu Sales Order. Sebelum lunas menjadi tagihan dengan link bayar; sesudah lunas menjadi buktinya */
@@ -54,7 +68,7 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     title: 'INVOICE',
     no: order.so_no,
     created_at: order.created_at,
-    status: order.paid_at ? { label: 'LUNAS', tone: 'good' } : { label: 'BELUM DIBAYAR', tone: 'wait' },
+    status: order.paid_at ? { label: 'LUNAS', tone: 'good' } : { label: unpaidLabel(order), tone: 'wait' },
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, payment),
     items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),

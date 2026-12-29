@@ -6,13 +6,16 @@ import type { JwtPayload } from '../../utils/jwt';
 import { uploadDocumentService } from '../documents/service';
 import { notifyDeliveryReceipt } from '../notifications/events';
 import { createPurchaseService } from '../purchases/service';
-import { updateReturnOrder } from '../return-orders/repository';
+import { finishReplacedReturn } from '../return-orders/replacement';
 import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
 import { getSalesOrderService } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
+import { parseHandover, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type LockedOrder } from './lock';
 import type DeliveryOrder from './model';
-import { findDeliveryOrder, sumQuantities, updateDeliveryOrder } from './repository';
+import { findDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
+import { restockReturned } from './stock';
+import type { DeliveryOutcomeInput } from './types';
 import { sendDeliveryNote } from './whatsapp';
 
 export const parsePhoto = (file: Express.Multer.File | undefined) => parseEvidence(file, 'photo', 'Foto surat jalan', 'surat-jalan');
@@ -20,7 +23,7 @@ export const parsePhoto = (file: Express.Multer.File | undefined) => parseEviden
 const today = (): string => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'Asia/Jakarta' }).format(new Date());
 
 /** Ongkir yang ditanggung penjual. Dicatat saat DO selesai, karena sebelumnya DO masih bisa dibatalkan */
-const recordShippingCost = async ({ courier, do_no, shipping_paid_by, shipping_cost, company_id }: DeliveryOrder, requester: JwtPayload, t: Transaction) => {
+const recordShippingCost = async ({ id: delivery_order_id, courier, do_no, shipping_paid_by, shipping_cost, company_id }: DeliveryOrder, requester: JwtPayload, t: Transaction) => {
   if (shipping_paid_by !== 'company' || !shipping_cost) return;
   await createPurchaseService(
     {
@@ -32,29 +35,35 @@ const recordShippingCost = async ({ courier, do_no, shipping_paid_by, shipping_c
       items: [{ item_name: `Ongkir ${do_no}`, quantity: 1, unit: 'kali', unit_price: shipping_cost }],
     },
     requester,
-    t
+    t,
+    { delivery_order_id }
   );
 };
 
+type Receipt = { delivery: DeliveryOrder; receipt_url: string; input: DeliveryOutcomeInput | undefined };
+
 /** Menyelesaikan DO, dan return-nya untuk DO pengganti, atau SO-nya kalau semua barangnya sudah diterima */
-const finishDelivery = async ({ order, status, deliveries }: LockedOrder, delivery: DeliveryOrder, receipt_url: string, requester: JwtPayload, t: Transaction) => {
+const finishDelivery = async ({ order, status }: LockedOrder, { delivery, receipt_url, input }: Receipt, requester: JwtPayload, t: Transaction) => {
+  const { handovers, shortage_reason } = parseHandover(input, delivery);
   const received_at = new Date();
   const received_by = await signerName(requester, t);
-  await updateDeliveryOrder(delivery.id, { status: 'received', receipt_url, received_at, received_by, receipt_reject_reason: null, updated_by: requester.email }, t);
-  await recordShippingCost(delivery, requester, t);
+  await updateDeliveryOrder(delivery.id, { status: 'received', receipt_url, received_at, received_by, receipt_reject_reason: null, shortage_reason, updated_by: requester.email }, t);
+  await saveHandovers(delivery, handovers, t);
+  await restockReturned(order, delivery, handovers, requester.email, t);
+  if (!order.is_test) await recordShippingCost(delivery, requester, t);
   if (delivery.return_order_id) {
-    await updateReturnOrder(delivery.return_order_id, { status: 'done', finished_at: received_at, finished_by: received_by, updated_by: requester.email }, t);
+    await finishReplacedReturn(delivery.return_order_id, { finished_at: received_at, finished_by: received_by, updated_by: requester.email }, t);
     return;
   }
 
-  const received = sumQuantities(deliveries, (row) => row.status === 'received' || row.id === delivery.id);
+  const received = sumQuantities(await findDeliveryOrders(order.id, t), (row) => row.status === 'received');
   const isComplete = order.items.every((item) => (received.get(item.id) ?? 0) >= item.quantity);
-  // SO yang uangnya sudah dikembalikan tetap batal
+  // yang diterima kurang masih harus dikirim; SO yang uangnya sudah dikembalikan tetap batal
   if (isComplete && status === 'paid') await updateSalesOrder(order.id, { status: 'sent', sent_at: received_at, updated_by: requester.email }, t);
 };
 
 /** Foto dari tim sendiri, atau yang dikirim customer lewat chat; pengunggahnya sudah melihatnya, jadi langsung selesai */
-export const receiveDeliveryOrderService = async (order_id: string, id: string, file: Express.Multer.File | undefined, requester: JwtPayload) => {
+export const receiveDeliveryOrderService = async (order_id: string, id: string, input: DeliveryOutcomeInput | undefined, file: Express.Multer.File | undefined, requester: JwtPayload) => {
   const photo = parsePhoto(file);
   await sequelize.transaction(async (t) => {
     const locked = await lockOwnOrder(order_id, requester, t);
@@ -62,18 +71,18 @@ export const receiveDeliveryOrderService = async (order_id: string, id: string, 
     assertStatus(delivery, 'shipping', 'checking');
     const author = { created_by: requester.email, updated_by: requester.email };
     const { file_url } = await uploadDocumentService(photo, { ...author, user_id: requester.user_id, ref_id: delivery.id, ref_type: 'FILE_DELIVERY_ORDER' }, t);
-    await finishDelivery(locked, delivery, file_url, requester, t);
+    await finishDelivery(locked, { delivery, receipt_url: file_url, input }, requester, t);
   });
   await sendDeliveryNote(id);
   return getSalesOrderService(order_id, requester);
 };
 
-export const acceptReceiptService = async (order_id: string, id: string, requester: JwtPayload) => {
+export const acceptReceiptService = async (order_id: string, id: string, input: DeliveryOutcomeInput | undefined, requester: JwtPayload) => {
   await sequelize.transaction(async (t) => {
     const locked = await lockOwnOrder(order_id, requester, t);
     const delivery = pickDelivery(locked.deliveries, id);
     assertStatus(delivery, 'checking');
-    await finishDelivery(locked, delivery, delivery.receipt_url!, requester, t);
+    await finishDelivery(locked, { delivery, receipt_url: delivery.receipt_url!, input }, requester, t);
   });
   await sendDeliveryNote(id);
   return getSalesOrderService(order_id, requester);

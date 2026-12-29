@@ -1,3 +1,12 @@
+/** Isian saat DO diterima atau dibatalkan. Lewat multipart, items berupa teks JSON */
+export interface DeliveryOutcomeInput {
+  /** [{ item_id, received, returned }]; saat dibatalkan cukup { item_id, returned }. returned = kembali ke gudang dan masih baik */
+  items?: unknown;
+  reason?: unknown;
+  /** Hanya saat dibatalkan, untuk produk yang dibuat saat dipesan */
+  is_made?: unknown;
+}
+
 export interface CreateDeliveryOrderInput {
   /** item_id = id produk di Sales Order */
   items?: { item_id: string; quantity: number }[];

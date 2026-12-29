@@ -3,7 +3,7 @@ import sequelize from '../../databases';
 import Company from '../company/model';
 import DeliveryOrderItem from '../delivery-order-items/model';
 import DeliveryOrder from '../delivery-orders/model';
-import { DELIVERY_ATTRIBUTES } from '../delivery-orders/repository';
+import { DELIVERY_ATTRIBUTES, DELIVERY_ITEM_ATTRIBUTES, deliveredSql } from '../delivery-orders/repository';
 import ReturnOrderItem, { type ReturnOrderItemCreationAttributes } from '../return-order-items/model';
 import SalesOrderItem from '../sales-order-items/model';
 import SalesOrder from '../sales-orders/model';
@@ -25,7 +25,7 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'replacements',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: DELIVERY_ITEM_ATTRIBUTES }],
     separate: true,
     order: NEWEST,
   },
@@ -81,7 +81,7 @@ export const sumReturned = async (delivery_ids: string[], t: Transaction): Promi
 export const returnedKey = (delivery_order_id: string, sales_order_item_id: string): string => `${delivery_order_id} ${sales_order_item_id}`;
 
 const HAS_REST = `EXISTS (
-  SELECT 1 FROM delivery_order_items i WHERE i.delivery_order_id = "DeliveryOrder"."id" AND i.quantity > (
+  SELECT 1 FROM delivery_order_items i WHERE i.delivery_order_id = "DeliveryOrder"."id" AND ${deliveredSql('i')} > (
     SELECT COALESCE(SUM(ri.quantity), 0) FROM return_orders r JOIN return_order_items ri ON ri.return_order_id = r.id
     WHERE r.delivery_order_id = i.delivery_order_id AND ri.sales_order_item_id = i.sales_order_item_id AND r.status <> 'cancelled'
   )
@@ -112,7 +112,7 @@ export const findReturnableDeliveries = async (scope: WhereOptions, keyword: str
         {
           model: DeliveryOrderItem,
           as: 'items',
-          attributes: ['sales_order_item_id', 'quantity'],
+          attributes: ['sales_order_item_id', 'quantity', 'received_quantity'],
           include: [{ model: SalesOrderItem, as: 'sales_order_item', attributes: ITEM_ATTRIBUTES }],
           separate: true,
         },
