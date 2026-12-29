@@ -31,9 +31,9 @@ export const findCompanyByUserId = async (user_id: string, t?: Transaction) => {
 };
 
 // paranoid: false supaya kode milik company yang sudah di-soft-delete tetap dianggap terpakai,
-// mencegah nomor dokumen lama bertabrakan dengan company baru
+// mencegah nomor dokumen lama bertabrakan dengan company baru. supplier ikut dicek karena kodenya di kolom yang sama
 export const findCompanyByCode = async (company_code: string, t?: Transaction) => {
-  return Company.findOne({
+  return Company.unscoped().findOne({
     where: { company_code },
     paranoid: false,
     transaction: t,

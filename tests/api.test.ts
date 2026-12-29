@@ -726,7 +726,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/mcp-connections', { name: 'x' })).status, 403);
 
     const profil = (await kasir.call('GET', '/users/profile')).body.data;
-    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Role Pengguna']);
+    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Role Pengguna', 'Supplier']);
     assert.equal((await owner('GET', '/users/profile')).body.data.menus, null);
 
     // data yang dipakai layar Kasir tetap terbaca
@@ -3048,6 +3048,63 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     await putus.close();
     assert.ok(sisa.deleted_at);
     assert.deepEqual([sisa.access_token, sisa.refresh_token], [null, null]);
+  });
+
+  it('supplier tersimpan di companies tanpa ikut terbaca sebagai cabang', async () => {
+    const { owner, pusat, cabang, role, karyawan } = await setup('Pemasok');
+    const b = await cabang('B');
+    const isian = {
+      company_id: b, name: ' Sumber Wangi ', phone: '+62 812-3456-7890', address: 'Jl. Melati 1',
+      bank_name: 'BCA', bank_account_no: '123 456 7890', bank_account_name: 'Budi',
+    };
+    const dibuat = await owner('POST', '/suppliers', isian);
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const { id, created_at, updated_at, ...supplier } = dibuat.body.data;
+    assert.deepEqual(supplier, { ...isian, name: 'Sumber Wangi', phone: '081234567890', bank_account_no: '1234567890' });
+
+    // tidak muncul dan tidak bisa dipakai sebagai cabang di mana pun
+    const cabangs = (await owner('GET', '/cabangs?limit=100')).body;
+    assert.deepEqual([cabangs.meta.total, cabangs.data.some((row: any) => row.id === id)], [2, false]);
+    assert.ok(!(await owner('GET', '/companies')).body.data.some((row: any) => row.id === id));
+    for (const route of [`/cabangs/${id}`, `/cabangs/${id}/summary`, `/companies/${id}`, `/suppliers/${b}`]) {
+      assert.equal((await owner('GET', route)).status, 404, route);
+    }
+    assert.equal((await owner('PUT', `/cabangs/${id}`, { company_name: 'x' })).status, 404);
+    assert.equal((await owner('DELETE', `/cabangs/${id}`)).status, 404);
+    assert.equal((await owner('DELETE', `/suppliers/${b}`)).status, 404);
+    assert.equal((await owner('POST', '/suppliers', { name: 'X', company_id: id })).status, 404);
+    assert.equal((await owner('GET', '/dashboard')).status, 200);
+
+    const salah = async (body: object) => (await owner('POST', '/suppliers', { company_id: b, name: 'Lain', ...body })).body.errors[0].field;
+    assert.equal(await salah({ name: ' ' }), 'name');
+    assert.equal(await salah({ name: 'sumber wangi' }), 'name');
+    assert.equal(await salah({ phone: '123' }), 'phone');
+    assert.equal(await salah({ bank_name: 'BCA' }), 'bank_account_no');
+    // nama yang sama boleh di cabang lain, dan hanya nama yang wajib
+    assert.equal((await owner('POST', '/suppliers', { company_id: pusat, name: 'Sumber Wangi' })).status, 201);
+
+    const cari = async (query: string) => (await owner('GET', `/suppliers?${query}`)).body.meta.total;
+    assert.deepEqual([await cari(''), await cari(`company_id=${b}`), await cari('search=melati'), await cari('search=xyz')], [2, 1, 1, 0]);
+
+    // isian yang tidak dikirim tetap, rekening yang dikosongkan terhapus
+    const diubah = (await owner('PUT', `/suppliers/${id}`, { name: 'Sumber Wangi', address: '', company_id: pusat })).body.data;
+    assert.deepEqual([diubah.address, diubah.phone, diubah.bank_name, diubah.company_id], [null, '081234567890', 'BCA', b]);
+    const kosong = await owner('PUT', `/suppliers/${id}`, { bank_name: '', bank_account_no: '', bank_account_name: '' });
+    assert.equal(kosong.body.data.bank_account_no, null);
+
+    const staf = await karyawan(await role('Pembelian', ['Supplier']), pusat);
+    assert.equal((await staf.call('GET', '/suppliers')).body.meta.total, 1);
+    assert.equal((await staf.call('GET', `/suppliers/${id}`)).status, 404);
+    assert.equal((await staf.call('POST', '/suppliers', { name: 'Y', company_id: b })).status, 404);
+    const kasir = await karyawan(await role('Kasir', ['Kasir']), b);
+    assert.equal((await kasir.call('GET', '/suppliers')).status, 403);
+    const lain = await setup('UsahaLain');
+    assert.equal((await lain.owner('GET', `/suppliers/${id}`)).status, 404);
+
+    assert.equal((await owner('DELETE', `/suppliers/${id}`)).status, 200);
+    assert.equal((await owner('GET', `/suppliers/${id}`)).status, 404);
+    // nama supplier yang sudah dihapus bisa dipakai lagi
+    assert.equal((await owner('POST', '/suppliers', isian)).status, 201);
   });
 
   it('hanya cabang yang diizinkan owner yang terlihat dan bisa diisi', async () => {

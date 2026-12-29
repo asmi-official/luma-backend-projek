@@ -1,8 +1,12 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 
+/** branch = pusat atau cabang; supplier = pemasok bahan, header_id menunjuk ke cabang yang membeli darinya */
+export type CompanyType = 'branch' | 'supplier';
+
 export interface CompanyAttributes {
   id: string;
+  company_type: CompanyType;
   company_name: string;
   company_code: string;
   company_cabang: boolean;
@@ -30,6 +34,7 @@ export interface CompanyCreationAttributes
   extends Optional<
     CompanyAttributes,
     | 'id'
+    | 'company_type'
     | 'company_cabang'
     | 'address'
     | 'phone'
@@ -47,6 +52,7 @@ export interface CompanyCreationAttributes
 
 class Company extends Model<CompanyAttributes, CompanyCreationAttributes> implements CompanyAttributes {
   declare id: string;
+  declare company_type: CompanyType;
   declare company_name: string;
   declare company_code: string;
   declare company_cabang: boolean;
@@ -77,6 +83,7 @@ Company.init(
       defaultValue: DataTypes.UUIDV4,
       primaryKey: true,
     },
+    company_type: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'branch' },
     company_name: {
       type: DataTypes.STRING(255),
       allowNull: false,
@@ -187,6 +194,9 @@ Company.init(
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
+    // hampir semua kode membaca companies sebagai cabang, jadi supplier hanya terbaca kalau diminta
+    defaultScope: { where: { company_type: 'branch' } },
+    scopes: { supplier: { where: { company_type: 'supplier' } } },
   }
 );
 

@@ -77,6 +77,7 @@ luma-backend-projek/
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
 │       ├── shops/                      # Toko online partai satu usaha (tanpa login, tanpa tabel sendiri)
+│       ├── suppliers/                  # Supplier (pemasok), disimpan di tabel companies
 │       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
 │       ├── sales-order-items/          # Produk di setiap SO
 │       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
@@ -609,6 +610,20 @@ Untuk semua akun yang login. Pembeli baru mendaftar lewat `/users/register` deng
 
 - Harga dan minimal order dibaca dari server; 409 kalau `total` berbeda atau jumlahnya kurang dari `min_order`
 - Maksimal 5 kali pesan per menit per akun (429)
+
+### Supplier — `/api/suppliers`
+Butuh menu `Supplier` (Data Master). Karyawan hanya melihat supplier cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar urut nama. `company_id`, `search` (nama, nomor WhatsApp, alamat), `page`, `limit` |
+| GET | `/:id` | Bearer | Satu supplier |
+| POST | `/` | Bearer | `{ company_id, name, phone, address, bank_name, bank_account_no, bank_account_name }`. Hanya `name` yang wajib |
+| PUT | `/:id` | Bearer | Isian yang berubah. Cabangnya tidak bisa diganti |
+| DELETE | `/:id` | Bearer | Hapus (soft delete) |
+
+- Disimpan di `companies` dengan `company_type` `supplier`; `header_id` = cabang yang membeli darinya. Model `Company` hanya membaca cabang (`defaultScope`), supplier lewat `Company.scope('supplier')`. SQL langsung ke `companies` wajib menyaring `company_type`
+- Rekening diisi ketiganya atau tidak sama sekali. Nama tidak boleh sama dalam satu cabang
 
 ### Sales Order — `/api/sales-orders`
 Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya.

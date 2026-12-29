@@ -1,6 +1,6 @@
 import { invalid } from '../../utils/app-error';
 
-/** Rekening cabang untuk pembayaran transfer Sales Order: ketiganya terisi atau ketiganya kosong */
+/** Rekening cabang (transfer Sales Order) atau supplier: ketiganya terisi atau ketiganya kosong */
 export interface BankAccount {
   bank_name: string | null;
   bank_account_no: string | null;
