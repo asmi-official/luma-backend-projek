@@ -3,7 +3,7 @@ import type { DocumentCheck } from '../document-checks/types';
 import { findSalesOrders } from '../sales-orders/repository';
 import type { OrderWithItems } from './lock';
 import type { DeliveryOrderStatus } from './model';
-import { shippedItems } from './note';
+import { shippedItems, shortageFacts } from './note';
 import { findDeliveryOrderByCheckCode } from './repository';
 
 const STATES: Record<DeliveryOrderStatus, Pick<DocumentCheck, 'state' | 'status'>> = {
@@ -29,6 +29,7 @@ export const checkDeliveryOrder = async (check_code: string): Promise<DocumentCh
       { label: 'Penerima', value: order!.buyer_name },
       { label: 'Untuk', value: order!.so_no },
       ...(delivery.return_order ? [{ label: 'Pengganti return', value: delivery.return_order.return_no }] : []),
+      ...shortageFacts(order!, delivery),
     ],
     items: shippedItems(order!, delivery),
     events: [

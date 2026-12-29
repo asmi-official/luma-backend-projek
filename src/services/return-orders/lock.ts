@@ -37,7 +37,7 @@ export const lockReturn = async (id: string, requester: JwtPayload, t: Transacti
   const locked = await lockOwnOrder((await readOwnReturn(id, requester, t)).sales_order_id!, requester, t);
   const current = await readOwnReturn(id, requester, t);
   assertReturnStatus(current, ...allowed);
-  return { locked, current, activeDelivery: current.replacements.find(({ status }) => status !== 'cancelled') };
+  return { locked, current, sentDeliveries: current.replacements.filter(({ status }) => status !== 'cancelled') };
 };
 
 const FILE_REF_TYPE = 'FILE_RETURN_ORDER';

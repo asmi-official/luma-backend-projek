@@ -17,7 +17,7 @@ import type { CreateTransactionInput } from '../transactions/types';
 import { maskPhone, parsePayment } from '../transactions/validation';
 import { buildInvoice } from './delivery';
 import type SalesOrder from './model';
-import { isTransferToCheck } from './model';
+import { isTransferToCheck, payableTotal, transferredAmount } from './model';
 import { findSalesOrders } from './repository';
 import { assertHasInvoice } from './service';
 import { prepareOrderSale } from './settlement';
@@ -53,12 +53,14 @@ const toPayment = (transaction: SalesTransaction | null) => {
   return { ...toPublicPayment(payment_method?.value_param ?? null, transaction.payment_proof), is_test: transaction.is_test };
 };
 
-const getOptions = async ({ status, owner_id, total }: SalesOrder, branch: Awaited<ReturnType<typeof findCompanyById>>) => {
-  if (status !== 'confirmed') return { methods: [], banks: [], ewallets: [], transfer: null };
-  const methods = await sequelize.transaction((t) => getCustomerPaymentMethods(owner_id, t));
+const getOptions = async (order: SalesOrder, branch: Awaited<ReturnType<typeof findCompanyById>>) => {
+  const none = { methods: [], banks: [], ewallets: [] };
+  if (order.status !== 'confirmed') return { ...none, transfer: null };
+  const methods = await sequelize.transaction((t) => getCustomerPaymentMethods(order.owner_id, t));
   const { bank_name, bank_account_no, bank_account_name } = branch ?? {};
   return {
-    ...getPayableOptions(methods, Math.round(Number(total))),
+    // pembayaran online selalu sebesar tagihan penuh, jadi sisa transfer hanya bisa dilunasi dengan transfer lagi
+    ...(order.transfers.length > 0 ? none : getPayableOptions(methods, payableTotal(order))),
     transfer: bank_name && bank_account_no ? { bank_name, account_no: bank_account_no, account_name: bank_account_name } : null,
   };
 };
@@ -84,6 +86,9 @@ export const getSalesInvoiceService = async (id: string) => {
     branch: { id: order.company_id, name: branch?.company_name ?? '-', address: branch?.address ?? null },
     items: order.items.map(({ id: item_id, product_name, unit, quantity, price, lead_time_days }) => ({ id: item_id, product_name, unit, quantity, price, lead_time_days })),
     total: order.total,
+    transferred: transferredAmount(order),
+    remaining: order.paid_at ? 0 : Math.max(0, payableTotal(order) - transferredAmount(order)),
+    refund: order.refund_due ? { amount: order.refund_due, refunded_at: order.refunded_at } : null,
     options: await getOptions(order, branch),
     payment: toPayment(payment),
     deliveries: toCustomerDeliveries(order.deliveries),
@@ -121,6 +126,7 @@ const isPaidAfterClosing = async (id: string): Promise<boolean> => {
 
 export const paySalesInvoiceService = async (id: string, input: CreateTransactionInput) => {
   const order = await readPayableOrder(id);
+  if (order.transfers.length > 0) throw new ConflictError('Pesanan ini sudah dibayar sebagian dengan transfer. Kirim sisanya dengan transfer juga.');
   const payment = parseOnlinePayment(input, order.contact_phone);
   if (await isPaidAfterClosing(id)) return getSalesInvoiceService(id);
 

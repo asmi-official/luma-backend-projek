@@ -26,7 +26,7 @@ export const getDeliveryNote = async (req: Request, res: Response): Promise<void
 
 export const receiveDeliveryOrder = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await receiveDeliveryOrderService(...ids(req), req.file, req.user!), 'DO selesai');
+    sendSuccess(res, await receiveDeliveryOrderService(...ids(req), req.body, req.file, req.user!), 'DO selesai');
   } catch (err) {
     handleError(err, res);
   }
@@ -42,7 +42,7 @@ export const cancelDeliveryOrder = async (req: Request, res: Response): Promise<
 
 export const acceptReceipt = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await acceptReceiptService(...ids(req), req.user!), 'DO selesai');
+    sendSuccess(res, await acceptReceiptService(...ids(req), req.body, req.user!), 'DO selesai');
   } catch (err) {
     handleError(err, res);
   }

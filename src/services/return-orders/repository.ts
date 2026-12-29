@@ -3,7 +3,7 @@ import sequelize from '../../databases';
 import Company from '../company/model';
 import DeliveryOrderItem from '../delivery-order-items/model';
 import DeliveryOrder from '../delivery-orders/model';
-import { DELIVERY_ATTRIBUTES } from '../delivery-orders/repository';
+import { DELIVERY_ATTRIBUTES, DELIVERY_ITEM_ATTRIBUTES, deliveredSql } from '../delivery-orders/repository';
 import PurchaseOrderItem from '../purchase-order-items/model';
 import PurchaseOrder from '../purchase-orders/model';
 import ReturnOrderItem, { type ReturnOrderItemCreationAttributes } from '../return-order-items/model';
@@ -29,7 +29,7 @@ const includeRelations = [
     model: DeliveryOrder,
     as: 'replacements',
     attributes: DELIVERY_ATTRIBUTES,
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'stock_before', 'made_to_order'] }],
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: DELIVERY_ITEM_ATTRIBUTES }],
     separate: true,
     order: NEWEST,
   },
@@ -110,7 +110,7 @@ export const sumReturned = async (delivery_ids: string[], t: Transaction): Promi
 export const returnedKey = (delivery_order_id: string, sales_order_item_id: string): string => `${delivery_order_id} ${sales_order_item_id}`;
 
 const HAS_REST = `EXISTS (
-  SELECT 1 FROM delivery_order_items i WHERE i.delivery_order_id = "DeliveryOrder"."id" AND i.quantity > (
+  SELECT 1 FROM delivery_order_items i WHERE i.delivery_order_id = "DeliveryOrder"."id" AND ${deliveredSql('i')} > (
     SELECT COALESCE(SUM(ri.quantity), 0) FROM return_orders r JOIN return_order_items ri ON ri.return_order_id = r.id
     WHERE r.delivery_order_id = i.delivery_order_id AND ri.sales_order_item_id = i.sales_order_item_id AND r.status <> 'cancelled'
   )
@@ -141,7 +141,7 @@ export const findReturnableDeliveries = async (scope: WhereOptions, keyword: str
         {
           model: DeliveryOrderItem,
           as: 'items',
-          attributes: ['sales_order_item_id', 'quantity'],
+          attributes: ['sales_order_item_id', 'quantity', 'received_quantity'],
           include: [{ model: SalesOrderItem, as: 'sales_order_item', attributes: ITEM_ATTRIBUTES }],
           separate: true,
         },
@@ -183,7 +183,7 @@ export const sumUnfulfilled = async (sales_order_ids: string[], t: Transaction, 
 // barang SO yang belum masuk DO dan belum masuk return
 const HAS_UNSENT = `EXISTS (
   SELECT 1 FROM sales_order_items i WHERE i.sales_order_id = "SalesOrder"."id" AND i.quantity > COALESCE((
-    SELECT SUM(di.quantity) FROM delivery_order_items di JOIN delivery_orders d ON d.id = di.delivery_order_id
+    SELECT SUM(${deliveredSql('di')}) FROM delivery_order_items di JOIN delivery_orders d ON d.id = di.delivery_order_id
     WHERE di.sales_order_item_id = i.id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
   ), 0) + COALESCE((
     SELECT SUM(ri.quantity) FROM return_order_items ri JOIN return_orders r ON r.id = ri.return_order_id
@@ -207,7 +207,7 @@ export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { i
           model: DeliveryOrder,
           as: 'deliveries',
           attributes: ['id', 'status', 'return_order_id'],
-          include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
+          include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity', 'received_quantity'] }],
           separate: true,
         },
       ],

@@ -38,7 +38,7 @@ import {
 import type SalesTransaction from './model';
 import { createOnlineSale, prepareSale, requirePaymentAccount, toAccount } from './sale';
 import { returnSaleStock, takeSaleStock } from './stock';
-import { assertEnoughCash, parseDelivered, parseItems, parseOrderState, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
+import { assertEnoughCash, parseDelivered, parseItems, parseOrderState, parsePayment, parseRefundReason, parseSellable, type PaymentChoice } from './validation';
 import type { CreateTransactionInput, CustomerOrderListQuery, Requester, TransactionListQuery } from './types';
 
 const NOT_FOUND = 'Transaksi tidak ditemukan';
@@ -171,28 +171,30 @@ export const sendReceiptService = async (id: string, input: { phone?: unknown } 
 };
 
 /**
- * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan dan stok produknya kembali.
- * Bahan produk yang dibuat saat dipesan hanya kembali kalau pesanannya belum dibuat (`is_made`).
+ * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan.
+ * Stok produk hanya kembali kalau barangnya masih bisa dijual (`is_sellable`), dan bahan produk yang dibuat saat dipesan
+ * hanya kalau pesanannya belum dibuat (`is_made`).
  * Uangnya dikembalikan kasir sendiri, juga untuk QRIS; Luma tidak menarik uang dari Midtrans.
  * Untuk Sales Order hanya pembayaran gandanya; uang SO dikembalikan lewat Return.
  */
-export const refundTransactionService = async (id: string, input: { reason?: unknown; is_made?: unknown } | undefined, requester: Requester) => {
+export const refundTransactionService = async (id: string, input: { reason?: unknown; is_made?: unknown; is_sellable?: unknown } | undefined, requester: Requester) => {
   const reason = parseRefundReason(input?.reason);
+  const is_sellable = parseSellable(input?.is_sellable);
   return sequelize.transaction(async (t) => {
     const { items } = await readOwnTransaction(id, requester, t);
     const transaction = (await lockTransaction(id, t))!;
     if (transaction.status !== 'paid') throw new ConflictError('Hanya transaksi lunas yang bisa dibatalkan');
     if (transaction.sales_order_id) await assertRefundableOutsideReturn(transaction.sales_order_id, t);
     const is_made = !transaction.is_test && items.some(({ made_to_order }) => made_to_order) ? parseIsMade(input?.is_made) : false;
-
+    const hasStock = !transaction.is_test && !transaction.sales_order_id && items.some(({ made_to_order }) => !made_to_order);
     const refund_shift_id = await holdRefundShift(transaction.company_id, transaction.shift_id, requester.user_id, t);
     await updateTransaction(
       id,
-      { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, updated_by: requester.email },
+      { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, refund_restocked: hasStock ? is_sellable : null, updated_by: requester.email },
       t
     );
     // pembayaran tes dan Sales Order tidak pernah memotong stok
-    if (!transaction.is_test && !transaction.sales_order_id) await returnSaleStock(id, is_made, requester.email, t);
+    if (!transaction.is_test && !transaction.sales_order_id) await returnSaleStock(id, { is_made, is_sellable }, requester.email, t);
     const refunded = (await findTransactionById(id, t))!;
     if (!transaction.is_test) await notifyRefund(refunded, reason, t);
     return refunded;

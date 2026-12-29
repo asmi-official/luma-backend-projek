@@ -135,7 +135,7 @@ export const createPurchaseService = async (
   input: CreatePurchaseInput,
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
-  file?: Express.Multer.File
+  { file, delivery_order_id }: { file?: Express.Multer.File; delivery_order_id?: string } = {}
 ) => {
   const errors: { field: string; message: string }[] = [];
   if (!input.purchase_date) errors.push({ field: 'purchase_date', message: 'Tanggal belanja wajib diisi' });
@@ -193,6 +193,7 @@ export const createPurchaseService = async (
       status: input.status ?? 'Draft',
       attachment_id: attachment.id,
       attachment_url: attachment.url,
+      delivery_order_id,
       user_id: requester.user_id,
       owner_id,
       created_by: requester.email,
@@ -354,6 +355,7 @@ export const deletePurchaseService = async (
 ) => {
   const purchase = await getPurchaseByIdService(id, requester, t);
   if (purchase.purchase_order_id) throw new ConflictError('Pengeluaran ini tercatat dari Purchase Order, jadi tidak bisa dihapus');
+  if (purchase.delivery_order_id) throw new ConflictError('Pengeluaran ini ongkir dari Delivery Order, jadi tidak bisa dihapus');
 
   // bukti belanja ikut dihapus supaya filenya tidak tertinggal di disk
   if (purchase.attachment_id) {

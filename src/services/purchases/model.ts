@@ -23,6 +23,8 @@ export interface PurchaseAttributes {
   attachment_url?: string | null;
   /** Terisi untuk pembayaran PO dan uang kembali dari supplier; baris ini tidak bisa diubah atau dihapus */
   purchase_order_id?: string | null;
+  /** Terisi untuk ongkir DO yang ditanggung penjual; juga tidak bisa dihapus */
+  delivery_order_id?: string | null;
   user_id: string;
   owner_id: string;
   created_at?: Date;
@@ -44,6 +46,7 @@ export interface PurchaseCreationAttributes
     | 'attachment_id'
     | 'attachment_url'
     | 'purchase_order_id'
+    | 'delivery_order_id'
     | 'deleted_at'
     | 'deleted_by'
   > {}
@@ -63,6 +66,7 @@ class Purchase
   declare attachment_id: string | null;
   declare attachment_url: string | null;
   declare purchase_order_id: string | null;
+  declare delivery_order_id: string | null;
   declare user_id: string;
   declare owner_id: string;
   declare created_at: Date;
@@ -174,6 +178,11 @@ Purchase.init(
       defaultValue: null,
     },
     purchase_order_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+    },
+    delivery_order_id: {
       type: DataTypes.UUID,
       allowNull: true,
       defaultValue: null,

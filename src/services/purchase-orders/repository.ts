@@ -10,11 +10,13 @@ import type { PurchaseOrderStage } from './validation';
 
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
 
+const RECEIPT_ITEM_ATTRIBUTES = ['purchase_order_item_id', 'quantity', 'rejected_quantity', 'reject_reason', 'bonus_quantity', 'excess_quantity', 'inventory_id'];
+
 export const receiptInclude = {
   model: PurchaseReceipt,
   as: 'receipts',
-  attributes: ['id', 'purchase_order_id', 'return_order_id', 'photo_url', 'received_by', 'recorded_by', 'created_at'],
-  include: [{ model: PurchaseReceiptItem, as: 'items', attributes: ['purchase_order_item_id', 'quantity', 'inventory_id'] }],
+  attributes: ['id', 'purchase_order_id', 'return_order_id', 'photo_url', 'reject_photo_url', 'received_by', 'recorded_by', 'created_at'],
+  include: [{ model: PurchaseReceiptItem, as: 'items', attributes: RECEIPT_ITEM_ATTRIBUTES }],
   separate: true,
   order: [['created_at', 'ASC'], ['id', 'ASC']] as OrderItem[],
 };

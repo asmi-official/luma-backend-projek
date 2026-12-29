@@ -36,6 +36,7 @@ export interface DeliveryOrderAttributes {
   received_by: string | null;
   cancelled_by: string | null;
   cancel_reason: string | null;
+  shortage_reason: string | null; // kenapa yang diterima customer kurang dari yang dikirim
   received_at: Date | null;
   cancelled_at: Date | null;
   /** Surat jalan terakhir terkirim ke WhatsApp customer */
@@ -50,7 +51,7 @@ export interface DeliveryOrderAttributes {
 
 export type DeliveryOrderCreationAttributes = Optional<
   DeliveryOrderAttributes,
-  'status' | 'return_order_id' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'received_at' | 'cancelled_at'
+  'status' | 'return_order_id' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'shortage_reason' | 'received_at' | 'cancelled_at'
   | 'note_sent_at' | 'check_code'
 >;
 
@@ -76,6 +77,7 @@ class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreation
   declare received_by: string | null;
   declare cancelled_by: string | null;
   declare cancel_reason: string | null;
+  declare shortage_reason: string | null;
   declare received_at: Date | null;
   declare cancelled_at: Date | null;
   declare note_sent_at: Date | null;
@@ -121,6 +123,7 @@ DeliveryOrder.init(
     received_by: { type: DataTypes.STRING, allowNull: true },
     cancelled_by: { type: DataTypes.STRING, allowNull: true },
     cancel_reason: { type: DataTypes.STRING(200), allowNull: true },
+    shortage_reason: { type: DataTypes.STRING(200), allowNull: true },
     received_at: { type: DataTypes.DATE, allowNull: true },
     cancelled_at: { type: DataTypes.DATE, allowNull: true },
     note_sent_at: { type: DataTypes.DATE, allowNull: true },

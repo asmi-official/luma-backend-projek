@@ -93,6 +93,32 @@ export const parseItemAmounts = (value: unknown, verb: 'datang' | 'dikembalikan'
   return amounts;
 };
 
+/** Satu barang yang datang. `extra` = nasib kelebihannya */
+export type ArrivedItem = { arrived: number; rejected: number; reject_reason: string | null; extra: 'return' | 'bonus' | undefined };
+
+const parseArrivedItem = (item: Record<string, unknown>, arrived: number, path: string): ArrivedItem => {
+  const rejected = parseAmount(item['rejected'] ?? 0, `${path}.rejected`);
+  if (rejected > arrived) throw invalid(`${path}.rejected`, 'Yang ditolak tidak boleh lebih dari yang datang');
+  return {
+    arrived,
+    rejected,
+    reject_reason: rejected > 0 ? requireText(item['reject_reason'], `${path}.reject_reason`, 'Alasan ditolak', 200) : null,
+    extra: oneOf(item['extra'], `${path}.extra`, ['return', 'bonus']),
+  };
+};
+
+/** Kedatangan barang PO, lengkap dengan yang ditolak dan kelebihannya */
+export const parseArrival = (input: ReceiveGoodsInput = {}) => {
+  const { amounts, received_by } = parseReceipt(input);
+  const rows = readJson(input.items) as Record<string, unknown>[];
+  const items = new Map<string, ArrivedItem>();
+  rows.forEach((row, i) => {
+    const id = String(row['item_id']).toLowerCase();
+    if (amounts.has(id)) items.set(id, parseArrivedItem(row, amounts.get(id)!, `items[${i}]`));
+  });
+  return { items, received_by };
+};
+
 export const parseReceipt = (input: ReceiveGoodsInput = {}) => ({
   amounts: parseItemAmounts(input.items, 'datang'),
   received_by: requireText(input.received_by, 'received_by', 'Nama penerima', 100),
@@ -105,7 +131,7 @@ export const parsePaidDate = (value: unknown): string => {
 };
 
 const oneOf = <T extends string>(value: unknown, field: string, known: readonly T[]): T | undefined => {
-  if (value === undefined || value === '') return undefined;
+  if (value === undefined || value === null || value === '') return undefined;
   const found = known.find((option) => option === value);
   if (!found) throw invalid(field, `Pilihan harus salah satu dari: ${known.join(', ')}`);
   return found;

@@ -7,7 +7,7 @@ import { wibDate } from '../../utils/time';
 import { signerName } from '../delivery-orders/lock';
 import { saveOrderFile } from '../purchase-orders/lock';
 import { parseTransferProof } from '../purchase-orders/payment';
-import { parseSupplierNote, saveArrival } from '../purchase-orders/receipt';
+import { acceptedLine, parseSupplierNote, saveArrival } from '../purchase-orders/receipt';
 import type { ReceiveGoodsInput } from '../purchase-orders/types';
 import { parseReceipt } from '../purchase-orders/validation';
 import { recordOrderRefund } from '../purchases/purchase-order';
@@ -41,7 +41,8 @@ export const receiveReplacementService = async (id: string, input: ReceiveGoodsI
     if ([...amounts.keys()].some((item_id) => !current.items.some((item) => item.purchase_order_item_id === item_id))) {
       throw invalid('items', 'Ada barang yang tidak ada di return ini');
     }
-    await saveArrival(order, { amounts, received_by, photo, return_order_id: id, notes: `Pengganti ${current.return_no}` }, requester, t);
+    const lines = new Map([...amounts].map(([item_id, quantity]) => [item_id, acceptedLine(quantity)]));
+    await saveArrival(order, { lines, received_by, photo, return_order_id: id, notes: `Pengganti ${current.return_no}` }, requester, t);
     const isComplete = rests.every((rest) => rest === 0);
     if (isComplete) await updateReturnOrder(id, { ...(await finished(requester, t)), updated_by: requester.email }, t);
     return isComplete;

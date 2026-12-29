@@ -6,7 +6,7 @@ import { assertUuid } from '../../utils/quantity';
 import { branchScope, resolveOwnerId } from '../access/service';
 import { lockOwnOrder, pickDelivery, type LockedOrder } from '../delivery-orders/lock';
 import type DeliveryOrder from '../delivery-orders/model';
-import { findDeliveryOrder, sumQuantities } from '../delivery-orders/repository';
+import { deliveredQuantity, findDeliveryOrder, sumQuantities } from '../delivery-orders/repository';
 import type SalesOrderItem from '../sales-order-items/model';
 import { findReturnableDeliveries, findUnsentOrders, returnedKey, sumReturned, sumUnfulfilled } from './repository';
 import type { CreateReturnOrderInput, ReturnOrderListQuery } from './types';
@@ -29,12 +29,12 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
         received_at,
         so_no: sales_order.so_no,
         buyer_name: sales_order.buyer_name,
-        items: items.map(({ sales_order_item_id, quantity, sales_order_item: { product_name, unit, price } }) => ({
+        items: items.map(({ sales_order_item_id, quantity, received_quantity, sales_order_item: { product_name, unit, price } }) => ({
           item_id: sales_order_item_id,
           product_name,
           unit,
           price,
-          rest: quantity - (returned.get(returnedKey(id, sales_order_item_id)) ?? 0),
+          rest: deliveredQuantity({ quantity, received_quantity }) - (returned.get(returnedKey(id, sales_order_item_id)) ?? 0),
         })),
       })),
     };
@@ -87,7 +87,7 @@ const readDamagedRest = async (delivery: DeliveryOrder, own: Map<string, number>
   const returned = await sumReturned([delivery.id], t);
   return (id: string): number | null => {
     const sent = delivery.items.find(({ sales_order_item_id }) => sales_order_item_id === id);
-    return sent ? sent.quantity - (returned.get(returnedKey(delivery.id, id)) ?? 0) + (own.get(id) ?? 0) : null;
+    return sent ? deliveredQuantity(sent) - (returned.get(returnedKey(delivery.id, id)) ?? 0) + (own.get(id) ?? 0) : null;
   };
 };
 

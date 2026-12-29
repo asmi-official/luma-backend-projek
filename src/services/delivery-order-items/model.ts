@@ -12,10 +12,14 @@ export interface DeliveryOrderItemAttributes {
   stock_before: number | null;
   /** Dibuat saat dipesan, jadi yang dipotong bahannya */
   made_to_order: boolean;
+  /** Yang diterima customer. null = belum dijawab, atau sama dengan yang dikirim */
+  received_quantity: number | null;
+  /** Yang kembali ke gudang dalam keadaan baik, dari DO yang diterima kurang atau dibatalkan */
+  returned_quantity: number | null;
   owner_id: string;
 }
 
-export type DeliveryOrderItemCreationAttributes = Optional<DeliveryOrderItemAttributes, 'id' | 'stock_before' | 'made_to_order'>;
+export type DeliveryOrderItemCreationAttributes = Optional<DeliveryOrderItemAttributes, 'id' | 'stock_before' | 'made_to_order' | 'received_quantity' | 'returned_quantity'>;
 
 class DeliveryOrderItem extends Model<DeliveryOrderItemAttributes, DeliveryOrderItemCreationAttributes> implements DeliveryOrderItemAttributes {
   declare id: string;
@@ -24,6 +28,8 @@ class DeliveryOrderItem extends Model<DeliveryOrderItemAttributes, DeliveryOrder
   declare quantity: number;
   declare stock_before: number | null;
   declare made_to_order: boolean;
+  declare received_quantity: number | null;
+  declare returned_quantity: number | null;
   declare owner_id: string;
   declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit' | 'price'>;
 
@@ -41,6 +47,8 @@ DeliveryOrderItem.init(
     quantity: { type: DataTypes.INTEGER, allowNull: false },
     stock_before: { type: DataTypes.INTEGER, allowNull: true },
     made_to_order: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    received_quantity: { type: DataTypes.INTEGER, allowNull: true },
+    returned_quantity: { type: DataTypes.INTEGER, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },
   { sequelize, tableName: 'delivery_order_items', underscored: true, timestamps: false }

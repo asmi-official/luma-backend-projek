@@ -11,19 +11,21 @@ import { settleUnfulfilled } from '../sales-orders/settlement';
 import { parseReason } from '../sales-orders/validation';
 import { findPaidOrderPayment } from '../transactions/repository';
 import { lockReturn, readReturnView, saveReturnFile } from './lock';
+import { pendingReplacements } from './replacement';
 import { saveRefundShares, updateReturnOrder } from './repository';
 import { getReturnOrderService } from './service';
 import { splitRefund } from './validation';
 import { sendReturnDocument } from './whatsapp';
 
-/** Barang pengganti dikirim dengan DO tanpa tagihan; return-nya selesai saat DO itu diterima customer */
+/** Barang pengganti dikirim dengan DO tanpa tagihan; return-nya selesai saat semuanya diterima customer */
 export const sendReplacementService = async (id: string, input: CreateDeliveryOrderInput | undefined, requester: JwtPayload) => {
   const shipping = parseShipping(input);
   const { delivery_id, result } = await sequelize.transaction(async (t) => {
-    const { locked, current, activeDelivery } = await lockReturn(id, requester, t, 'open');
+    const { locked, current, sentDeliveries } = await lockReturn(id, requester, t, 'open');
     if (current.resolution !== 'replacement') throw new ConflictError('Return ini diselesaikan dengan uang kembali');
-    if (activeDelivery) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${activeDelivery.do_no}`);
-    const quantities = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
+    const running = sentDeliveries.find(({ status }) => status !== 'received');
+    if (running) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${running.do_no}`);
+    const quantities = pendingReplacements(current, ({ status }) => status !== 'cancelled');
     const delivery_id = await issueDelivery({ order: locked.order, quantities, shipping, return_order_id: current.id }, requester, t);
     return { delivery_id, result: await readReturnView(id, requester, t) };
   });
@@ -61,8 +63,9 @@ export const refundReturnService = async (id: string, file: Express.Multer.File 
 export const cancelReturnOrderService = async (id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
   const cancel_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
-    const { activeDelivery } = await lockReturn(id, requester, t, 'proposed', 'revising', 'open');
-    if (activeDelivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${activeDelivery.do_no}`);
+    const [delivery] = (await lockReturn(id, requester, t, 'proposed', 'revising', 'open')).sentDeliveries;
+    if (delivery?.status === 'received') throw new ConflictError(`Sebagian barang penggantinya sudah diterima customer lewat ${delivery.do_no}. Kirim sisanya`);
+    if (delivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${delivery.do_no}`);
     await updateReturnOrder(id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
   });
   await sendReturnDocument(id);

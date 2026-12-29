@@ -30,6 +30,7 @@ import {
 } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
+import { assertTypeChangeable } from './running-supply';
 import { resolveBusinessType } from './business-type';
 import { parseBankAccount } from './bank-account';
 import { parseTaxRate } from './tax';
@@ -426,6 +427,9 @@ export const updateCabangService = async (
     ]);
   }
 
+  const business_type_id = input.business_type_id === undefined ? target.business_type_id : await resolveBusinessType(input.business_type_id, t);
+  await assertTypeChangeable(target, business_type_id, t);
+
   // field diambil eksplisit supaya company_cabang/header_id/owner_id
   // tidak bisa ikut tertimpa lewat body request
   await updateCompany(
@@ -437,7 +441,7 @@ export const updateCabangService = async (
       ...(input.open_time !== undefined && { open_time: normalizeTime(input.open_time, 'open_time') }),
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
       ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
-      ...(input.business_type_id !== undefined && { business_type_id: await resolveBusinessType(input.business_type_id, t) }),
+      business_type_id,
       ...parseBankAccount(input),
       updated_by: requester.email,
     },
