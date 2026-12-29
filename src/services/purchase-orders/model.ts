@@ -35,6 +35,15 @@ export interface PurchaseOrderAttributes {
   issued_by: string;
   /** PDF terakhir terkirim ke WhatsApp supplier; null = belum pernah berhasil */
   sent_at: Date | null;
+  /** Kode di QR. Berbeda dari id, yang membuka halaman persetujuan supplier */
+  check_code: string;
+  /** Supplier menekan Saya Setuju; null = belum resmi, tetapi barangnya tetap bisa diterima */
+  approved_at: Date | null;
+  approved_by: string | null;
+  /** Permintaan terakhir supplier; tidak berlaku lagi sesudah ia setuju */
+  change_requested_at: Date | null;
+  change_requested_by: string | null;
+  change_request: string | null;
   paid_at: Date | null;
   paid_by: string | null;
   paid_amount: number | null;
@@ -57,6 +66,12 @@ export type PurchaseOrderCreationAttributes = Optional<
   PurchaseOrderAttributes,
   | 'status'
   | 'sent_at'
+  | 'check_code'
+  | 'approved_at'
+  | 'approved_by'
+  | 'change_requested_at'
+  | 'change_requested_by'
+  | 'change_request'
   | 'paid_at'
   | 'paid_by'
   | 'paid_amount'
@@ -87,6 +102,12 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
   declare total: number;
   declare issued_by: string;
   declare sent_at: Date | null;
+  declare check_code: string;
+  declare approved_at: Date | null;
+  declare approved_by: string | null;
+  declare change_requested_at: Date | null;
+  declare change_requested_by: string | null;
+  declare change_request: string | null;
   declare paid_at: Date | null;
   declare paid_by: string | null;
   declare paid_amount: number | null;
@@ -144,6 +165,12 @@ PurchaseOrder.init(
     },
     issued_by: { type: DataTypes.STRING, allowNull: false },
     sent_at: { type: DataTypes.DATE, allowNull: true },
+    check_code: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },
+    approved_at: { type: DataTypes.DATE, allowNull: true },
+    approved_by: { type: DataTypes.STRING(100), allowNull: true },
+    change_requested_at: { type: DataTypes.DATE, allowNull: true },
+    change_requested_by: { type: DataTypes.STRING(100), allowNull: true },
+    change_request: { type: DataTypes.STRING(500), allowNull: true },
     paid_at: { type: DataTypes.DATE, allowNull: true },
     paid_by: { type: DataTypes.STRING, allowNull: true },
     paid_amount: {
