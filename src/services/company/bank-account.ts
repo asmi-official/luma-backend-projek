@@ -1,6 +1,6 @@
 import { invalid } from '../../utils/app-error';
 
-/** Rekening cabang untuk pembayaran transfer Sales Order: ketiganya terisi atau ketiganya kosong */
+/** Rekening cabang (transfer Sales Order) atau supplier: ketiganya terisi atau ketiganya kosong. Untuk supplier wajib terisi */
 export interface BankAccount {
   bank_name: string | null;
   bank_account_no: string | null;
@@ -16,11 +16,11 @@ const FIELDS = [
 type BankAccountInput = { [K in keyof BankAccount]?: unknown };
 
 /** Kosong kalau tidak ada yang dikirim, jadi rekening yang tersimpan tidak ikut terhapus */
-export const parseBankAccount = (input: BankAccountInput): Partial<BankAccount> => {
-  if (FIELDS.every(([field]) => input[field] === undefined)) return {};
+export const parseBankAccount = (input: BankAccountInput, { required = false } = {}): Partial<BankAccount> => {
+  if (!required && FIELDS.every(([field]) => input[field] === undefined)) return {};
 
   const text = (field: keyof BankAccount): string => (typeof input[field] === 'string' ? input[field].trim() : '');
-  if (FIELDS.every(([field]) => !text(field))) return { bank_name: null, bank_account_no: null, bank_account_name: null };
+  if (!required && FIELDS.every(([field]) => !text(field))) return { bank_name: null, bank_account_no: null, bank_account_name: null };
 
   for (const [field, label, max] of FIELDS) {
     if (!text(field)) throw invalid(field, `${label} wajib diisi`);

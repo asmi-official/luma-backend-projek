@@ -16,5 +16,5 @@ export const deleteBusinessData = async (owner_id: string, t: Transaction): Prom
   const others = Object.values(sequelize.models).filter(
     (model) => 'owner_id' in model.getAttributes() && !last.some((referenced) => referenced === model)
   );
-  for (const model of [...others, ...last]) await model.destroy({ where: { owner_id }, force: true, transaction: t });
+  for (const model of [...others, ...last]) await model.unscoped().destroy({ where: { owner_id }, force: true, transaction: t });
 };

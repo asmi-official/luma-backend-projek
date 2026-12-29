@@ -58,7 +58,7 @@ const randomCode = (): string => {
 
 // company_code digenerate server (bukan input client): acak 4 karakter A-Z/0-9,
 // diulang kalau kebetulan sudah dipakai company lain
-const generateCompanyCode = async (t: Transaction): Promise<string> => {
+export const generateCompanyCode = async (t: Transaction): Promise<string> => {
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
     const code = randomCode();
     const existing = await findCompanyByCode(code, t);
@@ -78,7 +78,7 @@ export const createCompanyService = async (
 
   const tax_rate = parseTaxRate(input.tax_rate ?? 0);
   const business_type_id = await resolveBusinessType(input.business_type_id, t);
-  return createCompany({ ...input, tax_rate, business_type_id, owner_id, company_code } as CompanyCreationAttributes, t);
+  return createCompany({ ...input, tax_rate, business_type_id, owner_id, company_code, company_type: 'branch' } as CompanyCreationAttributes, t);
 };
 
 export const getAllCompaniesService = async (

@@ -101,7 +101,7 @@ export const findBuyerSuppliers = async (buyer_id: string): Promise<BuyerSupplie
        SELECT owner_id, COUNT(*)::int AS order_count, MAX(created_at) AS last_ordered_at
        FROM sales_orders WHERE buyer_id = :buyer_id GROUP BY owner_id
      ) o
-     JOIN companies c ON c.owner_id = o.owner_id AND c.company_cabang = false AND c.deleted_at IS NULL
+     JOIN companies c ON c.owner_id = o.owner_id AND c.company_cabang = false AND c.company_type = 'branch' AND c.deleted_at IS NULL
      ORDER BY o.last_ordered_at DESC`,
     { replacements: { buyer_id }, type: QueryTypes.SELECT }
   );
