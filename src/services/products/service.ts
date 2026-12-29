@@ -18,6 +18,7 @@ import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
+import { hasRunningProduction } from '../productions/repository';
 import { readRecipe, withMakeable } from './makeable';
 import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
@@ -188,6 +189,10 @@ export const updateProductService = async (
   }
 
   const made_to_order = input.made_to_order === undefined ? product.made_to_order : toBoolean(input.made_to_order);
+  // hasil produksinya nanti masuk ke stok, yang tidak dimiliki produk yang dibuat saat dipesan
+  if (made_to_order && !product.made_to_order && (await hasRunningProduction(id, t))) {
+    throw new ConflictError('Produk ini masih diproduksi. Selesaikan atau batalkan produksinya dulu.');
+  }
   const photo = await saveAttachment(
     file,
     { id: product.photo_id, url: product.photo_url },

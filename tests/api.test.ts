@@ -1623,6 +1623,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const dua = (await mulai(20)).body.data;
     assert.deepEqual([await sisa(botolBaru), await sisa(etanol)], [0, 0.3]);
     assert.equal((await owner('POST', `/productions/${dua.id}/cancel`)).status, 400);
+    assert.match((await owner('PUT', `/products/${parfum}`, { made_to_order: true })).body.message, /masih diproduksi/);
     const batal = await Promise.all([1, 2].map(() => owner('POST', `/productions/${dua.id}/cancel`, { reason: 'Salah jumlah' })));
     assert.deepEqual(batal.map(({ status }) => status).sort(), [200, 409]);
     assert.deepEqual([await sisa(botolBaru), await sisa(etanol), await stok(parfum)], [20, 0.5, 97]);

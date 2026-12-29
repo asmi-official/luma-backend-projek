@@ -44,3 +44,6 @@ export const findRunningProductionNo = async (inventory_id: string, t: Transacti
   });
   return running?.production_no;
 };
+
+export const hasRunningProduction = async (product_id: string, t: Transaction): Promise<boolean> =>
+  (await Production.count({ where: { product_id, status: 'running' }, transaction: t })) > 0;
