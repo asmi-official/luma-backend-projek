@@ -67,7 +67,8 @@ const drawHeader = (doc: PdfDoc, { company, title, no, created_at, status }: Off
 const drawParties = (doc: PdfDoc, { parties }: OfficialDocument, top: number): number => {
   rule(doc, top);
   const bottoms = parties.map(({ label, name, lines }, index) => {
-    const column = { x: index === 0 ? MARGIN : RIGHT_X, width: HALF };
+    // rata kanan supaya segaris dengan judul di atasnya dan angka di tabel
+    const column = index === 0 ? ({ x: MARGIN, width: HALF } as const) : ({ x: RIGHT_X, width: HALF, align: 'right' } as const);
     let y = write(doc, label, top + GAP, { ...column, size: 8.5, color: MUTED });
     y = write(doc, name, y + 2, { ...column, size: 11, bold: true });
     for (const line of lines) if (line) y = write(doc, line, y, column);
