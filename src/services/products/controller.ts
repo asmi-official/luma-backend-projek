@@ -4,6 +4,7 @@ import {
   createProductService,
   getAllProductsService,
   getProductDetailService,
+  getProductRecipeService,
   updateProductService,
   deleteProductService,
 } from './service';
@@ -112,6 +113,15 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
     sendSuccess(res, result, 'Berhasil mengambil detail produk');
   } catch (err) {
     await t.rollback();
+    handleError(err, res);
+  }
+};
+
+export const getProductRecipe = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const recipe = await sequelize.transaction((t) => getProductRecipeService(req.params['id'] as string, req.user!, t));
+    sendSuccess(res, recipe, 'Berhasil mengambil bahan produk');
+  } catch (err) {
     handleError(err, res);
   }
 };

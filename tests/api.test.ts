@@ -1663,6 +1663,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // masing-masing cukup, tetapi susunya tidak cukup untuk keduanya
     assert.match((await jual([{ product_id: kopi, quantity: 11 }, { product_id: teh, quantity: 10 }], 231000)).body.message, /hanya cukup untuk/);
     assert.deepEqual([await sisa(biji), await sisa(susu)], [1, 2]);
+    const resep = await owner('GET', `/products/${kopi}/materials`);
+    assert.deepEqual(resep.body.data, { max: 20, materials: [{ name: 'Biji Kopi', unit: 'kg', needed: 0.02, stock: 1 }, { name: 'Susu', unit: 'liter', needed: 0.1, stock: 2 }] });
+    assert.equal((await kasir('GET', `/products/${kopi}/materials`)).status, 403);
 
     const campur = (await jual([{ product_id: kopi, quantity: 5 }, { product_id: teh, quantity: 5 }, { product_id: roti, quantity: 2 }], 132000)).body.data.transaction;
     assert.deepEqual([await sisa(biji), await sisa(susu), await stok(roti), await stok(kopi)], [0.9, 1, 3, 10]);
@@ -1697,6 +1700,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const jenis = (await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.find((row: any) => row.value_param === 'Keduanya').id;
     const rekening = { bank_name: 'BCA', bank_account_no: '1234567890', bank_account_name: 'PT Wangi' };
     assert.equal((await owner('PUT', `/cabangs/${pusat}`, { business_type_id: jenis, ...rekening })).status, 200);
+    const ambil = async (path: string) => ((await (await fetch(`${URL}/api${path}`)).json()) as any).data;
     const kopi = await produk('Kopi Botol', 20000, 0);
     assert.equal((await owner('PUT', `/products/${kopi}`, { made_to_order: true, bulk_price: 10000, min_order: 1, lead_time_days: 1 })).status, 200);
     const botol = await belanja('Botol', 30, 'pcs', [{ product_id: kopi, quantity: 1, unit: 'pcs' }]);
@@ -1707,11 +1711,18 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await owner('POST', `/sales-orders/${so.id}/transfer/accept`)).status, 200);
     assert.equal(await sisa(botol), 30, 'SO lunas belum memakai bahan');
 
+    // produk nonaktif tidak dijual lagi di mana pun, tetapi SO yang telanjur dipesan tetap harus dikirim
+    assert.equal((await owner('PUT', `/products/${kopi}`, { active: false })).status, 200);
+    const pesanLagi = await owner('POST', '/sales-orders', { company_id: pusat, customer_name: 'Toko', customer_phone: '081234567890', items: [{ product_id: kopi, quantity: 1 }], total: 10000 });
+    assert.equal(pesanLagi.status, 409);
+    const { menu, toko } = { menu: await ambil(`/customer-menus/${pusat}`), toko: await ambil(`/shops/${pusat}`) };
+    assert.deepEqual([menu.products, toko.products], [[], []]);
+
     const kirim = (quantity: number) =>
       owner('POST', `/sales-orders/${so.id}/deliveries`, { items: [{ item_id: so.items[0].id, quantity }], recipient_name: 'Rina', address: 'Jl. Mawar 1' });
     assert.match((await kirim(40)).body.message, /bahan Kopi Botol cukup untuk 30/);
     const { delivery_id, order } = (await kirim(20)).body.data;
-    assert.deepEqual([await sisa(botol), await stok(kopi), order.items[0].stock], [10, 10, 10]);
+    assert.deepEqual([await sisa(botol), await stok(kopi), order.items[0].stock, order.items[0].made_to_order], [10, 10, 10, true]);
     assert.deepEqual([order.deliveries[0].items[0].stock_before, order.deliveries[0].items[0].made_to_order], [null, true]);
     const batal = (body: object) => owner('POST', `/sales-orders/${so.id}/deliveries/${delivery_id}/cancel`, { reason: 'Salah alamat', ...body });
     assert.equal((await batal({})).body.errors[0].field, 'is_made');

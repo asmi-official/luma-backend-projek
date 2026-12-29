@@ -16,7 +16,7 @@ import { sendDeliveryNote } from '../delivery-orders/whatsapp';
 import { uploadDocumentService } from '../documents/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { parseReason } from '../sales-orders/validation';
-import { findAvailableStocks } from '../products/makeable';
+import { readAvailableStocks } from '../products/makeable';
 import { findPaidOrderPayment } from '../transactions/repository';
 import { OWNER_ROLE } from '../users/model';
 import type ReturnOrder from './model';
@@ -46,10 +46,10 @@ const readOwnReturn = async (id: string, requester: JwtPayload, t: Transaction):
 
 /** Untuk layar return: stok sekarang di setiap barangnya, supaya terlihat apakah penggantinya bisa dikirim */
 const withStock = async (returns: ReturnOrder[], t: Transaction) => {
-  const stocks = await findAvailableStocks(returns.flatMap(({ items }) => items.map(({ sales_order_item }) => sales_order_item.product_id)), t);
+  const stockOf = await readAvailableStocks(returns.flatMap(({ items }) => items.map(({ sales_order_item }) => sales_order_item.product_id)), t);
   return returns.map((row) => ({
     ...(row.toJSON() as unknown as ReturnOrder),
-    items: row.items.map((item) => ({ ...item.toJSON(), stock: stocks.get(item.sales_order_item.product_id) ?? null })),
+    items: row.items.map((item) => ({ ...item.toJSON(), ...stockOf(item.sales_order_item.product_id) })),
   }));
 };
 

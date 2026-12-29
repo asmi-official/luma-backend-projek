@@ -698,6 +698,8 @@ Mengolah bahan Inventory menjadi stok produk. Butuh menu `Produksi`, dan karyawa
 | POST | `/:id/cancel` | Bearer | Batalkan yang masih `running` `{ reason }` (wajib). Bahannya kembali |
 
 - Produk `made_to_order` tidak diproduksi: `stock`-nya di `/api/products` adalah jumlah yang bisa dibuat dari bahannya, dan `missing_materials` menyebut bahan yang habis
+- `GET /api/products/:id/materials` (menu Produk): bahan untuk satu produk (`needed`, `stock`) dan `max`, yaitu yang bisa dibuat sekarang
+- Produk nonaktif tidak muncul di Kasir, menu QR, toko partai, dan Sales Order baru. SO yang sudah ada tetap bisa diproduksi dan dikirim
 - Stok masuk yang dipakai produksi berjalan tidak bisa dihapus
 - `production_no` lewat naming-series (`PRD/2026/N2TW/0000001`)
 

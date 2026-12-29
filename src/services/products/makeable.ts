@@ -1,5 +1,5 @@
 import type { Transaction } from 'sequelize';
-import { countMakeable, findMissingMaterials } from '../inventory/materials';
+import { countMakeable, findMissingMaterials, planMaterials } from '../inventory/materials';
 import { findProductBatches } from '../inventory/repository';
 import type Product from './model';
 import { findProductStocks } from './repository';
@@ -19,6 +19,20 @@ export const withMakeable = async (products: Product[], t: Transaction): Promise
   return products;
 };
 
-/** Yang bisa dikirim sekarang per produk; yang sudah dihapus tidak ikut */
-export const findAvailableStocks = async (ids: string[], t: Transaction): Promise<Map<string, number>> =>
-  new Map((await withMakeable(await findProductStocks(ids, t), t)).map(({ id, stock }) => [id, stock]));
+type AvailableStock = { stock: number | null; made_to_order: boolean };
+
+/** Produk yang sudah dihapus tidak punya stok lagi */
+const NO_STOCK: AvailableStock = { stock: null, made_to_order: false };
+
+/** Yang bisa dikirim sekarang per produk */
+export const readAvailableStocks = async (ids: string[], t: Transaction): Promise<(id: string) => AvailableStock> => {
+  const products = await withMakeable(await findProductStocks(ids, t), t);
+  const stocks = new Map(products.map(({ id, stock, made_to_order }) => [id, { stock, made_to_order }]));
+  return (id) => stocks.get(id) ?? NO_STOCK;
+};
+
+/** Bahan untuk satu produk dengan sisanya, dan berapa yang bisa dibuat sekarang */
+export const readRecipe = async (product_id: string, t: Transaction) => {
+  const { max, materials } = planMaterials(await findProductBatches([product_id], t), 1);
+  return { max, materials: materials.map(({ name, unit, needed, stock }) => ({ name, unit, needed, stock })) };
+};

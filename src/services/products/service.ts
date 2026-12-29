@@ -18,7 +18,7 @@ import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
 import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
-import { withMakeable } from './makeable';
+import { readRecipe, withMakeable } from './makeable';
 import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
 
@@ -159,6 +159,9 @@ export const getProductByIdService = async (
 
 export const getProductDetailService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
   (await withMakeable([await getProductByIdService(id, requester, t)], t))[0]!;
+
+export const getProductRecipeService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
+  readRecipe((await getProductByIdService(id, requester, t)).id, t);
 
 export const updateProductService = async (
   id: string,
