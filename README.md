@@ -660,6 +660,7 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - Alurnya `waiting` → `confirmed` → `paid` → `sent`; berhenti di `rejected` atau `cancelled`
 - SO menjadi `sent` otomatis setelah semua barangnya ada di DO `received`. Satu SO boleh beberapa DO (kirim bertahap); `deliveries` ikut di detail dan daftar SO
 - SO boleh dibuat walau stoknya belum ada. Stok (`items[].stock`) baru diperiksa dan dipotong saat DO terbit, juga untuk DO pengganti, dan kembali saat DO batal. `deliveries[].items[].stock_before` = stok sebelum dipotong, kosong untuk DO lama
+- Stok tidak dikunci untuk SO lunas, jadi Kasir tetap boleh menjualnya. `items[].outstanding` = jumlah produk itu yang belum dikirim di semua SO lunas, dan `items[].in_production` = yang sedang diproduksi; stok kurang kalau `outstanding` melebihi `stock`
 - `do_no` lewat naming-series (`DO/2026/N2TW/0000001`)
 - Tidak ada endpoint untuk menandai lunas sendiri: hanya dari Midtrans, atau dari bukti transfer yang dikirim customer
 - Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Pembayarannya tidak memotong stok, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`

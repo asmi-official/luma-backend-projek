@@ -1,4 +1,4 @@
-import { literal, Op, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
+import { fn, col, literal, Op, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import Company from '../company/model';
 import MaterialUse from '../material-uses/model';
@@ -47,3 +47,14 @@ export const findRunningProductionNo = async (inventory_id: string, t: Transacti
 
 export const hasRunningProduction = async (product_id: string, t: Transaction): Promise<boolean> =>
   (await Production.count({ where: { product_id, status: 'running' }, transaction: t })) > 0;
+
+/** Per produk: jumlah yang sedang dikerjakan dan belum masuk stok */
+export const sumRunningQuantities = async (product_id: string[], t: Transaction): Promise<Map<string, number>> => {
+  const rows = await Production.findAll({
+    where: { product_id, status: 'running' },
+    attributes: ['product_id', [fn('SUM', col('quantity')), 'quantity']],
+    group: ['product_id'],
+    transaction: t,
+  });
+  return new Map(rows.map((row) => [row.product_id, Number(row.quantity)]));
+};
