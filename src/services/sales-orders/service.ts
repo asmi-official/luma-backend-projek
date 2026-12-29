@@ -7,25 +7,28 @@ import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/servi
 import { signerName } from '../delivery-orders/lock';
 import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
-import { closeOrderPayments } from '../transactions/service';
+import { assertWithinCredit } from '../customer-credits/service';
+import { describeHolds } from '../customer-credits/hold';
 import { createAdminOrder, createShopOrders } from './create';
 import { buildInvoice, resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
-import { isTransferToCheck, transferredAmount, type SalesOrderAttributes, type SalesOrderStatus } from './model';
-import { parseRefundProof, saveRefund } from './refund';
+import type { PaymentTermsInput } from '../payment-terms/terms';
+import { payableTotal, summarizeBill } from './bill';
+import type { SalesOrderAttributes, SalesOrderStatus } from './model';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
 import { withStock } from './stock';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderListQuery } from './types';
-import { parseReason, parseStage } from './validation';
+import { parseOrderTerms, parseReason, parseStage } from './validation';
 
 const NOT_FOUND = 'Pesanan tidak ditemukan';
 
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
-  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, refunded_by: _refunder, ...rest } = order.toJSON();
+  const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, refunded_by: _refunder, due_history: _history, last_reminded_on: _reminded, ship_override_at: _shipAt, ship_override_by: _shipBy, ship_override_reason: _shipReason, written_off_at: _offAt, written_off_by: _offBy, written_off_reason: _offReason, ...rest } = order.toJSON();
   return {
     ...rest,
+    bill: summarizeBill(order),
     deliveries: toCustomerDeliveries(order.deliveries),
     returns: toCustomerReturns(order.returns),
     transfers: order.transfers.map(({ id, amount, created_at }) => ({ id, amount, created_at })),
@@ -54,8 +57,14 @@ export const getSalesOrdersService = async (requester: JwtPayload, { status, com
     const conditions: WhereOptions[] = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
     if (search?.trim()) conditions.push(searchCondition(search.trim()));
     const { rows, count } = await findAllSalesOrders({ [Op.and]: conditions }, stage, page, limit, t);
-    return { rows: await withStock(rows, t), count };
+    return { rows: await toSellerView(rows, t), count };
   });
+};
+
+/** Lengkap untuk layar penjual: stok, tagihan, dan tagihan telat yang menahan DO-nya */
+const toSellerView = async (orders: SalesOrder[], t: Transaction) => {
+  const holds = await describeHolds(orders, t);
+  return (await withStock(orders, t)).map((row, i) => ({ ...row, bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
 };
 
 export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
@@ -67,18 +76,27 @@ export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transac
 };
 
 export const getSalesOrderService = (id: string, requester: JwtPayload) =>
-  sequelize.transaction(async (t) => (await withStock([await readOwnOrder(id, requester, t)], t))[0]!);
+  sequelize.transaction(async (t) => (await toSellerView([await readOwnOrder(id, requester, t)], t))[0]!);
+
+/** Dikunci dulu baru dibaca, supaya DP atau return yang baru saja masuk ikut terbaca */
+export const lockFullOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
+  await readOwnOrder(id, requester, t);
+  await lockSalesOrder(id, t);
+  return readOwnOrder(id, requester, t);
+};
 
 const STATUS_LABELS: Record<SalesOrderStatus, string> = {
   waiting: 'belum diterima',
   confirmed: 'sudah diterima dan menunggu pembayaran',
-  paid: 'sudah lunas',
+  paid: 'sudah bisa dikerjakan',
   sent: 'sudah dikirim',
   rejected: 'sudah ditolak',
   cancelled: 'sudah dibatalkan',
 };
 
-const assertMovable = (status: SalesOrderStatus, from: SalesOrderStatus): void => {
+export const describeStatus = ({ status, paid_at }: Pick<SalesOrder, 'status' | 'paid_at'>): string => (paid_at && status === 'paid' ? 'sudah lunas' : STATUS_LABELS[status]);
+
+export const assertMovable = (status: SalesOrderStatus, from: SalesOrderStatus): void => {
   if (status !== from) throw new ConflictError(`Pesanan ini ${STATUS_LABELS[status]}`);
 };
 
@@ -97,8 +115,15 @@ export const createAdminSalesOrderService = async (input: CreateAdminSalesOrderI
   return getSalesOrderService(id, requester);
 };
 
-export const confirmSalesOrderService = async (id: string, requester: JwtPayload) => {
-  await moveOrder(id, 'waiting', async (t) => ({ status: 'confirmed', confirmed_at: new Date(), confirmed_by: await signerName(requester, t) }), requester);
+/** Syarat bayarnya ditentukan di sini, karena pembeli memesan tanpa menyebutnya */
+export const confirmSalesOrderService = async (id: string, input: PaymentTermsInput & { deposit_refundable?: unknown } | undefined, requester: JwtPayload) => {
+  await sequelize.transaction(async (t) => {
+    const order = await lockFullOrder(id, requester, t);
+    assertMovable(order.status, 'waiting');
+    const terms = parseOrderTerms(input, payableTotal(order));
+    await assertWithinCredit(order, terms, payableTotal(order), t);
+    await updateSalesOrder(id, { status: 'confirmed', confirmed_at: new Date(), confirmed_by: await signerName(requester, t), ...terms, updated_by: requester.email }, t);
+  });
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);
 };
@@ -108,26 +133,6 @@ type ReasonInput = { reason?: unknown } | undefined;
 export const rejectSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
   const reject_reason = parseReason(input?.reason);
   await moveOrder(id, 'waiting', () => ({ status: 'rejected', rejected_at: new Date(), reject_reason }), requester);
-  return getSalesOrderService(id, requester);
-};
-
-/** Yang sudah lunas dibatalkan lewat Return, supaya persetujuan customer dan uangnya ikut tercatat */
-export const cancelSalesOrderService = async (id: string, input: ReasonInput, file: Express.Multer.File | undefined, requester: JwtPayload) => {
-  const reject_reason = parseReason(input?.reason);
-  const { status, transfers } = await getSalesOrderService(id, requester);
-  // yang sudah ditransfer sebagian harus kembali ke customer
-  const proof = status === 'confirmed' && transfers.length > 0 ? parseRefundProof(file) : null;
-  // ditutup lebih dulu, supaya nomor VA yang masih berlaku tidak dibayar sesudah dibatalkan
-  if (status === 'confirmed') await closeOrderPayments(id, 'Sales Order dibatalkan', requester.email);
-  await sequelize.transaction(async (t) => {
-    const order = await readOwnOrder(id, requester, t);
-    const locked = (await lockSalesOrder(id, t))!;
-    assertMovable(locked.status, 'confirmed');
-    if (isTransferToCheck(locked)) throw new ConflictError('Ada bukti transfer yang belum dicek. Cek dulu uangnya, lalu batalkan');
-    if (order.transfers.length > transfers.length) throw new ConflictError('Baru ada transfer yang dicatat. Muat ulang halamannya');
-    const refund = proof && { refund_due: transferredAmount(order), ...(await saveRefund(id, proof, requester, t)) };
-    await updateSalesOrder(id, { status: 'cancelled', cancelled_at: new Date(), reject_reason, ...refund, updated_by: requester.email }, t);
-  });
   return getSalesOrderService(id, requester);
 };
 

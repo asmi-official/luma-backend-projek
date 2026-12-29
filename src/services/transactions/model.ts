@@ -4,9 +4,10 @@ import type TransactionItem from '../transaction-items/model';
 
 // - pending   : QRIS, nomor VA, atau tagihan e-wallet sudah dibuat, uangnya belum diterima
 // - paid      : lunas, stok produk sudah berkurang
+// - partial   : DP atau pelunasan Sales Order. Belum penjualan; penjualannya satu transaksi penuh saat SO-nya lunas
 // - cancelled : tidak jadi dibayar
 // - refunded  : uangnya dikembalikan penuh
-export type TransactionStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
+export type TransactionStatus = 'pending' | 'paid' | 'partial' | 'cancelled' | 'refunded';
 
 /** Bukti pembayaran dari pihak yang menerima uangnya. Isinya disalin apa adanya dari balasan mereka */
 export interface PaymentProof {

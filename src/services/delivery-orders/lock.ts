@@ -5,8 +5,7 @@ import { assertUuid } from '../../utils/quantity';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from '../sales-orders/model';
 import type { SalesOrderStatus } from '../sales-orders/model';
-import { lockSalesOrder } from '../sales-orders/repository';
-import { readOwnOrder } from '../sales-orders/service';
+import { lockFullOrder } from '../sales-orders/service';
 import { findUserById } from '../users/repository';
 import type DeliveryOrder from './model';
 import type { DeliveryOrderStatus } from './model';
@@ -22,9 +21,8 @@ export interface LockedOrder {
 
 /** SO-nya dikunci, supaya dua DO yang dibuat bersamaan tidak mengirim sisa yang sama */
 export const lockOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<LockedOrder> => {
-  const order = (await readOwnOrder(id, requester, t)) as OrderWithItems;
-  const { status } = (await lockSalesOrder(id, t))!;
-  return { order, status, deliveries: await findDeliveryOrders(id, t) };
+  const order = (await lockFullOrder(id, requester, t)) as OrderWithItems;
+  return { order, status: order.status, deliveries: await findDeliveryOrders(id, t) };
 };
 
 /** Nama yang bertanggung jawab atas satu langkah dokumen */

@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type { BalanceDue, PaymentTerm, PaymentTerms } from '../payment-terms/terms';
 import type Company from '../company/model';
 import type PurchaseOrderItem from '../purchase-order-items/model';
 import type PurchaseReceipt from '../purchase-receipts/model';
@@ -14,7 +15,7 @@ import type Purchase from '../purchases/model';
 export const PURCHASE_ORDER_STATUSES = ['ordered', 'partial', 'received', 'cancelled'] as const;
 export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 
-export interface PurchaseOrderAttributes {
+export interface PurchaseOrderAttributes extends PaymentTerms {
   id: string;
   po_no: string;
   status: PurchaseOrderStatus;
@@ -45,9 +46,16 @@ export interface PurchaseOrderAttributes {
   change_requested_at: Date | null;
   change_requested_by: string | null;
   change_request: string | null;
+  /** Terisi saat lunas */
   paid_at: Date | null;
   paid_by: string | null;
+  /** Bertambah di setiap pembayaran: DP, lalu pelunasannya */
   paid_amount: number | null;
+  /** YYYY-MM-DD; terisi saat semua barang datang */
+  due_date: string | null;
+  last_reminded_on: string | null;
+  /** Potongan hutang dari return */
+  credit_amount: string | number;
   /** Barang lengkap, atau sisanya diputuskan tidak dikirim */
   received_at: Date | null;
   /** Terisi kalau sisa barangnya tidak jadi dikirim */
@@ -66,6 +74,13 @@ export interface PurchaseOrderAttributes {
 export type PurchaseOrderCreationAttributes = Optional<
   PurchaseOrderAttributes,
   | 'status'
+  | 'payment_term'
+  | 'deposit_amount'
+  | 'balance_due'
+  | 'tempo_days'
+  | 'due_date'
+  | 'last_reminded_on'
+  | 'credit_amount'
   | 'sent_at'
   | 'check_code'
   | 'approved_at'
@@ -109,6 +124,13 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
   declare change_requested_at: Date | null;
   declare change_requested_by: string | null;
   declare change_request: string | null;
+  declare payment_term: PaymentTerm;
+  declare deposit_amount: string | null;
+  declare balance_due: BalanceDue | null;
+  declare tempo_days: number | null;
+  declare due_date: string | null;
+  declare last_reminded_on: string | null;
+  declare credit_amount: string;
   declare paid_at: Date | null;
   declare paid_by: string | null;
   declare paid_amount: number | null;
@@ -175,6 +197,13 @@ PurchaseOrder.init(
     change_requested_at: { type: DataTypes.DATE, allowNull: true },
     change_requested_by: { type: DataTypes.STRING(100), allowNull: true },
     change_request: { type: DataTypes.STRING(500), allowNull: true },
+    payment_term: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'full' },
+    deposit_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: true },
+    balance_due: { type: DataTypes.STRING(20), allowNull: true },
+    tempo_days: { type: DataTypes.INTEGER, allowNull: true },
+    due_date: { type: DataTypes.DATEONLY, allowNull: true },
+    last_reminded_on: { type: DataTypes.DATEONLY, allowNull: true },
+    credit_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
     paid_at: { type: DataTypes.DATE, allowNull: true },
     paid_by: { type: DataTypes.STRING, allowNull: true },
     paid_amount: {

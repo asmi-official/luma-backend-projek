@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { findBulkSellers } from '../company/business-type';
+import { assertWithinCredit } from '../customer-credits/service';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { notifySalesOrders } from '../notifications/events';
@@ -16,7 +17,7 @@ import { OWNER_ROLE } from '../users/model';
 import { bulkCreateSalesOrders } from './repository';
 import type { SalesOrderCreationAttributes } from './model';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput } from './types';
-import { parseAdminSalesOrder, parseSalesOrder } from './validation';
+import { parseAdminSalesOrder, parseOrderTerms, parseSalesOrder } from './validation';
 
 const ORDERS_PER_MINUTE = 5;
 const MAX_TOTAL = 1e12; // batas aman NUMERIC(14,2) di transactions
@@ -93,8 +94,11 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
 
     const products = await readProducts(quantities, [branch.id], t);
     assertSameTotal(products, quantities, input?.total);
+    const total = Math.round(sumTotal(products, quantities));
+    const terms = parseOrderTerms(input, total);
+    await assertWithinCredit({ owner_id, contact_phone: buyer.contact_phone }, terms, total, t);
     const author = { created_by: requester.email, updated_by: requester.email };
-    const base = { ...buyer, ...author, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
+    const base = { ...buyer, ...author, ...terms, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], products, quantities, t);
     return order!.id;
   });

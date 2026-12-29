@@ -2,7 +2,6 @@ import type { Request, Response } from 'express';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import {
-  cancelSalesOrderService,
   confirmSalesOrderService,
   createAdminSalesOrderService,
   createSalesOrdersService,
@@ -15,7 +14,10 @@ import {
   rejectSalesOrderService,
   resendInvoiceService,
 } from './service';
+import { cancelSalesOrderService } from './cancel';
+import { allowShippingService, extendDueDateService, writeOffService } from './owner-actions';
 import { refundExcessService } from './refund';
+import { changeTermsService } from './terms';
 import { acceptTransferService, rejectTransferService } from './transfer';
 import type { SalesOrderListQuery } from './types';
 
@@ -75,7 +77,7 @@ export const getSalesOrder = async (req: Request, res: Response): Promise<void> 
 
 export const confirmSalesOrder = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await confirmSalesOrderService(req.params['id'] as string, req.user!), 'Sales Order diterima');
+    sendSuccess(res, await confirmSalesOrderService(req.params['id'] as string, req.body, req.user!), 'Sales Order diterima');
   } catch (err) {
     handleError(err, res);
   }
@@ -125,7 +127,7 @@ export const getInvoiceFile = async (req: Request, res: Response): Promise<void>
 export const acceptTransfer = async (req: Request, res: Response): Promise<void> => {
   try {
     const order = await acceptTransferService(req.params['id'] as string, req.body, req.user!);
-    sendSuccess(res, order, order.paid_at ? 'Sales Order lunas' : 'Transfer dicatat, sisanya ditagih ke customer');
+    sendSuccess(res, order, order.paid_at ? 'Sales Order lunas' : order.status === 'confirmed' ? 'Transfer dicatat, sisanya ditagih ke customer' : 'Pembayaran dicatat');
   } catch (err) {
     handleError(err, res);
   }
@@ -142,6 +144,38 @@ export const rejectTransfer = async (req: Request, res: Response): Promise<void>
 export const refundExcess = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await refundExcessService(req.params['id'] as string, req.file, req.user!), 'Kelebihan transfer sudah dikembalikan');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const changeTerms = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await changeTermsService(req.params['id'] as string, req.body, req.user!), 'Cara bayar diperbarui');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const extendDueDate = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await extendDueDateService(req.params['id'] as string, req.body, req.user!), 'Jatuh tempo diperbarui');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const writeOff = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await writeOffService(req.params['id'] as string, req.body, req.user!), 'Tagihan ditutup');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const allowShipping = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await allowShippingService(req.params['id'] as string, req.body, req.user!), 'DO boleh dibuat');
   } catch (err) {
     handleError(err, res);
   }

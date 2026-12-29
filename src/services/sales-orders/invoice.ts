@@ -1,15 +1,17 @@
 import { checkUrl } from '../../utils/document-check';
-import { renderOfficialDocument, writeTime, type OfficialDocument, type Signatory } from '../../utils/official-document';
+import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, type Signatory } from '../../utils/official-document';
 import { rupiah, writeDay } from '../../utils/pdf';
+import { depositOf, describeInstallment, describeTerms, type PaymentTerms } from '../payment-terms/terms';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from './model';
-import { payableTotal, transferredAmount } from './model';
+import { billedTotal, isOpenBill, remainingBill, scheduleOf, transferredAmount } from './bill';
 
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
 type InvoiceOrder = Pick<
   SalesOrder,
   | 'so_no' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
-  | 'paid_at' | 'check_code' | 'transfers'
+  | 'paid_at' | 'check_code' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | 'deposit_refundable' | 'approved_at' | 'approved_by'
+  | keyof PaymentTerms
 > & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'quantity' | 'price'>[] };
 type Payment = { method: string; is_test: boolean } | null;
 
@@ -21,38 +23,59 @@ const buildParties = (order: InvoiceOrder, payment: Payment): OfficialDocument['
   },
   {
     label: 'Pembayaran',
-    name: order.paid_at ? `Lunas ${writeDay(order.paid_at)}` : 'Menunggu pembayaran penuh',
+    name: order.paid_at ? `Lunas ${writeDay(order.paid_at)}` : order.payment_term === 'full' ? 'Menunggu pembayaran penuh' : describeTerms(order),
     lines: [payment?.method, payment?.is_test && 'Pembayaran tes, bukan uang asli', order.customer_po_no && `Nomor PO customer: ${order.customer_po_no}`].map((line) => line || null),
   },
 ];
 
-const unpaidLabel = (order: Pick<SalesOrder, 'transfers'>): string => (transferredAmount(order) > 0 ? 'DIBAYAR SEBAGIAN' : 'BELUM DIBAYAR');
+/** Sama dengan pil di layar penjual dan customer */
+const billStatus = (order: InvoiceOrder): Mark => {
+  if (order.paid_at) return { label: 'LUNAS', tone: 'good' };
+  const transferred = transferredAmount(order);
+  if (depositOf(order) > 0 && transferred >= depositOf(order)) return { label: 'DP DIBAYAR', tone: 'good' };
+  if (transferred > 0) return { label: 'DIBAYAR SEBAGIAN', tone: 'wait' };
+  if (order.payment_term === 'tempo' && order.approved_at) return { label: 'TEMPO', tone: 'good' };
+  return { label: 'BELUM DIBAYAR', tone: 'wait' };
+};
 
-const buildSignatories = ({ buyer_name, contact_name, created_at, confirmed_at, confirmed_by, paid_at, transfers }: InvoiceOrder, company: string): [Signatory, Signatory] => [
-  { role: 'Penjual', party: company, mark: { label: 'DITERBITKAN', tone: 'good' }, name: confirmed_by ?? company, note: writeTime(confirmed_at ?? created_at) },
-  {
-    role: 'Customer',
-    party: buyer_name,
-    name: contact_name,
-    ...(paid_at
-      ? { mark: { label: 'DIBAYAR', tone: 'good' as const }, note: writeTime(paid_at) }
-      : { mark: { label: unpaidLabel({ transfers }), tone: 'wait' as const }, note: 'Pesanan dikerjakan setelah lunas' }),
-  },
+const buildCustomer = (order: InvoiceOrder): Signatory => {
+  const base = { role: 'Customer', party: order.buyer_name };
+  // syarat DP dan Tempo disetujui dengan nama; Lunas cukup terlihat dari pembayarannya
+  if (order.approved_at) return { ...base, name: order.approved_by!, mark: { label: 'DISETUJUI', tone: 'good' }, note: writeTime(order.approved_at) };
+  if (order.paid_at) return { ...base, name: order.contact_name, mark: { label: 'DIBAYAR', tone: 'good' }, note: writeTime(order.paid_at) };
+  if (order.payment_term !== 'full') return { ...base, name: order.contact_name, mark: { label: 'BELUM DISETUJUI', tone: 'wait' }, note: 'Pesanan dikerjakan setelah disetujui' };
+  return { ...base, name: order.contact_name, mark: billStatus(order), note: 'Pesanan dikerjakan setelah lunas' };
+};
+
+const buildSignatories = (order: InvoiceOrder, company: string): [Signatory, Signatory] => [
+  { role: 'Penjual', party: company, mark: { label: 'DITERBITKAN', tone: 'good' }, name: order.confirmed_by ?? company, note: writeTime(order.confirmed_at ?? order.created_at) },
+  buildCustomer(order),
 ];
 
-/** Baru ditransfer sebagian: berapa yang masuk dan berapa sisanya */
-export const transferFacts = (order: Pick<SalesOrder, 'paid_at' | 'total' | 'transfers'>): { label: string; value: string }[] => {
+type FactOrder = Pick<InvoiceOrder, 'paid_at' | 'total' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | keyof PaymentTerms>;
+
+/** Potongan return, uang yang sudah masuk, dan sisanya, selama belum lunas */
+export const billFacts = (order: FactOrder): { label: string; value: string }[] => {
   const transferred = transferredAmount(order);
-  if (order.paid_at || transferred === 0) return [];
+  const credit = Number(order.credit_amount);
   return [
-    { label: 'Sudah ditransfer', value: rupiah(transferred) },
-    { label: 'Sisa tagihan', value: rupiah(payableTotal(order) - transferred) },
+    ...(credit > 0 ? [{ label: 'Potongan return', value: rupiah(credit) }, { label: 'Total sesudah return', value: rupiah(billedTotal(order)) }] : []),
+    ...(isOpenBill(order) && transferred > 0 ? [{ label: 'Sudah dibayar', value: rupiah(transferred) }, { label: 'Sisa tagihan', value: rupiah(remainingBill(order)) }] : []),
+  ];
+};
+
+const termFacts = (order: InvoiceOrder): OfficialDocument['facts'] => {
+  if (order.payment_term === 'full') return [];
+  return [
+    ...scheduleOf(order).map((installment) => ({ label: installment.label, value: describeInstallment(installment) })),
+    ...(depositOf(order) > 0 ? [{ label: 'Kalau customer batal', value: order.deposit_refundable ? 'DP dikembalikan' : 'DP tidak dikembalikan' }] : []),
   ];
 };
 
 /** Rekening sengaja tidak dicetak: PDF yang diedit bisa mengalihkan uangnya, sedangkan link tagihan tidak */
 const buildFacts = (order: InvoiceOrder, payUrl: string | null): OfficialDocument['facts'] => [
-  ...transferFacts(order),
+  ...termFacts(order),
+  ...billFacts(order),
   ...(!order.paid_at && payUrl
     ? [
         { label: 'Bayar di sini', value: payUrl.replace(/^https?:\/\//, ''), link: payUrl },
@@ -68,7 +91,7 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     title: 'INVOICE',
     no: order.so_no,
     created_at: order.created_at,
-    status: order.paid_at ? { label: 'LUNAS', tone: 'good' } : { label: unpaidLabel(order), tone: 'wait' },
+    status: billStatus(order),
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, payment),
     items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),

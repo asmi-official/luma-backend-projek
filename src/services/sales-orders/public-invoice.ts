@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid, NotFoundError, TooManyRequestsError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
@@ -17,10 +18,11 @@ import type { CreateTransactionInput } from '../transactions/types';
 import { maskPhone, parsePayment } from '../transactions/validation';
 import { buildInvoice } from './delivery';
 import type SalesOrder from './model';
-import { isTransferToCheck, payableTotal, transferredAmount } from './model';
+import { dueNow, isOpenBill, isTransferToCheck, needsApproval, payableTotal, summarizeBill, termsKey } from './bill';
 import { findSalesOrders } from './repository';
 import { assertHasInvoice } from './service';
-import { prepareOrderSale } from './settlement';
+import { prepareOrderSale } from './instalment';
+import { approveTerms, requestTermsChange } from './terms';
 import { parseProof, saveTransferProof } from './transfer';
 
 const CREATED_BY = 'pelanggan';
@@ -55,12 +57,11 @@ const toPayment = (transaction: SalesTransaction | null) => {
 
 const getOptions = async (order: SalesOrder, branch: Awaited<ReturnType<typeof findCompanyById>>) => {
   const none = { methods: [], banks: [], ewallets: [] };
-  if (order.status !== 'confirmed') return { ...none, transfer: null };
+  if (!isOpenBill(order) || needsApproval(order)) return { ...none, transfer: null };
   const methods = await sequelize.transaction((t) => getCustomerPaymentMethods(order.owner_id, t));
   const { bank_name, bank_account_no, bank_account_name } = branch ?? {};
   return {
-    // pembayaran online selalu sebesar tagihan penuh, jadi sisa transfer hanya bisa dilunasi dengan transfer lagi
-    ...(order.transfers.length > 0 ? none : getPayableOptions(methods, payableTotal(order))),
+    ...getPayableOptions(methods, dueNow(order)),
     transfer: bank_name && bank_account_no ? { bank_name, account_no: bank_account_no, account_name: bank_account_name } : null,
   };
 };
@@ -86,8 +87,23 @@ export const getSalesInvoiceService = async (id: string) => {
     branch: { id: order.company_id, name: branch?.company_name ?? '-', address: branch?.address ?? null },
     items: order.items.map(({ id: item_id, product_name, unit, quantity, price, lead_time_days }) => ({ id: item_id, product_name, unit, quantity, price, lead_time_days })),
     total: order.total,
-    transferred: transferredAmount(order),
-    remaining: order.paid_at ? 0 : Math.max(0, payableTotal(order) - transferredAmount(order)),
+    ...summarizeBill(order),
+    credit_amount: order.credit_amount,
+    terms: {
+      payment_term: order.payment_term,
+      deposit_amount: order.deposit_amount,
+      balance_due: order.balance_due,
+      tempo_days: order.tempo_days,
+      due_date: order.due_date,
+      deposit_refundable: order.deposit_refundable,
+      key: termsKey(order),
+      needs_approval: needsApproval(order),
+      approved_at: order.approved_at,
+      approved_by: order.approved_by,
+      change_request: order.change_request,
+    },
+    started_at: order.started_at,
+    is_closed: order.written_off_at !== null,
     refund: order.refund_due ? { amount: order.refund_due, refunded_at: order.refunded_at } : null,
     options: await getOptions(order, branch),
     payment: toPayment(payment),
@@ -106,7 +122,8 @@ export const getSalesInvoiceFileService = async (id: string) => {
 
 const readPayableOrder = async (id: string): Promise<OrderWithItems> => {
   const order = await readOrder(id);
-  if (order.status !== 'confirmed') throw new ConflictError('Pesanan ini tidak menunggu pembayaran. Muat ulang halamannya.');
+  if (!isOpenBill(order)) throw new ConflictError('Pesanan ini tidak menunggu pembayaran. Muat ulang halamannya.');
+  if (needsApproval(order)) throw new ConflictError('Setujui dulu cara bayarnya, lalu bayar');
   if (isTransferToCheck(order)) throw new ConflictError('Bukti transfer Anda masih dicek penjual');
   assertNotFlooding(id);
   return order;
@@ -119,20 +136,28 @@ const parseOnlinePayment = (input: CreateTransactionInput, contact_phone: string
 };
 
 /** Hanya satu pembayaran yang terbuka: yang lama ditutup dulu, dan kalau ternyata sudah dibayar tidak dibuat yang baru */
-const isPaidAfterClosing = async (id: string): Promise<boolean> => {
-  await closeOrderPayments(id, 'Customer mengganti cara bayar', CREATED_BY);
-  return (await readOrder(id)).status !== 'confirmed';
+const isPaidAfterClosing = async (order: OrderWithItems): Promise<boolean> => {
+  await closeOrderPayments(order.id, 'Customer mengganti cara bayar', CREATED_BY);
+  const now = await readOrder(order.id);
+  return !isOpenBill(now) || now.transfers.length !== order.transfers.length;
+};
+
+/** Pembayaran penuh langsung menjadi penjualannya. DP dan sisanya hanya mencatat uangnya, jadi tanpa barang */
+const preparePayment = async (order: OrderWithItems, method_id: string, t: Transaction) => {
+  const { data, items } = await prepareOrderSale(order, method_id, t);
+  const due = dueNow(order);
+  if (order.payment_term === 'full' && due === payableTotal(order)) return { data, items };
+  return { data: { ...data, subtotal: due, total: due }, items: [] };
 };
 
 export const paySalesInvoiceService = async (id: string, input: CreateTransactionInput) => {
   const order = await readPayableOrder(id);
-  if (order.transfers.length > 0) throw new ConflictError('Pesanan ini sudah dibayar sebagian dengan transfer. Kirim sisanya dengan transfer juga.');
   const payment = parseOnlinePayment(input, order.contact_phone);
-  if (await isPaidAfterClosing(id)) return getSalesInvoiceService(id);
+  if (await isPaidAfterClosing(order)) return getSalesInvoiceService(id);
 
   const draft = await sequelize.transaction(async (t) => {
     const method = await requireActivePaymentMethod(order.owner_id, payment.method, t);
-    const { data, items } = await prepareOrderSale(order, method.id, t);
+    const { data, items } = await preparePayment(order, method.id, t);
     const account = await requirePaymentAccount(payment, data.total, order.owner_id, t);
     return { data: { ...data, user_id: order.owner_id, created_by: CREATED_BY, updated_by: CREATED_BY }, items, payment, account };
   });
@@ -144,6 +169,17 @@ export const sendTransferProofService = async (id: string, file: Express.Multer.
   const order = await readPayableOrder(id);
   if (!(await findCompanyById(order.company_id))?.bank_account_no) throw new ConflictError('Penjual ini tidak menerima transfer bank. Pilih cara bayar lain.');
   const proof = parseProof(file);
-  if (!(await isPaidAfterClosing(id))) await saveTransferProof(id, proof);
+  if (!(await isPaidAfterClosing(order))) await saveTransferProof(id, proof);
+  return getSalesInvoiceService(id);
+};
+
+/** Yang tidak punya pesanan dengan id itu dijawab sama seperti tagihan yang tidak ada */
+export const approveSalesInvoiceService = async (id: string, input: { name?: unknown; terms_key?: unknown } | undefined) => {
+  await approveTerms((await readOrder(id)).id, input);
+  return getSalesInvoiceService(id);
+};
+
+export const requestSalesInvoiceChangeService = async (id: string, input: { change?: unknown } | undefined) => {
+  await requestTermsChange((await readOrder(id)).id, input);
   return getSalesInvoiceService(id);
 };

@@ -1,6 +1,8 @@
 import { checkUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, type Signatory } from '../../utils/official-document';
 import { writeDay } from '../../utils/pdf';
+import { describeInstallment } from '../payment-terms/terms';
+import { termSchedule } from './bill';
 import type PurchaseOrder from './model';
 
 const describe = ({ status, approved_at }: PurchaseOrder): Mark => {
@@ -38,6 +40,7 @@ export const renderPurchaseOrder = (order: PurchaseOrder): Promise<Buffer> => {
     items: order.items.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price })),
     total: { label: 'Total', amount: order.total },
     facts: [
+      ...(order.payment_term === 'full' ? [] : termSchedule(order).map((row) => ({ label: row.label, value: describeInstallment({ ...row, paid_at: null }) }))),
       { label: 'Dibayar ke', value: `${order.bank_name} ${order.bank_account_no} a.n. ${order.bank_account_name}` },
       { label: 'Catatan', value: [order.note, 'Cantumkan nomor PO ini di surat jalan'].filter(Boolean).join('. ') },
     ],

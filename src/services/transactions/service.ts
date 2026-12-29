@@ -98,8 +98,8 @@ const recordPayment = (id: string, payment: MidtransPayment, updated_by: string)
     }
     if (transaction.sales_order_id) {
       // pesanan partai dibuat dulu sesudah lunas, jadi stok produknya tidak dipotong
-      const status_note = await settleSalesOrder(transaction, payment.paid_at, updated_by, t);
-      await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, status_note, updated_by }, t);
+      const settlement = await settleSalesOrder(transaction, payment.paid_at, updated_by, t);
+      await updateTransaction(id, { ...settlement, paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
       return transaction;
     }
     if (transaction.is_test) {
@@ -311,7 +311,9 @@ export const getAllTransactionsService = async (
   { search, payment_method, source }: TransactionListQuery,
   t: Transaction
 ) => {
+  // DP dan pelunasan dilihat di Sales Order-nya; di sini baru tampil sebagai satu penjualan saat lunas
   const conditions: WhereOptions[] = [await branchCondition(requester, 'company_id', t)];
+  const sales: WhereOptions = { status: { [Op.ne]: 'partial' } };
   if (payment_method) {
     conditions.push({ payment_method_id: { [Op.in]: await findFlexParamIdsByName(PAYMENT_METHOD_TYPE_PARAM, getPaymentMethodNames(payment_method), t) } });
   }
@@ -319,13 +321,14 @@ export const getAllTransactionsService = async (
   if (search?.trim()) conditions.push(searchCondition(search.trim()));
 
   const { status, ...rest } = where as Record<string, unknown>;
-  const scope = { ...rest, owner_id: await resolveOwnerId(requester, t), [Op.and]: conditions };
+  const owner_id = await resolveOwnerId(requester, t);
+  const scope = { ...rest, owner_id, [Op.and]: [...conditions, sales] };
   const list = await findAllTransactions(status === undefined ? scope : { ...scope, status }, order, page, limit, t);
   // ringkasan mengabaikan filter status, supaya jumlah tiap status tetap terlihat
   const summary = await summarizeTransactions(scope, t);
   // return punya tanggalnya sendiri dan tidak punya metode atau asal, jadi hanya dihitung kalau daftarnya tidak disaring lagi
   const { created_at, company_id, ...others } = rest;
   const isWhole = !payment_method && !source && !search?.trim() && Object.keys(others).length === 0;
-  const returnScope = { owner_id: scope.owner_id, ...(company_id !== undefined && { company_id }), ...(created_at !== undefined && { finished_at: created_at }), [Op.and]: conditions } as WhereOptions;
+  const returnScope = { owner_id, ...(company_id !== undefined && { company_id }), ...(created_at !== undefined && { counted_at: created_at }), [Op.and]: conditions } as WhereOptions;
   return { ...list, summary: { ...summary, total_returned: isWhole ? await sumReturnRefunds(returnScope, t) : 0 } };
 };

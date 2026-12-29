@@ -8,6 +8,7 @@ import { lockReturnSource, makeOfficial, needsAccount } from './approval';
 import type { ReturnForDocument } from './document';
 import { saveReturnFile } from './lock';
 import type ReturnOrder from './model';
+import { refreshOffset } from './offset';
 import { findReturnForDocument } from './repository';
 import type { ApprovalInput } from './types';
 import { parseApproval } from './validation';
@@ -21,7 +22,7 @@ export const recordApproval = async (read: ReadReturn, id: string, input: Approv
   const proof = parseEvidence(file, 'proof', 'Bukti persetujuan', 'bukti-persetujuan');
   await sequelize.transaction(async (t) => {
     await lockReturnSource(await read(id, requester, t), t);
-    const current = await read(id, requester, t);
+    const current = await refreshOffset(await read(id, requester, t), t);
     assertReturnStatus(current, 'proposed');
     const approval = parseApproval(input, needsAccount(current));
     await makeOfficial(
@@ -40,5 +41,5 @@ export const resendDocument = async (read: ReadReturn, id: string, requester: Jw
 
 export const getReturnFile = async (read: ReadReturn, id: string, requester: JwtPayload) => {
   await sequelize.transaction((t) => read(id, requester, t));
-  return buildReturnDocument((await findReturnForDocument({ id })) as ReturnForDocument);
+  return buildReturnDocument(await refreshOffset((await findReturnForDocument({ id })) as ReturnForDocument));
 };

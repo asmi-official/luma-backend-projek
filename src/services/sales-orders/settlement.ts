@@ -3,77 +3,44 @@ import { ConflictError, InternalServerError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import type { LockedOrder } from '../delivery-orders/lock';
 import { sumQuantities } from '../delivery-orders/repository';
-import { notifyDoublePayment, notifyRefund, notifySalesOrderPaid } from '../notifications/events';
-import { findProductsByIds } from '../products/repository';
+import { notifyDoublePayment, notifyRefund } from '../notifications/events';
 import { sumUnfulfilled } from '../return-orders/repository';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesTransaction from '../transactions/model';
+import { dueDateFrom } from '../payment-terms/terms';
 import { countOrderPayments, findPaidOrderPayment, updateTransaction } from '../transactions/repository';
-import { createTransactionNo, requireSaleSource } from '../transactions/sale';
 import type SalesOrder from './model';
-import { payableTotal } from './model';
+import { payableTotal } from './bill';
+import { completeOrder, recordInstalment } from './instalment';
 import { lockSalesOrder, sumTransfers, updateSalesOrder } from './repository';
 
-const MAX_CUSTOMER_NAME = 100;
+type OrderPayment = Pick<SalesTransaction, 'id' | 'sales_order_id' | 'total' | 'company_id' | 'owner_id' | 'is_test' | 'payment_method_id'>;
 
-/** Isi transaksi untuk pembayaran penuh satu SO, dengan harga yang disepakati di SO-nya */
-export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderItem[] }, payment_method_id: string, t: Transaction) => {
-  const { items = [], owner_id } = order;
-  const costs = new Map((await findProductsByIds(items.map(({ product_id }) => product_id), owner_id, t)).map((product) => [product.id, Number(product.cost_price)]));
-  const total = payableTotal(order);
-  return {
-    data: {
-      transaction_no: createTransactionNo(),
-      source_id: await requireSaleSource('SALES ORDER', t),
-      payment_method_id,
-      subtotal: total,
-      discount: 0,
-      tax_rate: 0,
-      tax: 0,
-      total,
-      company_id: order.company_id,
-      owner_id,
-      customer_name: order.buyer_name.slice(0, MAX_CUSTOMER_NAME),
-      customer_phone: order.contact_phone,
-      sales_order_id: order.id,
-    },
-    items: items.map(({ product_id, product_name, quantity, price }) => ({
-      product_id,
-      product_name,
-      quantity,
-      normal_price: Number(price),
-      price: Number(price),
-      cost_price: costs.get(product_id) ?? 0,
-      promo_id: null,
-      // yang dipotong saat DO, bukan saat dibayar
-      made_to_order: false,
-    })),
-  };
-};
+/** Hasil satu pembayaran Midtrans untuk transaksinya: partial = bagian dari tagihan, uangnya tercatat di SO dan belum penjualan */
+type Settlement = { status: 'paid' | 'partial'; status_note: string | null };
 
-type OrderPayment = Pick<SalesTransaction, 'id' | 'sales_order_id' | 'total' | 'company_id' | 'owner_id' | 'is_test' | 'payment_proof'>;
-
-/** Transfer yang lebih dari tagihannya, atau semua transfernya kalau SO itu akhirnya dilunasi lewat Midtrans */
-const findExcess = async ({ sales_order_id, payment_proof, total }: OrderPayment, t: Transaction): Promise<number> =>
-  (await sumTransfers(sales_order_id!, t)) - (payment_proof?.provider === 'TRANSFER' ? Number(total) : 0);
+const NEEDS_REFUND = 'Kembalikan uangnya ke customer';
 
 /**
- * SO menjadi lunas, juga kalau baru saja dibatalkan: uangnya sudah diterima, jadi pesanannya tidak boleh hilang.
- * Balasannya catatan untuk transaksinya kalau SO itu ternyata sudah lunas dari pembayaran lain.
+ * Uang dari Midtrans masuk ke SO-nya. Pembayaran penuh membuatnya lunas, juga kalau baru saja dibatalkan: uangnya sudah diterima,
+ * jadi pesanannya tidak boleh hilang. Selain itu dicatat sebagai DP atau pelunasan.
  */
-export const settleSalesOrder = async (payment: OrderPayment, paid_at: Date, updated_by: string, t: Transaction): Promise<string | null> => {
+export const settleSalesOrder = async (payment: OrderPayment, paid_at: Date, updated_by: string, t: Transaction): Promise<Settlement> => {
   const order = await lockSalesOrder(payment.sales_order_id!, t);
   if (!order) throw new InternalServerError('Sales Order dari pembayaran ini tidak ditemukan');
-  if (order.paid_at) {
-    await notifyDoublePayment(payment, order.so_no, t);
-    return `Pembayaran ganda: ${order.so_no} sudah lunas. Kembalikan uangnya ke customer`;
+  const isWhole = order.payment_term === 'full' && Number(payment.total) >= payableTotal(order);
+  if (order.paid_at || (order.status === 'cancelled' && !isWhole)) {
+    await notifyDoublePayment(payment, order, t);
+    return { status: 'paid', status_note: `${order.paid_at ? `Pembayaran ganda: ${order.so_no} sudah lunas` : `${order.so_no} sudah dibatalkan`}. ${NEEDS_REFUND}` };
   }
-  const revived = { cancelled_at: null, reject_reason: null };
+  if (!isWhole) {
+    await recordInstalment(order, { amount: Number(payment.total), at: paid_at, transaction: payment, recorded_by: 'Midtrans' }, updated_by, t);
+    return { status: 'partial', status_note: null };
+  }
   // SO yang sempat batal sudah mengembalikan transfernya
-  const excess = order.refunded_at ? 0 : await findExcess(payment, t);
-  await updateSalesOrder(order.id, { status: 'paid', paid_at, is_test: payment.is_test, ...(excess > 0 && { refund_due: excess }), ...revived, updated_by }, t);
-  await notifySalesOrderPaid(order, t);
-  return null;
+  const excess = order.refunded_at ? 0 : await sumTransfers(order.id, t);
+  await completeOrder(order, { paid_at, excess, is_test: payment.is_test }, updated_by, t);
+  return { status: 'paid', status_note: null };
 };
 
 /**
@@ -91,12 +58,14 @@ export const isOrderComplete = (items: Pick<SalesOrderItem, 'id' | 'quantity'>[]
   items.every(({ id, quantity }) => (received.get(id) ?? 0) + (refunded.get(id) ?? 0) >= quantity);
 
 type FinishedReturn = { id: string; reason: string; at: Date; finished_by: string };
+/** user_id kosong kalau yang memutuskannya customer lewat link */
+export type Actor = { user_id: string | null; email: string };
 
 /**
- * Sesudah uang barang yang tidak bisa dikirim kembali: SO batal beserta transaksinya kalau semua barangnya begitu, atau
- * selesai kalau sisanya sudah diterima. Selain itu sisanya tetap jalan. SO-nya sudah dikunci pemanggil.
+ * Sesudah uang barang yang tidak bisa dikirim kembali, atau dipotong dari tagihannya: SO batal beserta transaksinya kalau semua
+ * barangnya begitu, atau selesai kalau sisanya sudah diterima. Selain itu sisanya tetap jalan. SO-nya sudah dikunci pemanggil.
  */
-export const settleUnfulfilled = async ({ order, status, deliveries }: LockedOrder, { id, reason, at, finished_by }: FinishedReturn, { user_id, email }: JwtPayload, t: Transaction): Promise<void> => {
+export const settleUnfulfilled = async ({ order, status, deliveries }: LockedOrder, { id, reason, at, finished_by }: FinishedReturn, { user_id, email }: Actor, t: Transaction): Promise<void> => {
   const refunded = await sumUnfulfilled([order.id], t, { finished: true });
   if (isOrderComplete(order.items, new Map(), refunded)) {
     const payment = await findPaidOrderPayment(order.id, t);
@@ -108,5 +77,9 @@ export const settleUnfulfilled = async ({ order, status, deliveries }: LockedOrd
     return;
   }
   const received = sumQuantities(deliveries, (row) => row.status === 'received');
-  if (status === 'paid' && isOrderComplete(order.items, received, refunded)) await updateSalesOrder(order.id, { status: 'sent', sent_at: at, updated_by: email }, t);
+  if (status === 'paid' && isOrderComplete(order.items, received, refunded)) await finishOrder(order, at, email, t);
 };
+
+/** Semua barangnya sudah diterima. Jatuh tempo sisanya baru bisa dihitung sekarang */
+export const finishOrder = (order: SalesOrder, sent_at: Date, updated_by: string, t: Transaction) =>
+  updateSalesOrder(order.id, { status: 'sent', sent_at, ...(!order.paid_at && { due_date: dueDateFrom(sent_at, order) }), updated_by }, t);

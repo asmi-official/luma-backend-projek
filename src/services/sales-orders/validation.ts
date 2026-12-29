@@ -1,5 +1,6 @@
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
+import { parseTerms, type PaymentTermsInput } from '../payment-terms/terms';
 import { parseItems, parsePhone } from '../transactions/validation';
 import { SALES_ORDER_STATUSES } from './model';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderStage } from './types';
@@ -49,6 +50,14 @@ export const parseAdminSalesOrder = (input: CreateAdminSalesOrderInput = {}) => 
 };
 
 export const parseReason = (value: unknown): string => requireText(value, 'reason', 'Alasan', 200);
+
+/** Lunas, DP, atau Tempo, dan nasib DP-nya kalau customer batal */
+export const parseOrderTerms = (input: (PaymentTermsInput & { deposit_refundable?: unknown }) | undefined, total: number) => {
+  const terms = parseTerms(input, total);
+  if (terms.payment_term !== 'deposit') return { ...terms, deposit_refundable: true };
+  if (typeof input?.deposit_refundable !== 'boolean') throw invalid('deposit_refundable', 'Pilih DP kembali atau hangus kalau customer batal');
+  return { ...terms, deposit_refundable: input.deposit_refundable };
+};
 
 const MAX_TRANSFER = 1e12;
 

@@ -1,6 +1,7 @@
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
+import { parseTerms } from '../payment-terms/terms';
 import { readJson } from '../return-orders/validation';
 import { parseText, requireText } from '../sales-orders/validation';
 import { PURCHASE_ORDER_STATUSES, type PurchaseOrderStatus } from './model';
@@ -75,6 +76,7 @@ export const parsePurchaseOrder = (input: CreatePurchaseOrderInput = {}) => {
     note: parseText(input.note, 'note', 'Catatan', 500),
     lines,
     total,
+    ...parseTerms(input, total),
   };
 };
 

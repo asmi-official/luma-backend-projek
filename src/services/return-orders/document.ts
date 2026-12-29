@@ -3,8 +3,10 @@ import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, ty
 import type PurchaseOrder from '../purchase-orders/model';
 import type SalesOrder from '../sales-orders/model';
 import type Company from '../company/model';
+import { rupiah } from '../../utils/pdf';
 import { lastProposal } from './agreement';
 import type ReturnOrder from './model';
+import { cashOf } from './offset';
 
 /** Dibaca dengan findReturnForDocument */
 export type ReturnForDocument = ReturnOrder & {
@@ -37,9 +39,17 @@ export const describeReturn = (row: ReturnForDocument) => {
 
 const RESOLUTIONS = { replacement: 'Barang pengganti tanpa tagihan', refund: 'Uang kembali' } as const;
 
+/** Uangnya memotong tagihan yang belum dibayar dulu, dan hanya selebihnya yang ditransfer */
+export const describeResolution = (row: ReturnForDocument): string => {
+  const offset = Number(row.offset_amount);
+  if (row.resolution === 'replacement' || offset === 0) return RESOLUTIONS[row.resolution];
+  return `Memotong tagihan ${row.sales_order?.so_no ?? row.purchase_order!.po_no} ${rupiah(offset)}`;
+};
+
 const buildFacts = (row: ReturnForDocument, rest: string | undefined): OfficialDocument['facts'] => [
   { label: row.kind === 'damaged' ? 'Barang rusak' : 'Tidak bisa dipenuhi', value: row.reason },
-  { label: 'Penyelesaian', value: RESOLUTIONS[row.resolution] },
+  { label: 'Penyelesaian', value: describeResolution(row) },
+  ...(Number(row.offset_amount) > 0 && cashOf(row) > 0 ? [{ label: 'Ditransfer', value: rupiah(cashOf(row)) }] : []),
   ...(rest ? [{ label: 'Tetap dikirim', value: rest }] : []),
   ...(row.refund_account ? [{ label: 'Ditransfer ke', value: row.refund_account }] : []),
   ...(row.cancel_reason ? [{ label: 'Alasan batal', value: row.cancel_reason }] : []),
@@ -83,7 +93,7 @@ export const renderReturnDocument = (row: ReturnForDocument): Promise<Buffer> =>
       { label: 'Untuk', name: source_no, lines: [delivery_no && `Dikirim dengan ${delivery_no}`] },
     ],
     items,
-    total: { label: amount === null ? 'Nilai barang' : 'Uang dikembalikan', amount: amount ?? Math.round(items.reduce((sum, { quantity, price }) => sum + quantity * price, 0)) },
+    total: { label: amount === null ? 'Nilai barang' : Number(row.offset_amount) > 0 ? 'Nilai return' : 'Uang dikembalikan', amount: amount ?? Math.round(items.reduce((sum, { quantity, price }) => sum + quantity * price, 0)) },
     facts: buildFacts(row, proposed.rest),
     signatories: {
       title: 'Persetujuan kedua pihak',

@@ -5,7 +5,7 @@ import { branchScope, resolveOwnerId } from '../access/service';
 import type { ReturnOrderListQuery } from '../return-orders/types';
 import { parseReturnStatus } from '../return-orders/validation';
 import { readOwnReturn } from './lock';
-import { findAllPurchaseReturns, findReturnableAmounts, findReturnableOrders, searchPurchaseReturns } from './repository';
+import { findAllPurchaseReturns, findRemainingPayables, findReturnableAmounts, findReturnableOrders, searchPurchaseReturns } from './repository';
 
 export const getPurchaseReturnService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readOwnReturn(id, requester, t));
 
@@ -24,6 +24,7 @@ export const getReturnableOrdersService = async (requester: JwtPayload, { compan
   sequelize.transaction(async (t) => {
     const scope = await branchScope(requester, await resolveOwnerId(requester, t), company_id, t);
     const { rows, count } = await findReturnableOrders(scope, search?.trim(), page, limit, t);
+    const remaining = await findRemainingPayables(rows.map(({ id }) => id), t);
     const rest = await findReturnableAmounts(rows.map(({ id }) => id), t);
     return {
       count,
@@ -33,6 +34,7 @@ export const getReturnableOrdersService = async (requester: JwtPayload, { compan
         supplier_name,
         supplier_contact,
         is_paid: paid_at !== null,
+        remaining: remaining.get(id) ?? 0,
         items: items.map(({ id: item_id, name, unit, price }) => ({ item_id, name, unit, price, rest: rest.get(item_id) ?? 0 })),
       })),
     };

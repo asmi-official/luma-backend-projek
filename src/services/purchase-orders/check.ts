@@ -1,5 +1,6 @@
 import type { DocumentCheck } from '../document-checks/types';
 import { maskAccount } from '../../utils/document-check';
+import { describeTerms } from '../payment-terms/terms';
 import type PurchaseOrder from './model';
 import { findPurchaseOrder } from './repository';
 
@@ -21,6 +22,7 @@ export const checkPurchaseOrder = async (check_code: string): Promise<DocumentCh
     facts: [
       { label: 'Pembeli', value: issuer },
       { label: 'Supplier', value: order.supplier_name },
+      ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
       { label: 'Rekening', value: maskAccount(`${order.bank_name} ${order.bank_account_no}`) },
     ],
     items: order.items.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price })),

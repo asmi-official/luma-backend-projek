@@ -1,3 +1,4 @@
+import type { PaymentTermsInput } from '../payment-terms/terms';
 import type { BatchItemInput } from '../inventory/types';
 
 export interface PurchaseOrderItemInput {
@@ -9,7 +10,7 @@ export interface PurchaseOrderItemInput {
   products?: BatchItemInput[];
 }
 
-export interface CreatePurchaseOrderInput {
+export interface CreatePurchaseOrderInput extends PaymentTermsInput {
   company_id?: string;
   supplier_id?: string;
   needed_date?: unknown;
@@ -30,6 +31,8 @@ export interface ReceiveGoodsInput {
 /** Dikirim multipart bersama field file `proof` */
 export interface PayPurchaseOrderInput {
   paid_date?: unknown;
+  /** Jumlah yang dilihat di form, untuk memastikan tagihannya belum berubah */
+  amount?: unknown;
 }
 
 /** Bukti `proof` (uang kembali dari supplier) wajib kalau PO-nya sudah dibayar */

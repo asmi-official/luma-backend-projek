@@ -12,6 +12,7 @@ import type { ReceiveGoodsInput } from '../purchase-orders/types';
 import { parseReceipt } from '../purchase-orders/validation';
 import { recordOrderRefund } from '../purchases/purchase-order';
 import { updateReturnOrder } from '../return-orders/repository';
+import { cashOf } from '../return-orders/offset';
 import { sendReturnDocument } from '../return-orders/whatsapp';
 import { parseReason } from '../sales-orders/validation';
 import { lockReturn } from './lock';
@@ -58,7 +59,7 @@ export const receiveRefundService = async (id: string, file: File, requester: Jw
     const { order, current } = await lockReturn(id, requester, t, 'open');
     if (current.resolution !== 'refund') throw new ConflictError('Return ini diselesaikan dengan barang pengganti');
     const saved = await saveOrderFile(proof, id, 'FILE_RETURN_ORDER', requester, t);
-    const refund = { amount: Number(current.refund_amount), note: `Uang kembali ${current.return_no}`, purchase_date: wibDate(new Date()), proof: saved };
+    const refund = { amount: cashOf(current), note: `Uang kembali ${current.return_no}`, purchase_date: wibDate(new Date()), proof: saved };
     await recordOrderRefund(order, refund, requester, t);
     await updateReturnOrder(id, { ...(await finished(requester, t)), refund_proof_url: saved.url, updated_by: requester.email }, t);
   });
@@ -70,6 +71,7 @@ export const cancelPurchaseReturnService = async (id: string, input: { reason?: 
   const cancel_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
     const { order, current } = await lockReturn(id, requester, t, 'proposed', 'revising', 'open');
+    if (current.status === 'open' && Number(current.offset_amount) > 0) throw new ConflictError('Return ini sudah memotong hutang ke supplier, jadi tidak bisa dibatalkan');
     if (current.receipts.length > 0) throw new ConflictError('Barang penggantinya sudah mulai datang, jadi return ini tidak bisa dibatalkan');
     // sebelum resmi, stoknya belum pernah berkurang
     if (current.status === 'open') await restoreReturnedStock(current, order, requester, t);

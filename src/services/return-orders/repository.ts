@@ -191,7 +191,7 @@ const HAS_UNSENT = `EXISTS (
   ), 0)
 )`;
 
-/** SO lunas yang masih punya barang belum dikirim, yang terakhir lunas di atas */
+/** SO berjalan yang masih punya barang belum dikirim, yang terakhir mulai dikerjakan di atas */
 export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { id?: string; keyword?: string }, page: number, limit: number, t: Transaction) => {
   const conditions: WhereOptions[] = [scope, { status: 'paid' }, literal(HAS_UNSENT)];
   if (id) conditions.push({ id });
@@ -200,7 +200,7 @@ export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { i
   const [rows, count] = [
     await SalesOrder.findAll({
       where,
-      attributes: ['id', 'so_no', 'buyer_name', 'paid_at'],
+      attributes: ['id', 'so_no', 'buyer_name', 'paid_at', 'started_at'],
       include: [
         { model: SalesOrderItem, as: 'items', attributes: [...ITEM_ATTRIBUTES, 'quantity'], separate: true, order: [['product_name', 'ASC']] },
         {
@@ -211,7 +211,7 @@ export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { i
           separate: true,
         },
       ],
-      order: [['paid_at', 'DESC'], ['id', 'DESC']],
+      order: [['started_at', 'DESC'], ['id', 'DESC']],
       limit,
       offset: (page - 1) * limit,
       transaction: t,
@@ -234,7 +234,7 @@ export const findRefundedReturns = async (sales_order_id: string, t: Transaction
 /** Uang yang dikembalikan lewat return, menurut tanggal kembalinya */
 export const sumReturnRefunds = async (where: WhereOptions, t: Transaction): Promise<number> => {
   const row = (await ReturnOrder.findOne({
-    where: { [Op.and]: [where, { type: 'sales', status: 'done', resolution: 'refund', is_test: false }] },
+    where: { [Op.and]: [where, { type: 'sales', status: 'done', resolution: 'refund', is_test: false, counted_at: { [Op.ne]: null } }] },
     attributes: [[fn('SUM', col('refund_amount')), 'total']],
     raw: true,
     transaction: t,

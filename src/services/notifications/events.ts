@@ -120,9 +120,29 @@ const notifyOrder = (
   t: Transaction
 ) => createNotifications([{ ...notification, menu: 'Sales Order', reference_id: id, company_id, owner_id }], t);
 
-export const notifySalesOrderPaid = async (order: OrderEvent, t: Transaction): Promise<void> => {
-  const message = `${order.buyer_name} melunasi ${order.so_no} senilai Rp${Number(order.total).toLocaleString('id-ID')}. Pesanannya bisa mulai dikerjakan.`;
+export const notifySalesOrderPaid = async (order: OrderEvent & { status: string }, t: Transaction): Promise<void> => {
+  const next = order.status === 'sent' ? '' : ' Pesanannya bisa dikerjakan dan dikirim.';
+  const message = `${order.buyer_name} melunasi ${order.so_no} senilai Rp${Number(order.total).toLocaleString('id-ID')}.${next}`;
   await notifyOrder(order, { type: 'SALES_ORDER_PAID', title: 'Sales Order lunas', message }, t);
+};
+
+/** DP-nya sudah cukup */
+export const notifySalesOrderDeposit = async (order: OrderEvent & { deposit_amount: string | number | null }, t: Transaction): Promise<void> => {
+  const message = `DP Rp${Number(order.deposit_amount).toLocaleString('id-ID')} untuk ${order.so_no} dari ${order.buyer_name} sudah masuk. Pesanannya bisa mulai dikerjakan.`;
+  await notifyOrder(order, { type: 'SALES_ORDER_DEPOSIT', title: 'DP sudah masuk', message }, t);
+};
+
+/** Jawaban customer atas syarat DP atau Tempo. change = yang ia minta diubah, null = ia setuju */
+export const notifyTermsAnswer = async (order: OrderEvent & { payment_term: string }, change: string | null, t: Transaction): Promise<void> => {
+  const content =
+    change === null
+      ? {
+          type: 'SALES_ORDER_APPROVED' as const,
+          title: 'Syarat bayar disetujui customer',
+          message: `${order.buyer_name} menyetujui ${order.so_no}. ${order.payment_term === 'tempo' ? 'Pesanannya bisa mulai dikerjakan.' : 'Tinggal menunggu DP-nya.'}`,
+        }
+      : { type: 'SALES_ORDER_CHANGE' as const, title: 'Customer minta syarat diubah', message: `${order.buyer_name} minta ${order.so_no} diubah: ${change}` };
+  await notifyOrder(order, content, t);
 };
 
 export const notifyTransferProof = async (order: OrderEvent, t: Transaction): Promise<void> => {
@@ -130,13 +150,13 @@ export const notifyTransferProof = async (order: OrderEvent, t: Transaction): Pr
   await notifyOrder(order, { type: 'SALES_ORDER_TRANSFER', title: 'Cek bukti transfer', message }, t);
 };
 
-/** Customer membayar SO yang sudah lunas, jadi uangnya perlu dikembalikan */
+/** Customer membayar SO yang sudah lunas atau batal, jadi uangnya perlu dikembalikan */
 export const notifyDoublePayment = async (
   { id, total, company_id, owner_id }: Omit<SoldTransaction, 'transaction_no'>,
-  so_no: string,
+  { so_no, paid_at }: { so_no: string; paid_at: Date | null },
   t: Transaction
 ): Promise<void> => {
-  const message = `Rp${Number(total).toLocaleString('id-ID')} masuk lagi untuk ${so_no} yang sudah lunas. Kembalikan uangnya lalu refund transaksinya.`;
+  const message = `Rp${Number(total).toLocaleString('id-ID')} masuk lagi untuk ${so_no} yang sudah ${paid_at ? 'lunas' : 'dibatalkan'}. Kembalikan uangnya lalu refund transaksinya.`;
   await createNotifications(
     [{ type: 'SALES_ORDER_DOUBLE_PAID', title: 'Pembayaran ganda', message, menu: 'Riwayat Transaksi', reference_id: id, company_id, owner_id }],
     t
@@ -223,4 +243,9 @@ export const notifyPaymentAnswer = async (
       ? { type: 'PURCHASE_PAYMENT_RECEIVED' as const, title: 'Uang diterima supplier', message: `${is_auto_confirmed ? `Dikonfirmasi otomatis karena ${supplier_name} tidak menjawab dalam 3 hari:` : `${supplier_name} sudah menerima`} ${money} untuk ${po_no}.` }
       : { type: 'PURCHASE_PAYMENT_DENIED' as const, title: 'Uang belum diterima supplier', message: `${supplier_name} belum menerima ${money} untuk ${po_no}: ${note}` };
   await createNotifications([{ ...content, menu: 'Purchase Order', reference_id: id, company_id, owner_id }], t);
+};
+
+/** Hutang ke supplier yang mendekati atau tepat di jatuh temponya */
+export const notifyPayableDue = async ({ id, company_id, owner_id }: PurchaseOrderEvent, message: string): Promise<void> => {
+  await createNotifications([{ type: 'PAYABLE_DUE', title: 'Hutang jatuh tempo', message, menu: 'Hutang Piutang', reference_id: id, company_id, owner_id }]);
 };

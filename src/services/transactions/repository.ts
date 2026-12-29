@@ -137,6 +137,10 @@ export const findOrderPayment = async (sales_order_id: string, status: Transacti
 export const findPaidOrderPayment = async (sales_order_id: string, t: Transaction) =>
   SalesTransaction.findOne({ where: { sales_order_id, status: 'paid' }, attributes: ['id', 'transaction_no', 'total', 'is_test', 'company_id', 'owner_id'], transaction: t });
 
+/** Salah satu bagian SO dibayar lewat Midtrans Sandbox, jadi penjualannya juga tes */
+export const hasTestInstalment = async (sales_order_id: string, t: Transaction): Promise<boolean> =>
+  (await SalesTransaction.count({ where: { sales_order_id, status: 'partial', is_test: true }, transaction: t })) > 0;
+
 export const countOrderPayments = async (sales_order_id: string, t: Transaction) =>
   SalesTransaction.count({ where: { sales_order_id, status: 'paid' }, transaction: t });
 
