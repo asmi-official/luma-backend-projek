@@ -22,16 +22,17 @@ export type DebtRow = {
   tempo_days: number | null;
   balance_due: string | null;
   has_proof: boolean;
+  last_reminded_on: string | null;
 };
 
 const likePattern = (search: string) => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
 const DUE_DATE = `to_char(o.due_date, 'YYYY-MM-DD')`;
 
 const RECEIVABLES = `SELECT o.id, o.so_no AS doc_no, o.buyer_name AS party, o.contact_phone AS phone, o.company_id, o.payment_term, o.status, ${REMAINING} AS remaining,
-    o.due_date, o.tempo_days, o.balance_due, (o.transfer_proof_url IS NOT NULL AND o.transfer_reject_reason IS NULL) AS has_proof
+    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, (o.transfer_proof_url IS NOT NULL AND o.transfer_reject_reason IS NULL) AS has_proof
   FROM sales_orders o WHERE o.owner_id = :owner_id AND ${RECEIVABLE}`;
 const PAYABLES = `SELECT o.id, o.po_no AS doc_no, o.supplier_name AS party, o.supplier_phone AS phone, o.company_id, o.payment_term, o.status, ${REMAINING_PAYABLE} AS remaining,
-    o.due_date, o.tempo_days, o.balance_due, false AS has_proof
+    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, false AS has_proof
   FROM purchase_orders o WHERE o.owner_id = :owner_id AND ${PAYABLE}`;
 
 const findDebts = async (source: string, { owner_id, company_ids, phone, search }: DebtScope, { page, limit, today }: Page, t: Transaction) => {
@@ -52,7 +53,7 @@ const findDebts = async (source: string, { owner_id, company_ids, phone, search 
     { replacements, type: QueryTypes.SELECT, transaction: t }
   );
   const rows = await sequelize.query<Omit<DebtRow, 'remaining'> & { remaining: string }>(
-    `${debts} SELECT o.id, o.doc_no, o.party, o.phone, c.company_name, o.payment_term, o.status, o.remaining, ${DUE_DATE} AS due_date, o.tempo_days, o.balance_due, o.has_proof
+    `${debts} SELECT o.id, o.doc_no, o.party, o.phone, c.company_name, o.payment_term, o.status, o.remaining, ${DUE_DATE} AS due_date, o.tempo_days, o.balance_due, o.has_proof, to_char(o.last_reminded_on, 'YYYY-MM-DD') AS last_reminded_on
      FROM debts o JOIN companies c ON c.id = o.company_id ORDER BY o.due_date NULLS LAST, o.doc_no LIMIT :limit OFFSET :offset`,
     { replacements, type: QueryTypes.SELECT, transaction: t }
   );
