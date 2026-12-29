@@ -43,6 +43,10 @@ export interface ReturnOrderAttributes {
   approval_recorded_by: string | null;
   /** Uang yang disepakati untuk dikembalikan */
   refund_amount: string | number | null;
+  /** Bagian yang memotong tagihan yang belum dibayar. Selebihnya ditransfer */
+  offset_amount: string | number;
+  /** Mulai mengurangi penjualan; kosong selama SO-nya belum lunas */
+  counted_at: Date | null;
   /** Rekening tujuan uang kembalinya, dalam satu teks */
   refund_account: string | null;
   refund_proof_url: string | null;
@@ -67,6 +71,7 @@ export interface ReturnOrderAttributes {
 
 export type ReturnOrderCreationAttributes = Optional<
   ReturnOrderAttributes,
+  | 'offset_amount' | 'counted_at'
   | 'type' | 'kind' | 'photo_url' | 'approved_by' | 'approved_at' | 'approval_proof_url' | 'approval_recorded_by' | 'refund_account' | 'document_sent_at' | 'check_code'
   | 'status' | 'sales_order_id' | 'delivery_order_id' | 'purchase_order_id' | 'refund_amount' | 'refund_proof_url' | 'is_test' | 'finished_at' | 'finished_by' | 'cancelled_at' | 'cancelled_by' | 'cancel_reason'
 >;
@@ -89,6 +94,8 @@ class ReturnOrder extends Model<ReturnOrderAttributes, ReturnOrderCreationAttrib
   declare approval_proof_url: string | null;
   declare approval_recorded_by: string | null;
   declare refund_amount: string | null;
+  declare offset_amount: string;
+  declare counted_at: Date | null;
   declare refund_account: string | null;
   declare refund_proof_url: string | null;
   declare is_test: boolean;
@@ -143,6 +150,8 @@ ReturnOrder.init(
     approval_proof_url: { type: DataTypes.TEXT, allowNull: true },
     approval_recorded_by: { type: DataTypes.STRING, allowNull: true },
     refund_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: true },
+    offset_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
+    counted_at: { type: DataTypes.DATE, allowNull: true },
     refund_account: { type: DataTypes.STRING(150), allowNull: true },
     refund_proof_url: { type: DataTypes.TEXT, allowNull: true },
     is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },

@@ -14,6 +14,9 @@ import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 // CONTENT_*           → tayang terjadwal berhasil / tidak jadi diposting
 // SALES_ORDER_NEW     → pesanan partai baru dari toko online
 // SALES_ORDER_PAID    → Sales Order lunas, bisa mulai dikerjakan
+// SALES_ORDER_DEPOSIT  → DP-nya sudah masuk
+// SALES_ORDER_APPROVED / _CHANGE → jawaban customer atas syarat DP atau Tempo
+// PAYABLE_DUE          → hutang ke supplier akan atau sudah jatuh tempo
 // SALES_ORDER_TRANSFER → customer mengirim bukti transfer yang perlu dicek
 // DELIVERY_RECEIPT    → customer mengunggah foto surat jalan yang perlu dicek
 // RETURN_APPROVED     → customer atau supplier menyetujui return, jadi resmi
@@ -43,6 +46,10 @@ export type NotificationType =
   | 'SALES_ORDER_NEW'
   | 'SALES_ORDER_PAID'
   | 'SALES_ORDER_TRANSFER'
+  | 'SALES_ORDER_DEPOSIT'
+  | 'SALES_ORDER_APPROVED'
+  | 'SALES_ORDER_CHANGE'
+  | 'PAYABLE_DUE'
   | 'DELIVERY_RECEIPT'
   | 'RETURN_APPROVED'
   | 'RETURN_CHANGE_REQUESTED'

@@ -3,17 +3,20 @@ import { sendWhatsappFile } from '../../clients/whatsapp';
 import { ConflictError, NotFoundError } from '../../utils/app-error';
 import { supplierOrderUrl } from '../../utils/document-check';
 import { writeDay } from '../../utils/pdf';
+import { describeTerms } from '../payment-terms/terms';
 import type PurchaseOrder from './model';
 import { noteFileName, renderPurchaseOrder } from './note';
 import { findPurchaseOrder, updatePurchaseOrder } from './repository';
 
-const buildCaption = ({ id, po_no, supplier_contact, needed_date, approved_at, company }: PurchaseOrder): string => {
+const buildCaption = (order: PurchaseOrder): string => {
+  const { id, po_no, supplier_contact, needed_date, approved_at, company } = order;
   const link = supplierOrderUrl(id);
   if (approved_at) {
     return `Halo ${supplier_contact}, terima kasih, Purchase Order *${po_no}* dari *${company.company_name}* sudah Anda setujui. Ini dokumen resminya untuk Anda simpan.\n\nMohon cantumkan nomor PO ini di surat jalan.${link ? `\n\nBisa diunduh lagi di sini: ${link}` : ''}`;
   }
+  const terms = order.payment_term === 'full' ? '' : `\n\nCara bayar: *${describeTerms(order)}*.`;
   const answer = link ? `Cek barang, jumlah, dan harganya, lalu tekan Saya Setuju atau Minta Diubah di sini: ${link}` : 'Mohon cantumkan nomor PO ini di surat jalan.';
-  return `Halo ${supplier_contact}, ini Purchase Order *${po_no}* dari *${company.company_name}*. Barangnya dibutuhkan ${writeDay(new Date(needed_date))}.\n\n${answer}`;
+  return `Halo ${supplier_contact}, ini Purchase Order *${po_no}* dari *${company.company_name}*. Barangnya dibutuhkan ${writeDay(new Date(needed_date))}.${terms}\n\n${answer}`;
 };
 
 const send = async (id: string): Promise<void> => {

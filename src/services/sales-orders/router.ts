@@ -5,9 +5,12 @@ import { requireMenu } from '../../middlewares/require-menu';
 import deliveryOrders from '../delivery-orders/router';
 import {
   acceptTransfer,
+  allowShipping,
   cancelSalesOrder,
+  changeTerms,
   confirmSalesOrder,
   createAdminSalesOrder,
+  extendDueDate,
   getInvoiceFile,
   getSalesOrder,
   getSalesOrders,
@@ -15,6 +18,7 @@ import {
   rejectSalesOrder,
   rejectTransfer,
   resendInvoice,
+  writeOff,
 } from './controller';
 
 const router = Router();
@@ -26,16 +30,23 @@ router.use(authenticate);
 // SO menjadi sent sesudah semua barangnya diterima lewat DO
 router.use('/:id/deliveries', requireMenu({ write: ['Sales Order', 'Return'] }), deliveryOrders);
 
+// menagih, memberi waktu, dan menutup tagihan juga dilakukan dari menu Hutang Piutang
+const billing = requireMenu({ write: ['Sales Order', 'Hutang Piutang'] });
+router.get('/:id', billing, getSalesOrder);
+router.post('/:id/invoice', billing, resendInvoice);
+router.put('/:id/due-date', billing, extendDueDate);
+router.post('/:id/write-off', billing, writeOff);
+
 router.use(requireMenu({ write: ['Sales Order'] }));
 
 router.get('/', getSalesOrders);
 router.post('/', createAdminSalesOrder);
-router.get('/:id', getSalesOrder);
 router.post('/:id/confirm', confirmSalesOrder);
 router.post('/:id/reject', rejectSalesOrder);
 router.post('/:id/cancel', proof, cancelSalesOrder);
 router.get('/:id/invoice', getInvoiceFile);
-router.post('/:id/invoice', resendInvoice);
+router.put('/:id/payment-terms', changeTerms);
+router.post('/:id/allow-shipping', allowShipping);
 // tidak ada jalan untuk menandai lunas sendiri: hanya Midtrans, atau bukti transfer dari customer
 router.post('/:id/transfer/accept', acceptTransfer);
 router.post('/:id/transfer/reject', rejectTransfer);

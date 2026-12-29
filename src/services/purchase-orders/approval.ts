@@ -5,6 +5,7 @@ import { isUuid } from '../../utils/quantity';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { notifySupplierAnswer } from '../notifications/events';
 import { requireText } from '../sales-orders/validation';
+import { termSchedule } from './bill';
 import type PurchaseOrder from './model';
 import { noteFileName, renderPurchaseOrder } from './note';
 import { findPurchaseOrder, lockPurchaseOrder, updatePurchaseOrder } from './repository';
@@ -40,6 +41,8 @@ export const getSupplierOrderService = async (id: string) => {
     received_at,
     cancelled_at,
     cancel_reason,
+    payment_term: order.payment_term,
+    schedule: termSchedule(order),
     branch: { name: order.company.company_name },
     supplier: { name: order.supplier_name, contact: order.supplier_contact },
     bank: { name: order.bank_name, account_no: order.bank_account_no, account_name: order.bank_account_name },

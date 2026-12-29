@@ -13,6 +13,7 @@ import { lockOwnPurchaseOrder, saveOrderFile } from '../purchase-orders/lock';
 import type PurchaseOrder from '../purchase-orders/model';
 import { parseItemAmounts } from '../purchase-orders/validation';
 import { proposalFields } from '../return-orders/agreement';
+import { readOffset } from '../return-orders/offset';
 import { createReturnOrder, replaceReturnItems, updateReturnOrder } from '../return-orders/repository';
 import type { ReviseReturnInput } from '../return-orders/types';
 import { parseProposal, parseRefundAmount } from '../return-orders/validation';
@@ -60,7 +61,7 @@ export const createPurchaseReturnService = async (input: CreatePurchaseReturnInp
     const order = await lockOwnPurchaseOrder(input.purchase_order_id as string, requester, t);
     const returned = await pickReturnedItems(order, amounts, new Map(), t);
     const isRefund = proposal.resolution === 'refund';
-    if (isRefund && !order.paid_at) throw new ConflictError('PO ini belum dibayar, jadi belum ada uang yang bisa kembali. Pilih barang pengganti');
+    const refund_amount = isRefund ? parseRefundAmount(toLines(returned), input.refund_amount) : null;
     const { owner_id, company_id } = order;
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const [return_no] = await generateSerialNumbers({ type_naming_series: 'RETURN_ORDER', owner_id, prefix: 'RT', year: new Date().getFullYear(), company_code }, 1, t);
@@ -72,7 +73,8 @@ export const createPurchaseReturnService = async (input: CreatePurchaseReturnInp
         type: 'purchase',
         ...proposal,
         ...proposalFields([], { by: issued_by, goods: toGoods(returned) }),
-        refund_amount: isRefund ? parseRefundAmount(toLines(returned), input.refund_amount) : null,
+        refund_amount,
+        offset_amount: await readOffset({ sales_order_id: null, purchase_order_id: order.id }, refund_amount, t),
         refund_account: isRefund ? await readBranchAccount(company_id, t) : null,
         purchase_order_id: order.id,
         photo_url: (await saveOrderFile(photo, id, 'FILE_RETURN_ORDER', requester, t)).url,
@@ -113,11 +115,13 @@ export const revisePurchaseReturnService = async (id: string, input: ReviseRetur
     const { order, current, own } = await lockProposal(id, requester, t);
     const returned = await pickReturnedItems(order, amounts, own, t);
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
+    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(toLines(returned), input.refund_amount) : null;
     await updateReturnOrder(
       id,
       {
         ...proposalFields(current.history, { by: await signerName(requester, t), goods: toGoods(returned) }),
-        ...(current.resolution === 'refund' && { refund_amount: parseRefundAmount(toLines(returned), input.refund_amount) }),
+        refund_amount,
+        offset_amount: await readOffset(current, refund_amount, t),
         updated_by: requester.email,
       },
       t

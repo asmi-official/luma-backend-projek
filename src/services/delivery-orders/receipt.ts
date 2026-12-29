@@ -8,9 +8,11 @@ import { notifyDeliveryReceipt } from '../notifications/events';
 import { createPurchaseService } from '../purchases/service';
 import { finishReplacedReturn } from '../return-orders/replacement';
 import { sumUnfulfilled } from '../return-orders/repository';
-import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
+import { isOpenBill } from '../sales-orders/bill';
+import { sendOrderInvoice } from '../sales-orders/delivery';
+import { lockSalesOrder } from '../sales-orders/repository';
 import { getSalesOrderService } from '../sales-orders/service';
-import { isOrderComplete } from '../sales-orders/settlement';
+import { finishOrder, isOrderComplete } from '../sales-orders/settlement';
 import { parseReason } from '../sales-orders/validation';
 import { parseHandover, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type LockedOrder } from './lock';
@@ -61,7 +63,15 @@ const finishDelivery = async ({ order, status }: LockedOrder, { delivery, receip
   const received = sumQuantities(await findDeliveryOrders(order.id, t), (row) => row.status === 'received');
   const isComplete = isOrderComplete(order.items, received, await sumUnfulfilled([order.id], t, { finished: true }));
   // yang diterima kurang masih harus dikirim; SO yang uangnya sudah dikembalikan tetap batal
-  if (isComplete && status === 'paid') await updateSalesOrder(order.id, { status: 'sent', sent_at: received_at, updated_by: requester.email }, t);
+  if (isComplete && status === 'paid') await finishOrder(order, received_at, requester.email, t);
+};
+
+/** Dokumen DITERIMA, lalu tagihannya kalau semua barang sudah sampai dan sisanya baru punya tanggal jatuh tempo */
+const sendReceived = async (id: string, order_id: string, requester: JwtPayload) => {
+  await sendDeliveryNote(id);
+  const order = await getSalesOrderService(order_id, requester);
+  if (order.status === 'sent' && isOpenBill(order)) await sendOrderInvoice(order_id);
+  return order;
 };
 
 /** Foto dari tim sendiri, atau yang dikirim customer lewat chat; pengunggahnya sudah melihatnya, jadi langsung selesai */
@@ -75,8 +85,7 @@ export const receiveDeliveryOrderService = async (order_id: string, id: string, 
     const { file_url } = await uploadDocumentService(photo, { ...author, user_id: requester.user_id, ref_id: delivery.id, ref_type: 'FILE_DELIVERY_ORDER' }, t);
     await finishDelivery(locked, { delivery, receipt_url: file_url, input }, requester, t);
   });
-  await sendDeliveryNote(id);
-  return getSalesOrderService(order_id, requester);
+  return sendReceived(id, order_id, requester);
 };
 
 export const acceptReceiptService = async (order_id: string, id: string, input: DeliveryOutcomeInput | undefined, requester: JwtPayload) => {
@@ -86,8 +95,7 @@ export const acceptReceiptService = async (order_id: string, id: string, input: 
     assertStatus(delivery, 'checking');
     await finishDelivery(locked, { delivery, receipt_url: delivery.receipt_url!, input }, requester, t);
   });
-  await sendDeliveryNote(id);
-  return getSalesOrderService(order_id, requester);
+  return sendReceived(id, order_id, requester);
 };
 
 /** Customer dikabari lewat WhatsApp beserta alasannya, dan bisa mengunggah foto baru */

@@ -5,6 +5,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { signerName } from '../delivery-orders/lock';
+import { dueDateFrom } from '../payment-terms/terms';
 import { lockOwnPurchaseOrder, readOwnPurchaseOrder, saveOrderFile } from '../purchase-orders/lock';
 import type PurchaseOrder from '../purchase-orders/model';
 import { parseTransferProof } from '../purchase-orders/proof';
@@ -64,7 +65,7 @@ const assertNothingRefunded = async ({ id, expenses }: PurchaseOrder, { amount }
 };
 
 /**
- * Transfer yang gagal atau salah rekening: PO kembali belum dibayar, dan Pengeluarannya dibalik hari ini.
+ * Transfer yang gagal atau salah rekening: PO kembali belum lunas, dan Pengeluarannya dibalik hari ini.
  * Yang dikonfirmasi otomatis juga masih bisa, karena supplier belum pernah memastikannya.
  */
 export const cancelPaymentService = async (order_id: string, id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
@@ -79,7 +80,10 @@ export const cancelPaymentService = async (order_id: string, id: string, input: 
     await assertNothingRefunded(order, payment, t);
     await recordOrderRefund(order, { amount: payment.amount, note: `Pembayaran batal ${order.po_no}`, purchase_date: wibDate(new Date()), proof: null }, requester, t);
     await updatePurchasePayment(id, { received_at: null, cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason }, t);
-    await updatePurchaseOrder(order_id, { paid_at: null, paid_by: null, paid_amount: null, updated_by: requester.email }, t);
+    // DP atau pelunasan lain yang masih berlaku tetap terhitung
+    const rest = (order.paid_amount ?? 0) - payment.amount;
+    const due_date = order.received_at && dueDateFrom(order.received_at, order);
+    await updatePurchaseOrder(order_id, { paid_at: null, paid_by: null, paid_amount: rest > 0 ? rest : null, due_date, updated_by: requester.email }, t);
     return toView(await readOwnPurchaseOrder(order_id, requester, t));
   });
 };

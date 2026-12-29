@@ -84,6 +84,9 @@ luma-backend-projek/
 │       ├── purchase-orders/            # Purchase Order (PO) ke supplier: terima barang ke stok, bayar, PDF
 │       ├── purchase-returns/           # Return ke supplier dari PO, memakai tabel return_orders
 │       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
+│       ├── payment-terms/              # Cara bayar Lunas, DP, Tempo yang dipakai SO dan PO, dan pengingat jatuh temponya
+│       ├── customer-credits/           # Batas hutang customer dan penahanan DO kalau ada tagihan telat
+│       ├── debts/                      # Menu Hutang Piutang (tanpa tabel sendiri)
 │       ├── sales-order-items/          # Produk di setiap SO
 │       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
@@ -406,6 +409,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 
 - `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
 - Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk pajak; laba dan angka produk sebelum pajak. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
+- DP dan pelunasan Sales Order baru dihitung penjualan saat lunas. `unpaid_goods` = barang yang sudah keluar tetapi belum dibayar (keadaan sekarang), `forfeited_deposits` = DP hangus di periode itu
 - Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
 - `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
@@ -646,14 +650,18 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar SO. `status` = `waiting`, `confirmed`, `checking` (bukti transfer perlu dicek), `paid` (yang harus siap duluan di atas), `sent`, `rejected`, `cancelled`, atau `history` (tiga yang terakhir), `company_id`, `search` |
-| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`. Langsung `confirmed` |
-| GET | `/:id` | Bearer | Detail SO |
-| POST | `/:id/confirm` | Bearer | Terima |
+| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
+| GET | `/:id` | Bearer | Detail SO. `bill` = tagihan, sisa, yang ditagih sekarang (`due_now`), dan jadwalnya; `hold` = tagihan telat yang menahan DO-nya. Boleh dengan menu `Hutang Piutang` |
+| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas |
+| PUT | `/:id/payment-terms` | Bearer | Ganti cara bayar selama belum ada uang yang masuk. Customer harus menyetujuinya lagi |
+| POST | `/:id/allow-shipping` | Owner | Tetap kirim walau customer punya tagihan telat `{ reason }` |
+| PUT | `/:id/due-date` | Owner | Beri Waktu `{ due_date, reason }`: hanya bisa mundur, riwayatnya di `due_history`, dan customer dikabari. Boleh dengan menu `Hutang Piutang` |
+| POST | `/:id/write-off` | Owner | Tidak Bisa Ditagih `{ reason }`: bukan penjualan, dan batas hutang customer menjadi 0. Boleh dengan menu `Hutang Piutang` |
 | POST | `/:id/reject` | Bearer | Tolak `{ reason }` |
-| POST | `/:id/transfer/accept` | Bearer | Bukti transfer sesuai `{ amount }`: uang yang benar-benar masuk, bawaannya sisa tagihan. Kurang = tercatat di `transfers` dan sisanya ditagih; cukup = SO lunas; lebih = SO lunas dan kelebihannya di `refund_due`. 409 kalau tidak ada bukti yang menunggu |
+| POST | `/:id/transfer/accept` | Bearer | Bukti transfer sesuai `{ amount }`: uang yang benar-benar masuk, bawaannya yang sedang ditagih (DP atau sisanya). Kurang = tercatat di `transfers` dan sisanya ditagih; cukup untuk seluruh tagihan = SO lunas; lebih = SO lunas dan kelebihannya di `refund_due`. 409 kalau tidak ada bukti yang menunggu |
 | POST | `/:id/transfer/reject` | Bearer | Bukti tidak sesuai `{ reason }`: customer dikabari dan bisa mengirim bukti baru |
 | POST | `/:id/transfer/refund` | Bearer | Kelebihan transfer sudah dikembalikan ke customer (multipart, bukti di field `proof`, maks 5MB) |
-| POST | `/:id/cancel` | Bearer | Batalkan yang belum dibayar `{ reason }`. Pembayaran Midtrans yang terbuka ditutup dulu. Kalau sudah ada transfer yang dicatat, bukti uang kembali wajib di field `proof` (multipart). 409 kalau ada bukti transfer yang belum dicek |
+| POST | `/:id/cancel` | Bearer | Batalkan yang belum lunas dan belum ada barang yang keluar `{ reason, cancelled_by }`. `cancelled_by` `customer`/`seller` wajib kalau DP sudah masuk: DP hangus (`deposit_forfeited`) hanya kalau customer yang batal dan syaratnya begitu. Pembayaran Midtrans yang terbuka ditutup dulu. Kalau sudah ada transfer yang dicatat, bukti uang kembali wajib di field `proof` (multipart). 409 kalau ada bukti transfer yang belum dicek |
 | POST | `/:id/invoice` | Bearer | Kirim ulang invoice PDF ke WhatsApp customer |
 | POST | `/:id/deliveries` | Bearer | Buat Delivery Order `{ items: [{ item_id, quantity }], recipient_name, sender_name, address, courier, driver_phone, vehicle_no, shipping_paid_by, shipping_cost }`. `courier` (mis. Grab) diisi kalau lewat jasa angkut: `sender_name` = nama driver, dan surat jalan beserta link unggah foto dikirim ke WhatsApp customer. `shipping_paid_by` `company`/`customer`. Kalau `courier` diisi, semua data driver dan `shipping_paid_by` wajib, `shipping_cost` wajib untuk `company`, dan semuanya terkunci; ada perubahan berarti batalkan dan buat baru. Hanya SO `paid`; `item_id` = id di `items` SO; 409 kalau melebihi sisa yang belum dikirim atau stoknya kurang |
 | GET | `/:id/invoice` | Bearer | Invoice PDF sesuai keadaan SO sekarang (belum dibayar atau lunas) |
@@ -666,10 +674,14 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | POST | `/:id/deliveries/:deliveryId/cancel` | Bearer | Batalkan DO yang masih `shipping` `{ reason }` (wajib), ditambah `is_made` kalau ada barang `made_to_order` (seperti refund transaksi). DO yang terbit tidak bisa diubah atau dihapus; yang batal tetap tersimpan beserta `cancelled_by` dan `cancel_reason`, dan jumlahnya kembali menjadi sisa SO. `items` (`[{ item_id, returned }]`) diisi kalau ada barang yang tidak kembali; bawaannya semua kembali ke stok |
 
 - Alurnya `waiting` → `confirmed` → `paid` → `sent`; berhenti di `rejected` atau `cancelled`
+- Cara bayar: `payment_term` `full` (bawaan), `deposit`, atau `tempo`. `deposit` butuh `deposit_amount` (rupiah), `deposit_refundable` (DP kembali kalau customer batal), dan `balance_due`: sisanya `before_shipping` atau `after_delivery`. `tempo` dan `after_delivery` butuh `tempo_days`, dihitung sejak semua barang diterima (`due_date`)
+- `paid` = boleh dikerjakan (`started_at`), sedangkan lunas = `paid_at` terisi. Tempo berjalan sesudah customer setuju; DP sesudah DP-nya cukup. DO boleh sebelum lunas hanya untuk `after_delivery`
+- DP dan pelunasan belum menjadi penjualan. Saat lunas dibuat satu transaksi penuh di tanggal itu; yang lewat Midtrans tercatat sebagai transaksi `partial`, yang tidak tampil di Riwayat
+- `after_delivery` memakai batas hutang customer, dikenali dari nomor WhatsApp-nya. DO ditahan selama customer itu punya tagihan lain yang lewat jatuh tempo
+- Worker `payment-reminder` (mulai 09.00 WIB) mengirim invoice ke customer 3 hari sebelum jatuh tempo, di harinya, sehari sesudahnya, lalu tiap 7 hari. Berhenti selama ada bukti transfer yang belum dicek
 - SO menjadi `sent` otomatis setelah semua barangnya ada di DO `received`. Satu SO boleh beberapa DO (kirim bertahap); `deliveries` ikut di detail dan daftar SO
 - Yang diterima kurang (`deliveries[].items[].received_quantity`) kembali menjadi sisa kirim, dan return hanya sebanyak yang benar-benar diterima
 - SO yang dibayar di Midtrans Sandbox (`is_test`) tidak memotong stok, tidak dihitung di `items[].outstanding`, dan ongkirnya tidak masuk Pengeluaran
-- Selama transfernya baru sebagian, tagihan hanya bisa dilunasi dengan transfer; DO tetap hanya untuk SO lunas
 - SO boleh dibuat walau stoknya belum ada. Stok (`items[].stock`) baru diperiksa dan dipotong saat DO terbit, juga untuk DO pengganti, dan kembali saat DO batal. `deliveries[].items[].stock_before` = stok sebelum dipotong, kosong untuk DO lama
 - Stok tidak dikunci untuk SO lunas, jadi Kasir tetap boleh menjualnya. `items[].outstanding` = jumlah produk itu yang belum dikirim di semua SO lunas, dan `items[].in_production` = yang sedang diproduksi; stok kurang kalau `outstanding` melebihi `stock`
 - `do_no` lewat naming-series (`DO/2026/N2TW/0000001`)
@@ -678,6 +690,18 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
 - DO pengganti dari return (`return_order_id`) ikut di `deliveries`, tetapi di luar hitungan sisa kirim dan status SO
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
+
+### Hutang Piutang — `/api/debts`
+Tagihan yang belum lunas. Butuh menu `Hutang Piutang`, dan karyawan hanya melihat cabangnya. Menagih, memberi waktu, dan menutup tagihan memakai endpoint `/sales-orders`; membayar supplier memakai `/purchase-orders`.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/receivables` | Bearer | Piutang: SO DP dan Tempo yang sudah berjalan. Balasannya `{ summary: { total, overdue }, rows, pagination }`; `rows[].days_past` positif = telat, kosong = barangnya belum diterima semua. `company_id`, `search` |
+| GET | `/payables` | Bearer | Hutang: semua PO yang belum lunas dan tidak batal, bentuknya sama |
+| GET | `/customers` | Bearer | Customer dengan batas hutang dan yang terpakai. `search` (nama atau nomor) |
+| GET | `/customers/:phone` | Bearer | Satu customer: batas, terpakai, tagihannya, dan riwayatnya (`history`) |
+| GET | `/customers/:phone/credit` | Bearer | Batas dan sisanya, untuk form Sales Order. Boleh dengan menu `Sales Order` |
+| PUT | `/customers/:phone/credit` | Owner | Atur batas `{ customer_name, credit_limit, tempo_days }`. `credit_limit` 0 = tidak boleh berhutang |
 
 ### Return — `/api/return-orders`
 Dua jenis (`kind`): `damaged` = barang rusak dari DO yang sudah diterima, `unfulfilled` = barang SO lunas yang tidak bisa dikirim. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Tabelnya sama dengan return ke supplier, dibedakan oleh `type` (`sales`/`purchase`); endpoint ini hanya tipe `sales`.
@@ -700,10 +724,11 @@ Status: `proposed` (menunggu persetujuan customer) → `open` (resmi, terkunci) 
 | POST | `/:id/refund` | Bearer | Simpan bukti transfer (multipart, field `proof`) sebesar uang yang disetujui. Return menjadi `done` |
 | POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` (wajib). 409 kalau DO penggantinya belum dibatalkan |
 
+- SO yang belum lunas: uang return memotong sisa tagihannya dulu (`offset_amount`), dan hanya selebihnya yang ditransfer. Tanpa uang yang ditransfer, return langsung `done` saat resmi, dan rekening tidak diminta
 - Jumlah di return `unfulfilled` langsung ditahan dari DO sejak diusulkan, dan dilepas kalau batal
 - Uang `unfulfilled` selesai: kalau semua barang SO dikembalikan, SO dan transaksinya batal; kalau sisanya sudah diterima semua, SO selesai; selain itu sisanya tetap jalan
 - `replacement`: DO penggantinya diurus lewat endpoint DO di `/sales-orders` (boleh dengan menu `Return`), dan return menjadi `done` saat DO itu `received`
-- `refund`: uangnya ditransfer sendiri oleh usaha. Dashboard, total cabang, dan penjualan per produk berkurang di tanggal uangnya kembali (`finished_at`), bukan di tanggal lunasnya; jumlah terjual dan jumlah transaksi tidak berubah. SO yang dibayar lewat Midtrans Sandbox (`is_test`) tidak mengurangi laporan
+- `refund`: uangnya ditransfer sendiri oleh usaha. Dashboard, total cabang, dan penjualan per produk berkurang di tanggal uangnya kembali (`counted_at`), atau di tanggal lunasnya kalau SO-nya belum lunas saat itu; jumlah terjual dan jumlah transaksi tidak berubah. SO yang dibayar lewat Midtrans Sandbox (`is_test`) tidak mengurangi laporan
 - `return_no` lewat naming-series (`RT/2026/N2TW/0000001`)
 
 ### Persetujuan Return — `/api/return-documents`
@@ -741,20 +766,21 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar PO. `stage` = `running` (barang belum lengkap, belum dibayar, atau uangnya masih dicek supplier) atau `history`; `status` = `ordered`, `partial`, `received`, `cancelled`; `company_id`, `search` (nomor PO, supplier, atau barang) |
 | GET | `/materials?company_id=` | Bearer | Bahan yang pernah masuk Inventory atau pernah dipesan di cabang itu: nama, satuan, dan harga PO terakhir. `search`, maksimal 50 |
-| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, unit_id, products }] }`. `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
+| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, unit_id, products }] }`, ditambah cara bayar seperti di Sales Order (tanpa `deposit_refundable`). `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
 | GET | `/:id` | Bearer | Detail: `items[].received`, `payable`, `receipts`, dan `expenses` (catatannya di Pengeluaran) |
 | GET | `/:id/note` | Bearer | PO dalam PDF |
 | POST | `/:id/note/send` | Bearer | Kirim ulang PDF ke WhatsApp supplier |
 | POST | `/:id/receipts` | Bearer | Barang datang (multipart): `items` (teks JSON `[{ item_id, quantity, rejected, reject_reason, extra }]`), `received_by`, dan foto surat jalan supplier di field `photo` (maks 10MB). `quantity` = semua yang datang. Yang `rejected` butuh alasan dan foto `reject_photo`, tidak masuk stok, dan tetap ditunggu. Yang baik tetapi melebihi pesanan butuh `extra`: `bonus` (masuk stok, tidak ditagih) atau `return` |
-| POST | `/:id/payment` | Bearer | Bayar penuh sekali (multipart): `paid_date` dan bukti transfer di field `proof` (maks 5MB). Tercatat di Pengeluaran, dan bukti pembayarannya dikirim ke WhatsApp supplier untuk dicek |
+| POST | `/:id/payment` | Bearer | Bayar sesuai jadwalnya: penuh, DP, atau sisanya (`due_now`) (multipart): `paid_date`, `amount` (yang tampil di form; 409 kalau tagihannya sudah berubah), dan bukti transfer di field `proof` (maks 5MB). Tercatat di Pengeluaran, dan bukti pembayarannya dikirim ke WhatsApp supplier untuk dicek |
 | GET | `/:id/payments/:paymentId/document` | Bearer | Bukti pembayaran dalam PDF, berisi foto buktinya |
 | POST | `/:id/payments/:paymentId/send` | Bearer | Kirim bukti lagi ke WhatsApp supplier (multipart), boleh dengan `proof` yang baru. Jawaban "belum diterima" dikosongkan supaya supplier mengecek ulang |
-| POST | `/:id/payments/:paymentId/cancel` | Bearer | Transfer gagal atau salah rekening `{ reason }`, hanya sesudah supplier menjawab belum diterima, atau kalau konfirmasinya otomatis. PO kembali belum dibayar dan Pengeluarannya dibalik |
+| POST | `/:id/payments/:paymentId/cancel` | Bearer | Transfer gagal atau salah rekening `{ reason }`, hanya sesudah supplier menjawab belum diterima, atau kalau konfirmasinya otomatis. PO kembali belum lunas dan Pengeluarannya dibalik |
 | POST | `/:id/close` | Bearer | Sisa barang tidak dikirim `{ reason }`, hanya untuk `partial`. PO yang sudah dibayar wajib menyertakan `proof` uang yang kembali |
 | POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum ada barang yang datang. `proof` seperti di `/close` |
 
 - PO yang terbit tidak bisa diubah atau dihapus. Data supplier, alamat, nama barang, dan harganya disalin saat terbit
 - PO resmi (`approved_at`) sesudah supplier menekan Saya Setuju di link-nya. Barang tetap bisa diterima dan dibayar tanpanya. `change_request` = yang supplier minta diubah; karena PO terkunci, batalkan lalu buat yang baru
+- `remaining` = hutang yang tersisa sesudah pembayaran dan return (`credit_amount`), `paid_at` baru terisi saat lunas. Owner diingatkan lewat tombol lonceng dan WhatsApp 3 hari sebelum jatuh tempo dan di harinya
 - Status barang dan pembayaran terpisah: boleh dibayar sebelum atau sesudah barang datang. Kalau sisanya ditutup sebelum dibayar, yang ditagih (`payable`) hanya barang yang datang
 - `payments[].state`: `waiting` (supplier belum menjawab), `received`, `denied` (belum diterima, alasannya di `denied_note`), `cancelled`. Jawaban supplier tidak menahan penerimaan barang
 - Supplier yang tidak menjawab 3 hari sejak bukti pertama kali terkirim (`auto_confirm_at`) dianggap sudah menerima (`is_auto_confirmed`), dan diingatkan sekali di hari ke-2. Kirim ulang tidak mengulang hitungannya, dan sesudah menjawab belum diterima tidak ada penutupan otomatis
@@ -825,7 +851,9 @@ Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolo
 |--------|-----|------|-----------|
 | GET | `/:id` | Tanpa login | Isi tagihan, statusnya, pengirimannya (nomor DO dan jumlah), cara bayar yang bisa dipilih (`options`), dan pembayaran yang sedang berjalan. `id` = id SO |
 | GET | `/:id/pdf` | Tanpa login | Invoice PDF yang sama dengan yang dikirim ke WhatsApp |
-| POST | `/:id/pay` | Tanpa login | Bayar penuh `{ payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone }`. Pembayaran sebelumnya yang masih terbuka ditutup |
+| POST | `/:id/approve` | Tanpa login | Menyetujui syarat DP atau Tempo `{ name, terms_key }`. `terms_key` = `terms.key` yang tampil; 409 kalau syaratnya baru diganti |
+| POST | `/:id/change-request` | Tanpa login | Minta syarat diubah `{ change }`; penjual mendapat notifikasi |
+| POST | `/:id/pay` | Tanpa login | Bayar yang sedang ditagih (`due_now`) `{ payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone }`. Pembayaran sebelumnya yang masih terbuka ditutup |
 | POST | `/:id/transfer-proof` | Tanpa login | Bukti transfer ke rekening cabang (multipart, field `proof`; JPG/PNG/WEBP/PDF, maks 5MB) |
 
 - Id-nya acak dan menjadi link di invoice. Alamat, catatan, file bukti, dan nomor HP utuh tidak dikirim

@@ -15,7 +15,9 @@ import type { PurchaseOrderAttributes } from './model';
 import { createReceipt, updatePurchaseOrder } from './repository';
 import type { ReceiveGoodsInput } from './types';
 import { parseArrival, type ArrivedItem } from './validation';
-import { sumReceived, toView } from './view';
+import { sumReceived } from './goods';
+import { dueDateFrom } from '../payment-terms/terms';
+import { toView } from './view';
 
 type File = Express.Multer.File;
 
@@ -87,9 +89,16 @@ const readArrival = (order: PurchaseOrder, items: Map<string, ArrivedItem>) => {
   return { lines, isComplete: order.items.every((item) => (lines.get(item.id)?.quantity ?? 0) === restOf(item)) };
 };
 
+/** Semua barang sudah datang. Jatuh tempo sisanya baru bisa dihitung sekarang */
+export const finishFields = (order: PurchaseOrder, received_at: Date): Partial<PurchaseOrderAttributes> => ({
+  status: 'received',
+  received_at,
+  ...(!order.paid_at && { due_date: dueDateFrom(received_at, order) }),
+});
+
 /** Kalau semua yang datang ditolak, PO-nya masih menunggu seperti belum pernah datang */
 const nextStatus = (order: PurchaseOrder, { lines, isComplete }: ReturnType<typeof readArrival>): Partial<PurchaseOrderAttributes> => {
-  if (isComplete) return { status: 'received', received_at: new Date() };
+  if (isComplete) return finishFields(order, new Date());
   return { status: [...lines.values()].some(({ quantity }) => quantity > 0) ? 'partial' : order.status };
 };
 

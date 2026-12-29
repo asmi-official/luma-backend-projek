@@ -9,6 +9,7 @@ import { generateSerialNumbers } from '../naming-series/service';
 import { OWNER_ROLE } from '../users/model';
 import { proposalFields } from './agreement';
 import { lockReturn, saveReturnFile } from './lock';
+import { readOffset } from './offset';
 import { createReturnOrder, replaceReturnItems, updateReturnOrder } from './repository';
 import { getReturnOrderService } from './service';
 import { lockSource, pickReturnedItems, readSourceGoods, type ReturnedItem } from './source';
@@ -38,6 +39,7 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput = {
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const [return_no] = await generateSerialNumbers({ type_naming_series: 'RETURN_ORDER', owner_id, prefix: 'RT', year: new Date().getFullYear(), company_code }, 1, t);
     const issued_by = await signerName(requester, t);
+    const refund_amount = proposal.resolution === 'refund' ? parseRefundAmount(toLines(returned), kind === 'damaged' ? input.refund_amount : undefined) : null;
     await createReturnOrder(
       {
         id,
@@ -45,7 +47,8 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput = {
         kind,
         ...proposal,
         ...proposalFields([], { by: issued_by, goods: toGoods(returned), rest: toGoods(rest) }),
-        refund_amount: proposal.resolution === 'refund' ? parseRefundAmount(toLines(returned), kind === 'damaged' ? input.refund_amount : undefined) : null,
+        refund_amount,
+        offset_amount: await readOffset({ sales_order_id, purchase_order_id: null }, refund_amount, t),
         sales_order_id,
         delivery_order_id: source.delivery?.id ?? null,
         photo_url: photo && (await saveReturnFile(photo, id, requester, t)),
@@ -83,11 +86,13 @@ export const reviseReturnOrderService = async (id: string, input: ReviseReturnIn
     const { source, current, own } = await lockProposal(id, requester, t);
     const { returned, rest } = await pickReturnedItems(source, quantities, own, t);
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
+    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(toLines(returned), current.kind === 'damaged' ? input.refund_amount : undefined) : null;
     await updateReturnOrder(
       id,
       {
         ...proposalFields(current.history, { by: await signerName(requester, t), goods: toGoods(returned), rest: toGoods(rest) }),
-        ...(current.resolution === 'refund' && { refund_amount: parseRefundAmount(toLines(returned), current.kind === 'damaged' ? input.refund_amount : undefined) }),
+        refund_amount,
+        offset_amount: await readOffset(current, refund_amount, t),
         updated_by: requester.email,
       },
       t

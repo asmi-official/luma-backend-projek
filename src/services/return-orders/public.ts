@@ -8,6 +8,7 @@ import { requireText } from '../sales-orders/validation';
 import { assertReturnStatus, changeRequestFields, versionOf } from './agreement';
 import { lockReturnSource, makeOfficial, needsAccount } from './approval';
 import { describeReturn, type ReturnForDocument } from './document';
+import { cashOf, refreshOffset } from './offset';
 import { findReturnForDocument, updateReturnOrder } from './repository';
 import type { PublicAnswerInput } from './types';
 import { parseApproval } from './validation';
@@ -18,7 +19,7 @@ const ANSWERS_PER_MINUTE = 10;
 const readReturn = async (id: string, t?: Transaction): Promise<ReturnForDocument> => {
   const found = isUuid(id) ? await findReturnForDocument({ id }, t) : null;
   if (!found) throw new NotFoundError('Return tidak ditemukan');
-  return found as ReturnForDocument;
+  return refreshOffset(found as ReturnForDocument, t);
 };
 
 /** Yang perlu diketahui customer atau supplier. Siapa pun yang punya link-nya bisa membukanya, jadi nomor WhatsApp dan alamat tidak ikut */
@@ -41,6 +42,8 @@ export const getPublicReturnService = async (id: string) => {
     source_no,
     items,
     refund_amount: amount,
+    offset_amount: Number(row.offset_amount),
+    cash_amount: cashOf(row),
     kept_items: proposed.rest ?? null,
     needs_account: needsAccount(row),
     refund_account,

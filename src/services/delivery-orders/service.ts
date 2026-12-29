@@ -4,6 +4,7 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
+import { assertShippable } from '../customer-credits/hold';
 import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { sumUnfulfilled } from '../return-orders/repository';
@@ -56,8 +57,8 @@ export const issueDelivery = async ({ order, quantities, shipping, return_order_
 export const createDeliveryOrderService = async (order_id: string, input: CreateDeliveryOrderInput | undefined, requester: JwtPayload) => {
   const { quantities, shipping } = parseDeliveryOrder(input);
   const id = await sequelize.transaction(async (t) => {
-    const { order, status, deliveries } = await lockOwnOrder(order_id, requester, t);
-    if (status !== 'paid') throw new ConflictError('DO hanya bisa dibuat untuk Sales Order yang sudah lunas dan belum selesai dikirim');
+    const { order, deliveries } = await lockOwnOrder(order_id, requester, t);
+    await assertShippable(order, t);
     await assertWithinRest(order, deliveries, quantities, t);
     return issueDelivery({ order, quantities, shipping }, requester, t);
   });

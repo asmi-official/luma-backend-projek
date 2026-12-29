@@ -1,5 +1,7 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { RECEIVABLE, REMAINING, TRANSFERRED } from '../customer-credits/bill-sql';
+import { deliveredSql } from '../delivery-orders/repository';
 import { returnRefundItems, returnRefunds } from '../return-orders/refund-sql';
 import { isSold } from '../transactions/sold-sql';
 import type { DashboardPeriod } from './period';
@@ -22,7 +24,7 @@ const PREVIOUS_SALES = salesBetween(':previous_start', ':previous_end');
 const withRefunds = (sales: string, start: string, end: string) => `
   SELECT id, total, sold_at FROM (${sales}) sold
   UNION ALL
-  SELECT NULL, -refund_amount, finished_at FROM (${returnRefunds(COMPANIES, start, end)}) refunds`;
+  SELECT NULL, -refund_amount, counted_at FROM (${returnRefunds(COMPANIES, start, end)}) refunds`;
 const NET_SALES = withRefunds(CURRENT_SALES, ':start', ':end');
 
 /** Penjualan per produk, dengan baris return yang jumlahnya 0. Barang rusak tidak bisa dijual lagi, jadi labanya berkurang sebesar uangnya */
@@ -30,7 +32,7 @@ const productLines = (sales: string, start: string, end: string) => `
   SELECT i.product_id, i.quantity, i.quantity * i.price AS revenue, (i.price - i.cost_price) * i.quantity AS profit, s.sold_at
   FROM (${sales}) s JOIN transaction_items i ON i.transaction_id = s.id
   UNION ALL
-  SELECT product_id, 0, -refund_amount, -refund_amount, finished_at FROM (${returnRefundItems(COMPANIES, start, end)}) refunds`;
+  SELECT product_id, 0, -refund_amount, -refund_amount, counted_at FROM (${returnRefundItems(COMPANIES, start, end)}) refunds`;
 const CURRENT_LINES = productLines(CURRENT_SALES, ':start', ':end');
 
 const replacementsOf = ({ company_ids, period }: Scope) => ({
@@ -273,4 +275,27 @@ export const findTopProductPair = async (scope: Scope, t: Transaction): Promise<
     product_transactions: Number(row.product_transactions),
     normal_price: Number(row.normal_price),
   };
+};
+
+/** Uang yang belum menjadi penjualan: barang yang keluar sebelum lunas (sekarang), dan DP yang hangus di periode ini */
+export const findUnpaidFigures = async ({ company_ids, period }: Scope, t: Transaction) => {
+  const [row] = await sequelize.query<{ unpaid: string; orders: string; forfeited: string }>(
+    `WITH bills AS (
+       SELECT ${REMAINING} AS remaining, ${TRANSFERRED} AS transferred, (
+         SELECT COALESCE(SUM(${deliveredSql('di')} * i.price), 0) FROM delivery_orders d
+         JOIN delivery_order_items di ON di.delivery_order_id = d.id
+         JOIN sales_order_items i ON i.id = di.sales_order_item_id
+         WHERE d.sales_order_id = o.id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
+       ) AS shipped
+       FROM sales_orders o WHERE o.company_id IN (:company_ids) AND ${RECEIVABLE}
+     ), goods AS (SELECT LEAST(remaining, ROUND(shipped) - transferred) AS amount FROM bills)
+     SELECT COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS unpaid, COUNT(*) FILTER (WHERE amount > 0) AS orders, (
+       SELECT COALESCE(SUM(deposit_forfeited), 0) FROM sales_orders
+       WHERE company_id IN (:company_ids) AND NOT is_test AND deposit_forfeited IS NOT NULL
+         AND COALESCE(cancelled_at, written_off_at) >= :start AND COALESCE(cancelled_at, written_off_at) < :end
+     ) AS forfeited
+     FROM goods`,
+    { replacements: { company_ids, start: period.start, end: period.end }, type: QueryTypes.SELECT, transaction: t }
+  );
+  return { unpaid_goods: { amount: Number(row!.unpaid), orders: Number(row!.orders) }, forfeited_deposits: Number(row!.forfeited) };
 };

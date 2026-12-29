@@ -31,7 +31,7 @@ const includeRelations = [
   {
     model: ReturnOrder,
     as: 'returns',
-    attributes: ['id', 'return_no', 'kind', 'status', 'resolution', 'refund_amount', 'finished_at', 'created_at'],
+    attributes: ['id', 'return_no', 'kind', 'status', 'resolution', 'refund_amount', 'offset_amount', 'finished_at', 'created_at'],
     include: [{ model: ReturnOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],
@@ -39,7 +39,7 @@ const includeRelations = [
   {
     model: SalesOrderTransfer,
     as: 'transfers',
-    attributes: ['id', 'sales_order_id', 'amount', 'proof_url', 'recorded_by', 'created_at'],
+    attributes: ['id', 'sales_order_id', 'amount', 'proof_url', 'transaction_id', 'recorded_by', 'created_at'],
     separate: true,
     order: [['created_at', 'ASC']] as OrderItem[],
   },
@@ -54,7 +54,9 @@ export const bulkCreateSalesOrders = async (orders: (SalesOrderCreationAttribute
 export const findSalesOrders = async (where: WhereOptions, t?: Transaction) =>
   SalesOrder.findAll({ where, include: includeRelations, order: [['so_no', 'ASC']], transaction: t });
 
-const HAS_PROOF: WhereOptions = { status: 'confirmed', transfer_proof_url: { [Op.ne]: null }, transfer_reject_reason: null };
+const HAS_PROOF: WhereOptions = { status: ['confirmed', 'paid', 'sent'], paid_at: null, written_off_at: null, transfer_proof_url: { [Op.ne]: null }, transfer_reject_reason: null };
+// barangnya sudah diterima semua, tetapi masih ditagih
+const UNPAID: WhereOptions = { paid_at: null, written_off_at: null };
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
 
 /** Tahap di layar Sales Order, dengan yang paling perlu dikerjakan di atas */
@@ -67,9 +69,11 @@ const STAGES: Record<SalesOrderStage, { where: WhereOptions; order: OrderItem[] 
   checking: { where: HAS_PROOF, order: [['transfer_proof_at', 'ASC'], ['id', 'ASC']] },
   // yang harus siap paling dulu; sama dengan hitungan "Harus siap" di layarnya
   paid: {
-    where: { status: 'paid' },
+    where: { [Op.or]: [{ status: 'paid' }, { status: 'sent', ...UNPAID }] },
     order: [
-      literal(`"SalesOrder"."paid_at" + make_interval(days => (
+      // yang tinggal menunggu pelunasan tidak perlu disiapkan lagi
+      literal(`("SalesOrder"."status" = 'sent') ASC`),
+      literal(`"SalesOrder"."started_at" + make_interval(days => (
         SELECT COALESCE(MAX(i.lead_time_days), 0) FROM sales_order_items i WHERE i.sales_order_id = "SalesOrder"."id"
       )) ASC`),
       ['id', 'ASC'],
@@ -79,7 +83,7 @@ const STAGES: Record<SalesOrderStage, { where: WhereOptions; order: OrderItem[] 
   rejected: { where: { status: 'rejected' }, order: [['rejected_at', 'DESC'], ['id', 'DESC']] },
   cancelled: { where: { status: 'cancelled' }, order: [['cancelled_at', 'DESC'], ['id', 'DESC']] },
   history: {
-    where: { status: ['sent', 'rejected', 'cancelled'] },
+    where: { [Op.or]: [{ status: ['rejected', 'cancelled'] }, { status: 'sent', [Op.not]: UNPAID }] },
     order: [literal('COALESCE("SalesOrder"."cancelled_at", "SalesOrder"."sent_at", "SalesOrder"."rejected_at") DESC'), ['id', 'DESC']],
   },
 };
@@ -98,6 +102,8 @@ export const lockSalesOrder = async (id: string, t: Transaction) => SalesOrder.f
 
 export const updateSalesOrder = async (id: string, data: Partial<SalesOrderAttributes>, t?: Transaction) =>
   SalesOrder.update(data, { where: { id }, transaction: t });
+
+export const findOrderItems = async (sales_order_id: string, t: Transaction) => SalesOrderItem.findAll({ where: { sales_order_id }, order: [['product_name', 'ASC']], transaction: t });
 
 export const createTransfer = async (transfer: SalesOrderTransferCreationAttributes, t: Transaction) => SalesOrderTransfer.create(transfer, { transaction: t });
 
@@ -140,7 +146,7 @@ export const findBuyerSuppliers = async (buyer_id: string): Promise<BuyerSupplie
     { replacements: { buyer_id }, type: QueryTypes.SELECT }
   );
 
-/** Per produk: jumlah di semua SO lunas yang belum terkirim dan tidak dikembalikan uangnya. SO tes dan DO pengganti return di luar jumlah yang dipesan */
+/** Per produk: jumlah di semua SO berjalan yang belum terkirim dan tidak dikembalikan uangnya. SO tes dan DO pengganti return di luar jumlah yang dipesan */
 export const sumOutstanding = async (product_ids: string[], t: Transaction): Promise<Map<string, number>> => {
   if (product_ids.length === 0) return new Map();
   const rows = await sequelize.query<{ product_id: string; quantity: number }>(

@@ -1,3 +1,4 @@
+import { PAYABLE, REMAINING_PAYABLE } from '../purchase-orders/bill-sql';
 import { literal, Op, QueryTypes, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import Company from '../company/model';
@@ -91,4 +92,15 @@ export const findReturnableOrders = async (scope: WhereOptions, keyword: string 
     await PurchaseOrder.count({ where, transaction: t }),
   ];
   return { rows, count };
+};
+
+/** Sisa hutang tiap PO, untuk form Return: uangnya memotong ini dulu */
+export const findRemainingPayables = async (ids: string[], t: Transaction): Promise<Map<string, number>> => {
+  if (ids.length === 0) return new Map();
+  const rows = await sequelize.query<{ id: string; remaining: string }>(`SELECT o.id, ${REMAINING_PAYABLE} AS remaining FROM purchase_orders o WHERE o.id IN (:ids) AND ${PAYABLE}`, {
+    replacements: { ids },
+    type: QueryTypes.SELECT,
+    transaction: t,
+  });
+  return new Map(rows.map(({ id, remaining }) => [id, Number(remaining)]));
 };

@@ -4,6 +4,7 @@ import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { branchScope, resolveOwnerId } from '../access/service';
+import { findRemainingBills } from '../customer-credits/repository';
 import { lockOwnOrder, pickDelivery, type LockedOrder } from '../delivery-orders/lock';
 import type DeliveryOrder from '../delivery-orders/model';
 import { deliveredQuantity, findDeliveryOrder, sumQuantities } from '../delivery-orders/repository';
@@ -21,6 +22,7 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
   sequelize.transaction(async (t) => {
     const { rows, count } = await findReturnableDeliveries(await scopeOf(requester, company_id, t), search?.trim(), page, limit, t);
     const returned = await sumReturned(rows.map(({ id }) => id), t);
+    const remaining = await findRemainingBills(rows.map(({ sales_order }) => sales_order.id), t);
     return {
       count,
       rows: rows.map(({ id, do_no, received_at, sales_order, items }) => ({
@@ -29,6 +31,7 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
         received_at,
         so_no: sales_order.so_no,
         buyer_name: sales_order.buyer_name,
+        remaining: remaining.get(sales_order.id) ?? 0,
         items: items.map(({ sales_order_item_id, quantity, received_quantity, sales_order_item: { product_name, unit, price } }) => ({
           item_id: sales_order_item_id,
           product_name,
@@ -51,16 +54,18 @@ export const getUnsentOrdersService = async (requester: JwtPayload, { company_id
   const id = order_id ? assertUuid(order_id, 'order_id', 'Sales Order') : undefined;
   return sequelize.transaction(async (t) => {
     const { rows, count } = await findUnsentOrders(await scopeOf(requester, company_id, t), { id, keyword: search?.trim() }, page, limit, t);
-    const held = await sumUnfulfilled(rows.map((row) => row.id), t);
+    const ids = rows.map((row) => row.id);
+    const [held, remaining] = [await sumUnfulfilled(ids, t), await findRemainingBills(ids, t)];
     return {
       count,
-      rows: rows.map(({ id: sales_order_id, so_no, buyer_name, paid_at, items, deliveries }) => {
+      rows: rows.map(({ id: sales_order_id, so_no, buyer_name, started_at, items, deliveries }) => {
         const shipped = sumShipped(deliveries);
         return {
           id: sales_order_id,
           so_no,
           buyer_name,
-          paid_at,
+          started_at,
+          remaining: remaining.get(sales_order_id) ?? 0,
           has_shipped: shipped.size > 0,
           items: items.map((item) => ({ item_id: item.id, product_name: item.product_name, unit: item.unit, price: item.price, quantity: item.quantity, rest: unsentOf(item, shipped, held) })),
         };
@@ -92,7 +97,7 @@ const readDamagedRest = async (delivery: DeliveryOrder, own: Map<string, number>
 };
 
 const readUnsentRest = async ({ order, status, deliveries }: LockedOrder, own: Map<string, number>, t: Transaction) => {
-  if (status !== 'paid') throw new ConflictError('Hanya Sales Order yang sudah lunas dan belum selesai dikirim yang bisa dikembalikan uangnya');
+  if (status !== 'paid') throw new ConflictError('Hanya Sales Order yang sudah berjalan dan belum selesai dikirim yang bisa dikembalikan uangnya');
   const [shipped, held] = [sumShipped(deliveries), await sumUnfulfilled([order.id], t)];
   return (id: string): number | null => {
     const item = order.items.find((row) => row.id === id);

@@ -10,11 +10,11 @@ import { sendDeliveryNote } from '../delivery-orders/whatsapp';
 import { settleUnfulfilled } from '../sales-orders/settlement';
 import { parseReason } from '../sales-orders/validation';
 import { findPaidOrderPayment } from '../transactions/repository';
+import { saveShares } from './approval';
 import { lockReturn, readReturnView, saveReturnFile } from './lock';
 import { pendingReplacements } from './replacement';
-import { saveRefundShares, updateReturnOrder } from './repository';
+import { updateReturnOrder } from './repository';
 import { getReturnOrderService } from './service';
-import { splitRefund } from './validation';
 import { sendReturnDocument } from './whatsapp';
 
 /** Barang pengganti dikirim dengan DO tanpa tagihan; return-nya selesai saat semuanya diterima customer */
@@ -39,8 +39,7 @@ export const refundReturnService = async (id: string, file: Express.Multer.File 
   await sequelize.transaction(async (t) => {
     const { locked, current } = await lockReturn(id, requester, t, 'open');
     if (current.resolution !== 'refund') throw new ConflictError('Return ini diselesaikan dengan barang pengganti');
-    const lines = current.items.map(({ id: item_id, quantity, sales_order_item: { price } }) => ({ id: item_id, quantity, price: Number(price) }));
-    await saveRefundShares(splitRefund(lines, Number(current.refund_amount)), t);
+    await saveShares(current, t);
     const [finished_at, finished_by] = [new Date(), await signerName(requester, t)];
     await updateReturnOrder(
       id,
@@ -49,6 +48,7 @@ export const refundReturnService = async (id: string, file: Express.Multer.File 
         refund_proof_url: await saveReturnFile(proof, id, requester, t),
         is_test: (await findPaidOrderPayment(current.sales_order_id!, t))?.is_test ?? false,
         finished_at,
+        counted_at: locked.order.paid_at && finished_at,
         finished_by,
         updated_by: requester.email,
       },
@@ -63,7 +63,9 @@ export const refundReturnService = async (id: string, file: Express.Multer.File 
 export const cancelReturnOrderService = async (id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
   const cancel_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
-    const [delivery] = (await lockReturn(id, requester, t, 'proposed', 'revising', 'open')).sentDeliveries;
+    const { current, sentDeliveries } = await lockReturn(id, requester, t, 'proposed', 'revising', 'open');
+    if (current.status === 'open' && Number(current.offset_amount) > 0) throw new ConflictError('Return ini sudah memotong tagihan customer, jadi tidak bisa dibatalkan');
+    const [delivery] = sentDeliveries;
     if (delivery?.status === 'received') throw new ConflictError(`Sebagian barang penggantinya sudah diterima customer lewat ${delivery.do_no}. Kirim sisanya`);
     if (delivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${delivery.do_no}`);
     await updateReturnOrder(id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);

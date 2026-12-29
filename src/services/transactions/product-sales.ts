@@ -27,7 +27,7 @@ const PAID_SALES = `
 /** Dengan baris return, yang jumlahnya 0 dan pendapatannya negatif */
 const NET_SALES = `${PAID_SALES}
   UNION ALL
-  SELECT product_id, 0, -refund_amount, finished_at FROM (${returnRefundItems('= :company_id', ':from', ':end')}) refunds`;
+  SELECT product_id, 0, -refund_amount, counted_at FROM (${returnRefundItems('= :company_id', ':from', ':end')}) refunds`;
 
 export const findProductSales = async (
   product: { id: string; category_id: string | null; company_id: string },
