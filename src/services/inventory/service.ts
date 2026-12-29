@@ -8,6 +8,7 @@ import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
 import { findFlexParamsByIdsAndType } from '../flex-params/repository';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
 import { assertUuid, formatQuantity, isUuid, parseQuantity, roundQuantity } from '../../utils/quantity';
+import type Inventory from './model';
 import { BatchItemInput, CreateBatchInput, UpdateBatchInput } from './types';
 
 type Requester = { user_id: string; role: string; email: string };
@@ -154,6 +155,12 @@ export const getBatchByIdService = async (
   return batch;
 };
 
+/** Barang dari PO dicatat di Terima Barang, jadi jumlahnya harus tetap sama dengan yang tertulis di sana */
+const assertNotFromOrder = (batch: Inventory, action: string): void => {
+  const po_no = batch.get('po_no') as string | null;
+  if (po_no) throw new ConflictError(`Stok masuk ini berasal dari ${po_no}, jadi ${action}`);
+};
+
 export const updateBatchService = async (id: string, input: UpdateBatchInput, requester: Requester, t: Transaction) => {
   const batch = await getBatchByIdService(id, requester, t);
   const unit_id = batch.unit_id;
@@ -168,10 +175,13 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
   const used = roundQuantity(batch.stock - batch.remaining_stock);
   if (stock < used) throw invalid('stock', `Jumlah tidak boleh kurang dari yang sudah terpakai (${formatQuantity(used)})`);
 
+  const name = input.name === undefined ? batch.name : parseName(input.name);
+  if (stock !== batch.stock || name !== batch.name) assertNotFromOrder(batch, 'nama dan jumlahnya tidak bisa diubah');
+
   await updateInventory(
     id,
     {
-      ...(input.name !== undefined && { name: parseName(input.name) }),
+      name,
       ...(input.notes !== undefined && { notes: parseNotes(input.notes) }),
       stock,
       remaining_stock: roundQuantity(stock - used),
@@ -187,7 +197,7 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
 };
 
 export const deleteBatchService = async (id: string, requester: Requester, t: Transaction) => {
-  await getBatchByIdService(id, requester, t);
+  assertNotFromOrder(await getBatchByIdService(id, requester, t), 'tidak bisa dihapus. Kalau barangnya dikembalikan, catat di menu Return');
   // produksi yang dibatalkan mengembalikan bahannya ke stok masuk ini
   const production_no = await findRunningProductionNo(id, t);
   if (production_no) throw new ConflictError(`Bahan ini sedang dipakai ${production_no}. Selesaikan atau batalkan produksinya dulu`);

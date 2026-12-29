@@ -24,8 +24,13 @@ export const takeSaleStock = async (transaction: SalesTransaction, email: string
   ...(await useMaterials(transaction, email, t)),
 ];
 
-/** Transaksi batal: stok produknya kembali, sedangkan bahannya hanya kalau pesanannya belum dibuat */
-export const returnSaleStock = async (transaction_id: string, is_made: boolean, email: string, t: Transaction): Promise<void> => {
-  await returnProductStock(transaction_id, email, t);
+/** Transaksi batal: stok produknya kembali kalau barangnya masih bisa dijual, dan bahannya kalau pesanannya belum dibuat */
+export const returnSaleStock = async (
+  transaction_id: string,
+  { is_made, is_sellable }: { is_made: boolean; is_sellable: boolean },
+  email: string,
+  t: Transaction
+): Promise<void> => {
+  if (is_sellable) await returnProductStock(transaction_id, email, t);
   if (!is_made) await returnMaterials({ transaction_id }, email, t);
 };

@@ -8,7 +8,7 @@ import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { lockOwnOrder, pickDelivery, signerName, type LockedOrder } from '../delivery-orders/lock';
 import type DeliveryOrder from '../delivery-orders/model';
-import { findDeliveryOrder } from '../delivery-orders/repository';
+import { deliveredQuantity, findDeliveryOrder } from '../delivery-orders/repository';
 import { issueDelivery } from '../delivery-orders/service';
 import type { CreateDeliveryOrderInput } from '../delivery-orders/types';
 import { parseShipping } from '../delivery-orders/validation';
@@ -20,6 +20,7 @@ import { readAvailableStocks } from '../products/makeable';
 import { findPaidOrderPayment } from '../transactions/repository';
 import { OWNER_ROLE } from '../users/model';
 import type ReturnOrder from './model';
+import { pendingReplacements } from './replacement';
 import {
   createReturnOrder,
   findAllReturnOrders,
@@ -82,11 +83,11 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
         received_at,
         so_no: sales_order.so_no,
         buyer_name: sales_order.buyer_name,
-        items: items.map(({ sales_order_item_id, quantity, sales_order_item: { product_name, unit } }) => ({
-          item_id: sales_order_item_id,
-          product_name,
-          unit,
-          rest: quantity - (returned.get(returnedKey(id, sales_order_item_id)) ?? 0),
+        items: items.map((item) => ({
+          item_id: item.sales_order_item_id,
+          product_name: item.sales_order_item.product_name,
+          unit: item.sales_order_item.unit,
+          rest: deliveredQuantity(item) - (returned.get(returnedKey(id, item.sales_order_item_id)) ?? 0),
         })),
       })),
     };
@@ -100,7 +101,7 @@ const assertReturnable = async ({ order, status }: LockedOrder, delivery: Delive
     const sent = delivery.items.find(({ sales_order_item_id }) => sales_order_item_id === item_id);
     const item = order.items.find(({ id }) => id === item_id);
     if (!sent || !item) throw invalid('items', 'Ada produk yang tidak ada di DO ini');
-    const rest = sent.quantity - (returned.get(returnedKey(delivery.id, item_id)) ?? 0);
+    const rest = deliveredQuantity(sent) - (returned.get(returnedKey(delivery.id, item_id)) ?? 0);
     if (quantity > rest) throw new ConflictError(`${item.product_name} dari DO ini tinggal ${rest.toLocaleString('id-ID')} ${item.unit} yang bisa dikembalikan`);
   }
 };
@@ -151,17 +152,18 @@ const lockOpenReturn = async (id: string, requester: JwtPayload, t: Transaction)
   const locked = await lockOwnOrder((await readOwnReturn(id, requester, t)).sales_order_id!, requester, t);
   const current = await readOwnReturn(id, requester, t);
   if (current.status !== 'open') throw new ConflictError(current.status === 'done' ? 'Return ini sudah selesai' : 'Return ini sudah dibatalkan');
-  return { locked, current, activeDelivery: current.replacements.find(({ status }) => status !== 'cancelled') };
+  return { locked, current, sentDeliveries: current.replacements.filter(({ status }) => status !== 'cancelled') };
 };
 
-/** Barang pengganti dikirim dengan DO tanpa tagihan; return-nya selesai saat DO itu diterima customer */
+/** Barang pengganti dikirim dengan DO tanpa tagihan; return-nya selesai saat semuanya diterima customer */
 export const sendReplacementService = async (id: string, input: CreateDeliveryOrderInput | undefined, requester: JwtPayload) => {
   const shipping = parseShipping(input);
   const { delivery_id, result } = await sequelize.transaction(async (t) => {
-    const { locked, current, activeDelivery } = await lockOpenReturn(id, requester, t);
+    const { locked, current, sentDeliveries } = await lockOpenReturn(id, requester, t);
     if (current.resolution !== 'replacement') throw new ConflictError('Return ini diselesaikan dengan uang kembali');
-    if (activeDelivery) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${activeDelivery.do_no}`);
-    const quantities = new Map(current.items.map(({ sales_order_item_id, quantity }) => [sales_order_item_id!, quantity]));
+    const running = sentDeliveries.find(({ status }) => status !== 'received');
+    if (running) throw new ConflictError(`Barang penggantinya sudah dikirim dengan ${running.do_no}`);
+    const quantities = pendingReplacements(current, ({ status }) => status !== 'cancelled');
     const delivery_id = await issueDelivery({ order: locked.order, quantities, shipping, return_order_id: current.id }, requester, t);
     return { delivery_id, result: await readReturnView(id, requester, t) };
   });
@@ -200,8 +202,9 @@ export const refundReturnService = async (id: string, input: { amount?: unknown 
 export const cancelReturnOrderService = async (id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
   const cancel_reason = parseReason(input?.reason);
   return sequelize.transaction(async (t) => {
-    const { activeDelivery } = await lockOpenReturn(id, requester, t);
-    if (activeDelivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${activeDelivery.do_no}`);
+    const [delivery] = (await lockOpenReturn(id, requester, t)).sentDeliveries;
+    if (delivery?.status === 'received') throw new ConflictError(`Sebagian barang penggantinya sudah diterima customer lewat ${delivery.do_no}. Kirim sisanya`);
+    if (delivery) throw new ConflictError(`Batalkan DO penggantinya dulu: ${delivery.do_no}`);
     await updateReturnOrder(id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
     return readReturnView(id, requester, t);
   });

@@ -68,7 +68,9 @@ export const resendPurchaseOrder = async (req: Request, res: Response): Promise<
 
 export const receiveGoods = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendCreated(res, await receiveGoodsService(idOf(req), req.body, req.file, req.user!), 'Barang diterima, stok bertambah');
+    const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+    const photos = { photo: files['photo']?.[0], reject_photo: files['reject_photo']?.[0] };
+    sendCreated(res, await receiveGoodsService(idOf(req), req.body, photos, req.user!), 'Kedatangan barang tercatat');
   } catch (err) {
     handleError(err, res);
   }

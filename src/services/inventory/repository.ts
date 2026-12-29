@@ -52,8 +52,15 @@ const queuePosition = literal(`(
   ) END
 )`);
 
+// terisi kalau stok masuknya dari barang PO yang datang; jumlah dan namanya terkunci
+const sourceOrder = literal(`(
+  SELECT o.po_no FROM purchase_receipt_items ri
+  JOIN purchase_receipts r ON r.id = ri.purchase_receipt_id JOIN purchase_orders o ON o.id = r.purchase_order_id
+  WHERE ri.inventory_id = "Inventory"."id" LIMIT 1
+)`);
+
 const batchAttributes = {
-  include: [[queuePosition, 'queue_position']] as [typeof queuePosition, string][],
+  include: [[queuePosition, 'queue_position'], [sourceOrder, 'po_no']] as [typeof queuePosition, string][],
 };
 
 export const createBatch = async (data: InventoryCreationAttributes, t: Transaction) => {

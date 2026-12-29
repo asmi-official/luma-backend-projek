@@ -17,9 +17,12 @@ export interface CreatePurchaseOrderInput {
   items?: PurchaseOrderItemInput[];
 }
 
-/** Dikirim multipart bersama field file `photo`, jadi items berupa teks JSON */
+/** Dikirim multipart bersama field file `photo` (dan `reject_photo` kalau ada yang ditolak), jadi items berupa teks JSON */
 export interface ReceiveGoodsInput {
-  /** [{ item_id, quantity }] dengan item_id = id barang di PO */
+  /**
+   * [{ item_id, quantity, rejected, reject_reason, extra }] dengan item_id = id barang di PO dan quantity = semua yang datang.
+   * extra ('return' atau 'bonus') wajib kalau yang baik melebihi sisa pesanan. Barang pengganti return cukup item_id dan quantity
+   */
   items?: unknown;
   received_by?: unknown;
 }

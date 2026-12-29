@@ -79,7 +79,7 @@ export const createPurchase = async (req: Request, res: Response): Promise<void>
       parseBody(req.body),
       req.user!,
       t,
-      req.file
+      { file: req.file }
     );
 
     await t.commit();

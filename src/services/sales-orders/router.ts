@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { singleEvidence, transferProofUpload } from '../../config/multer';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
 import deliveryOrders from '../delivery-orders/router';
@@ -9,12 +10,15 @@ import {
   createAdminSalesOrder,
   getSalesOrder,
   getSalesOrders,
+  refundExcess,
   rejectSalesOrder,
   rejectTransfer,
   resendInvoice,
 } from './controller';
 
 const router = Router();
+// bukti uang yang dikembalikan ke customer
+const proof = singleEvidence(transferProofUpload, 'proof', 'Ukuran file maksimal 5 MB');
 
 router.use(authenticate);
 
@@ -28,10 +32,11 @@ router.post('/', createAdminSalesOrder);
 router.get('/:id', getSalesOrder);
 router.post('/:id/confirm', confirmSalesOrder);
 router.post('/:id/reject', rejectSalesOrder);
-router.post('/:id/cancel', cancelSalesOrder);
+router.post('/:id/cancel', proof, cancelSalesOrder);
 router.post('/:id/invoice', resendInvoice);
 // tidak ada jalan untuk menandai lunas sendiri: hanya Midtrans, atau bukti transfer dari customer
 router.post('/:id/transfer/accept', acceptTransfer);
 router.post('/:id/transfer/reject', rejectTransfer);
+router.post('/:id/transfer/refund', proof, refundExcess);
 
 export default router;

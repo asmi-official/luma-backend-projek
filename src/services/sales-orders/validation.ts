@@ -50,6 +50,15 @@ export const parseAdminSalesOrder = (input: CreateAdminSalesOrderInput = {}) => 
 
 export const parseReason = (value: unknown): string => requireText(value, 'reason', 'Alasan', 200);
 
+const MAX_TRANSFER = 1e12;
+
+/** Uang yang benar-benar masuk ke rekening. Tidak diisi berarti sebesar tagihannya */
+export const parseTransferAmount = (value: unknown, remaining: number): number => {
+  if (value === undefined) return remaining;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_TRANSFER) throw invalid('amount', 'Uang yang masuk wajib diisi dalam rupiah');
+  return value;
+};
+
 const STAGES: SalesOrderStage[] = [...SALES_ORDER_STATUSES, 'checking', 'history'];
 
 export const parseStage = (value: unknown): SalesOrderStage | undefined => {

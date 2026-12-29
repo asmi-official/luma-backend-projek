@@ -10,6 +10,8 @@ export interface PurchaseReceiptAttributes {
   return_order_id: string | null;
   /** Foto surat jalan supplier */
   photo_url: string;
+  /** Foto barang yang ditolak dan dibawa pulang supplier */
+  reject_photo_url: string | null;
   /** Nama yang menerima barangnya */
   received_by: string;
   /** Nama akun yang mencatatnya di Luma */
@@ -17,13 +19,14 @@ export interface PurchaseReceiptAttributes {
   owner_id: string;
 }
 
-export type PurchaseReceiptCreationAttributes = Optional<PurchaseReceiptAttributes, 'id' | 'return_order_id'>;
+export type PurchaseReceiptCreationAttributes = Optional<PurchaseReceiptAttributes, 'id' | 'return_order_id' | 'reject_photo_url'>;
 
 class PurchaseReceipt extends Model<PurchaseReceiptAttributes, PurchaseReceiptCreationAttributes> implements PurchaseReceiptAttributes {
   declare id: string;
   declare purchase_order_id: string;
   declare return_order_id: string | null;
   declare photo_url: string;
+  declare reject_photo_url: string | null;
   declare received_by: string;
   declare recorded_by: string;
   declare owner_id: string;
@@ -42,6 +45,7 @@ PurchaseReceipt.init(
     purchase_order_id: { type: DataTypes.UUID, allowNull: false },
     return_order_id: { type: DataTypes.UUID, allowNull: true },
     photo_url: { type: DataTypes.TEXT, allowNull: false },
+    reject_photo_url: { type: DataTypes.TEXT, allowNull: true },
     received_by: { type: DataTypes.STRING(100), allowNull: false },
     recorded_by: { type: DataTypes.STRING, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },

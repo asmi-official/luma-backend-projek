@@ -19,6 +19,10 @@ export interface ProductAttributes {
   min_order?: number | null;
   lead_time_days?: number | null;
   description?: string | null;
+  /** Koreksi stok terakhir yang diketik di form Produk */
+  stock_correction_reason?: string | null;
+  stock_corrected_at?: Date | null;
+  stock_corrected_by?: string | null;
   promo_id?: string | null;         // FK ke promos, null = produk tidak sedang berpromo
   promo_discount?: string | null;   // nilai diskon promo untuk produk ini (DECIMAL → string)
   active: boolean;
@@ -47,6 +51,9 @@ export interface ProductCreationAttributes
     | 'min_order'
     | 'lead_time_days'
     | 'description'
+    | 'stock_correction_reason'
+    | 'stock_corrected_at'
+    | 'stock_corrected_by'
     | 'promo_id'
     | 'promo_discount'
     | 'active'
@@ -75,6 +82,9 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare min_order: number | null;
   declare lead_time_days: number | null;
   declare description: string | null;
+  declare stock_correction_reason: string | null;
+  declare stock_corrected_at: Date | null;
+  declare stock_corrected_by: string | null;
   declare promo_id: string | null;
   declare promo_discount: string | null;
   declare active: boolean;
@@ -190,6 +200,9 @@ Product.init(
       allowNull: true,
       defaultValue: null,
     },
+    stock_correction_reason: { type: DataTypes.STRING(200), allowNull: true },
+    stock_corrected_at: { type: DataTypes.DATE, allowNull: true },
+    stock_corrected_by: { type: DataTypes.STRING, allowNull: true },
     description: {
       type: DataTypes.TEXT,
       allowNull: true,

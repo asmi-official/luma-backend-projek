@@ -8,7 +8,8 @@ import type SalesTransaction from '../transactions/model';
 import { countOrderPayments } from '../transactions/repository';
 import { createTransactionNo, requireSaleSource } from '../transactions/sale';
 import type SalesOrder from './model';
-import { lockSalesOrder, updateSalesOrder } from './repository';
+import { payableTotal } from './model';
+import { lockSalesOrder, sumTransfers, updateSalesOrder } from './repository';
 
 const MAX_CUSTOMER_NAME = 100;
 
@@ -16,8 +17,7 @@ const MAX_CUSTOMER_NAME = 100;
 export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderItem[] }, payment_method_id: string, t: Transaction) => {
   const { items = [], owner_id } = order;
   const costs = new Map((await findProductsByIds(items.map(({ product_id }) => product_id), owner_id, t)).map((product) => [product.id, Number(product.cost_price)]));
-  // Midtrans tidak menerima sen
-  const total = Math.round(Number(order.total));
+  const total = payableTotal(order);
   return {
     data: {
       transaction_no: createTransactionNo(),
@@ -48,7 +48,11 @@ export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderI
   };
 };
 
-type OrderPayment = Pick<SalesTransaction, 'id' | 'sales_order_id' | 'total' | 'company_id' | 'owner_id'>;
+type OrderPayment = Pick<SalesTransaction, 'id' | 'sales_order_id' | 'total' | 'company_id' | 'owner_id' | 'is_test' | 'payment_proof'>;
+
+/** Transfer yang lebih dari tagihannya, atau semua transfernya kalau SO itu akhirnya dilunasi lewat Midtrans */
+const findExcess = async ({ sales_order_id, payment_proof, total }: OrderPayment, t: Transaction): Promise<number> =>
+  (await sumTransfers(sales_order_id!, t)) - (payment_proof?.provider === 'TRANSFER' ? Number(total) : 0);
 
 /**
  * SO menjadi lunas, juga kalau baru saja dibatalkan: uangnya sudah diterima, jadi pesanannya tidak boleh hilang.
@@ -62,7 +66,9 @@ export const settleSalesOrder = async (payment: OrderPayment, paid_at: Date, upd
     return `Pembayaran ganda: ${order.so_no} sudah lunas. Kembalikan uangnya ke customer`;
   }
   const revived = { cancelled_at: null, reject_reason: null };
-  await updateSalesOrder(order.id, { status: 'paid', paid_at, ...revived, updated_by }, t);
+  // SO yang sempat batal sudah mengembalikan transfernya
+  const excess = order.refunded_at ? 0 : await findExcess(payment, t);
+  await updateSalesOrder(order.id, { status: 'paid', paid_at, is_test: payment.is_test, ...(excess > 0 && { refund_due: excess }), ...revived, updated_by }, t);
   await notifySalesOrderPaid(order, t);
   return null;
 };
