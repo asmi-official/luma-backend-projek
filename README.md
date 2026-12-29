@@ -741,7 +741,7 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar PO. `stage` = `running` (barang belum lengkap atau belum dibayar) atau `history`; `status` = `ordered`, `partial`, `received`, `cancelled`; `company_id`, `search` (nomor PO, supplier, atau barang) |
 | GET | `/materials?company_id=` | Bearer | Bahan yang pernah masuk Inventory atau pernah dipesan di cabang itu: nama, satuan, dan harga PO terakhir. `search`, maksimal 50 |
-| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, unit_id, products }] }`. `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF-nya langsung dikirim ke WhatsApp supplier |
+| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, unit_id, products }] }`. `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
 | GET | `/:id` | Bearer | Detail: `items[].received`, `payable`, `receipts`, dan `expenses` (catatannya di Pengeluaran) |
 | GET | `/:id/note` | Bearer | PO dalam PDF |
 | POST | `/:id/note/send` | Bearer | Kirim ulang PDF ke WhatsApp supplier |
@@ -751,10 +751,21 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 | POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum ada barang yang datang. `proof` seperti di `/close` |
 
 - PO yang terbit tidak bisa diubah atau dihapus. Data supplier, alamat, nama barang, dan harganya disalin saat terbit
+- PO resmi (`approved_at`) sesudah supplier menekan Saya Setuju di link-nya. Barang tetap bisa diterima dan dibayar tanpanya. `change_request` = yang supplier minta diubah; karena PO terkunci, batalkan lalu buat yang baru
 - Status barang dan pembayaran terpisah: boleh dibayar sebelum atau sesudah barang datang. Kalau sisanya ditutup sebelum dibayar, yang ditagih (`payable`) hanya barang yang datang
 - Tiap kedatangan menjadi stok masuk baru di Inventory. Jumlah maksimal 2 angka di belakang koma, dan subtotal dibulatkan ke rupiah
 - Uang yang kembali dari supplier menjadi Pengeluaran bernilai negatif di tanggal diterimanya. Baris Pengeluaran dari PO (`purchase_order_id`) tidak bisa dihapus
 - `po_no` lewat naming-series (`PO/2026/N2TW/0000001`). Supplier nonaktif tidak bisa dipesan, dan supplier yang sudah punya PO tidak bisa dihapus
+
+### PO untuk Supplier — `/api/supplier-orders`
+Tanpa login, dibuka dari link di WhatsApp (`/pesanan-supplier/:id` di frontend).
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Isi PO dan jawabannya. Tanpa catatan pembayaran |
+| GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| POST | `/:id/approve` | Setuju `{ name }`. PO menjadi resmi, PDF resminya dikirim ke supplier, dan pembeli mendapat notifikasi |
+| POST | `/:id/change-request` | Minta diubah `{ name, change }`. Pembeli mendapat notifikasi; supplier masih bisa setuju sesudahnya |
 
 ### Return ke Supplier — `/api/purchase-returns`
 Barang rusak dari PO yang sudah datang. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Status, persetujuan (oleh supplier), `PUT /:id`, `/:id/approval`, `/:id/send`, dan `/:id/pdf` sama dengan return penjualan.
@@ -786,11 +797,11 @@ Ongkir yang ditanggung penjual (`shipping_paid_by` = `company`) dicatat ke Penge
 
 ### Cek Keaslian Dokumen — `/api/document-checks`
 
-Tanpa login, dibuka dari QR di invoice, surat jalan, dan return (`/cek/:kind/:code` di frontend).
+Tanpa login, dibuka dari QR di invoice, surat jalan, PO, dan return (`/cek/:kind/:code` di frontend).
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `rt`; `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
+| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `po`, `rt`; `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; nomor rekening disamarkan; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
 
 Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolom `check_code`, fungsi `check...` di modulnya, lalu satu baris di `document-checks/service.ts`.
 

@@ -198,3 +198,14 @@ export const notifyReturnAnswer = async (
 ): Promise<void> => {
   await createNotifications([{ ...notification, menu: 'Return', reference_id: id, details: { return_type }, company_id, owner_id }], t);
 };
+
+type PurchaseOrderEvent = { id: string; po_no: string; supplier_name: string; company_id: string; owner_id: string };
+
+/** Jawaban supplier dari link PO. change = yang ia minta diubah, null = ia setuju */
+export const notifySupplierAnswer = async ({ id, po_no, supplier_name, company_id, owner_id }: PurchaseOrderEvent, change: string | null, t: Transaction): Promise<void> => {
+  const content =
+    change === null
+      ? { type: 'PURCHASE_ORDER_APPROVED' as const, title: 'PO disetujui supplier', message: `${supplier_name} menyetujui ${po_no}. PO-nya sekarang resmi.` }
+      : { type: 'PURCHASE_ORDER_CHANGE' as const, title: 'Supplier minta PO diubah', message: `${supplier_name} minta ${po_no} diubah: ${change}` };
+  await createNotifications([{ ...content, menu: 'Purchase Order', reference_id: id, company_id, owner_id }], t);
+};

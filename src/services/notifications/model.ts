@@ -18,6 +18,7 @@ import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 // DELIVERY_RECEIPT    → customer mengunggah foto surat jalan yang perlu dicek
 // RETURN_APPROVED     → customer atau supplier menyetujui return, jadi resmi
 // RETURN_CHANGE_REQUESTED → customer atau supplier minta jumlah return diubah
+// PURCHASE_ORDER_*    → supplier menyetujui PO, atau minta PO-nya diubah
 // SALES_ORDER_DOUBLE_PAID → pembayaran kedua untuk SO yang sudah lunas
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
 export type NotificationType =
@@ -44,6 +45,8 @@ export type NotificationType =
   | 'DELIVERY_RECEIPT'
   | 'RETURN_APPROVED'
   | 'RETURN_CHANGE_REQUESTED'
+  | 'PURCHASE_ORDER_APPROVED'
+  | 'PURCHASE_ORDER_CHANGE'
   | 'SALES_ORDER_DOUBLE_PAID';
 
 /** RETURN_*: tab menu Return yang memuatnya. Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */

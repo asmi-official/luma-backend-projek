@@ -1881,6 +1881,36 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const pdf = await fetch(`${URL}/api/purchase-orders/${po.id}/note`, { headers: { Authorization: `Bearer ${token}` } });
     assert.deepEqual([pdf.status, pdf.headers.get('content-type')], [200, 'application/pdf']);
 
+    // supplier menjawab lewat link tanpa login: minta diubah, lalu setuju satu kali, dan baru saat itu PO-nya resmi
+    const supplierJawab = async (langkah: string, isi: object) => {
+      const res = await fetch(`${URL}/api/supplier-orders/${po.id}/${langkah}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(isi) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const dilihat = ((await (await fetch(`${URL}/api/supplier-orders/${po.id}`)).json()) as any).data;
+    assert.deepEqual([dilihat.po_no, dilihat.total, dilihat.approved_at, dilihat.bank.account_no], [po.po_no, 310002, null, '1234567890']);
+    for (const rahasia of ['owner_id', 'paid_', 'expenses', 'check_code', 'issued_by']) assert.ok(!JSON.stringify(dilihat).includes(rahasia), rahasia);
+    assert.ok(!('check_code' in po));
+    const [[{ check_code }]] = (await query('SELECT check_code FROM purchase_orders WHERE id = :id', { id: po.id })) as any;
+    const cekPo = async () => ((await (await fetch(`${URL}/api/document-checks/po/${check_code}`)).json()) as any).data;
+    assert.deepEqual([(await cekPo()).state, (await cekPo()).status], ['pending', 'menunggu supplier']);
+    assert.equal((await supplierJawab('approve', { name: ' ' })).body.errors[0].field, 'name');
+    assert.equal((await supplierJawab('change-request', { name: 'Rina' })).body.errors[0].field, 'change');
+    assert.equal((await supplierJawab('change-request', { name: 'Rina', change: 'Botol tinggal 80' })).body.data.change_request, 'Botol tinggal 80');
+    waDevices.set(profil.id, { is_logged_in: true, is_connected: true, jid: '628111@s.whatsapp.net' });
+    const setuju = await Promise.all([supplierJawab('approve', { name: 'Rina' }), supplierJawab('approve', { name: 'Rina' })]);
+    assert.deepEqual(setuju.map(({ status }) => status).sort(), [200, 409]);
+    assert.match(waMessages[0]!.caption, /sudah Anda setujui/);
+    assert.equal(waMessages.length, 1);
+    waDevices.delete(profil.id);
+    waMessages.length = 0;
+    const resmi = await cekPo();
+    assert.deepEqual([resmi.state, resmi.total.amount, resmi.facts[2].value], ['official', 310002, 'BCA ******7890']);
+    for (const rahasia of [po.id, '1234567890', 'Jl. ']) assert.ok(!JSON.stringify(resmi).includes(rahasia), rahasia);
+    assert.equal((await fetch(`${URL}/api/supplier-orders/${po.id}/pdf`)).headers.get('content-type'), 'application/pdf');
+    assert.equal((await fetch(`${URL}/api/supplier-orders/${check_code}`)).status, 404);
+    const kabar = (await owner('GET', '/notifications?limit=100')).body.data.filter((row: any) => row.menu === 'Purchase Order').map((row: any) => row.type);
+    assert.deepEqual(kabar.sort(), ['PURCHASE_ORDER_APPROVED', 'PURCHASE_ORDER_CHANGE']);
+
     // bahan yang pernah dipesan tinggal dipilih, dengan satuan yang sama
     const bahan = (await owner('GET', `/purchase-orders/materials?company_id=${pusat}&search=BOTOL`)).body.data;
     assert.deepEqual(bahan, [{ name: 'Botol 30ml', unit_id: unit('pcs'), unit: 'pcs', last_price: 2500 }]);
@@ -1988,21 +2018,21 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     for (const amount of ['0', '150001']) assert.equal((await uangKembali(amount)).status, 400, amount);
     const uang = (await uangKembali('100000')).body.data;
     // supplier minta diubah dari link-nya, lalu menyetujui usulan yang baru
-    const supplierJawab = async (aksi: string, isi: object) => {
+    const jawabReturn = async (aksi: string, isi: object) => {
       const res = await fetch(`${URL}/api/return-documents/${uang.id}/${aksi}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(isi) });
       return { status: res.status, body: (await res.json()) as any };
     };
-    assert.equal((await supplierJawab('change-request', { name: 'Rina', note: '55 saja', version: 1 })).body.data.status, 'revising');
+    assert.equal((await jawabReturn('change-request', { name: 'Rina', note: '55 saja', version: 1 })).body.data.status, 'revising');
     // sebagian stoknya telanjur terpakai: supplier tidak melihat isi gudang, penjual yang dikabari
     assert.equal((await owner('PUT', `/purchase-returns/${uang.id}`, { items: [{ item_id: itemBotol, quantity: 60 }], refund_amount: 100000 })).status, 200);
     const [[penuh]] = (await query('SELECT i.id FROM inventories i JOIN purchase_receipt_items r ON r.inventory_id = i.id WHERE r.purchase_order_item_id = :itemBotol ORDER BY i.remaining_stock DESC LIMIT 1', { itemBotol })) as any;
     const pakai = (sisa: number) => query('UPDATE inventories SET remaining_stock = remaining_stock + :sisa WHERE id = :id', { sisa, id: penuh.id });
     await pakai(-5);
-    const gagal = await supplierJawab('approve', { name: 'Rina', version: 3 });
+    const gagal = await jawabReturn('approve', { name: 'Rina', version: 3 });
     assert.deepEqual([gagal.status, /Stok|Botol/.test(gagal.body.message)], [409, false]);
     assert.ok((await owner('GET', '/notifications')).body.data.some((row: any) => row.reference_id === uang.id && /Stok Botol/.test(row.message)));
     await pakai(5);
-    assert.equal((await supplierJawab('approve', { name: 'Rina', version: 3 })).body.data.status, 'open');
+    assert.equal((await jawabReturn('approve', { name: 'Rina', version: 3 })).body.data.status, 'open');
     const terima = (isi: Buffer | null = FOTO) => kirimFile(`/purchase-returns/${uang.id}/refund`, 'proof', {}, isi);
     assert.equal((await terima(null)).status, 400);
     assert.deepEqual([(await terima()).body.data.status, (await terima()).status], ['done', 409]);

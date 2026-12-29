@@ -1,20 +1,30 @@
 import logger from '../../config/logger';
 import { sendWhatsappFile } from '../../clients/whatsapp';
 import { ConflictError, NotFoundError } from '../../utils/app-error';
+import { supplierOrderUrl } from '../../utils/document-check';
 import { writeDay } from '../../utils/pdf';
+import type PurchaseOrder from './model';
 import { noteFileName, renderPurchaseOrder } from './note';
 import { findPurchaseOrder, updatePurchaseOrder } from './repository';
 
+const buildCaption = ({ id, po_no, supplier_contact, needed_date, approved_at, company }: PurchaseOrder): string => {
+  const link = supplierOrderUrl(id);
+  if (approved_at) {
+    return `Halo ${supplier_contact}, terima kasih, Purchase Order *${po_no}* dari *${company.company_name}* sudah Anda setujui. Ini dokumen resminya untuk Anda simpan.\n\nMohon cantumkan nomor PO ini di surat jalan.${link ? `\n\nBisa diunduh lagi di sini: ${link}` : ''}`;
+  }
+  const answer = link ? `Cek barang, jumlah, dan harganya, lalu tekan Saya Setuju atau Minta Diubah di sini: ${link}` : 'Mohon cantumkan nomor PO ini di surat jalan.';
+  return `Halo ${supplier_contact}, ini Purchase Order *${po_no}* dari *${company.company_name}*. Barangnya dibutuhkan ${writeDay(new Date(needed_date))}.\n\n${answer}`;
+};
+
 const send = async (id: string): Promise<void> => {
   const order = (await findPurchaseOrder({ id }))!;
-  const { po_no, supplier_contact, supplier_phone, needed_date, company } = order;
   await sendWhatsappFile(order.owner_id, {
-    phone: supplier_phone,
+    phone: order.supplier_phone,
     content: await renderPurchaseOrder(order),
     name: noteFileName(order),
     type: 'application/pdf',
-    caption: `Halo ${supplier_contact}, ini Purchase Order *${po_no}* dari *${company.company_name}*. Barangnya dibutuhkan ${writeDay(new Date(needed_date))}.\n\nMohon cantumkan nomor PO ini di surat jalan.`,
-    key: `purchase-order-${id}-${Math.floor(Date.now() / 60_000)}`,
+    caption: buildCaption(order),
+    key: `purchase-order-${id}-${order.approved_at ? 'resmi-' : ''}${Math.floor(Date.now() / 60_000)}`,
   });
   await updatePurchaseOrder(id, { sent_at: new Date() });
 };

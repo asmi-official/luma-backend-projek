@@ -14,3 +14,9 @@ export const maskAccount = (account: string): string => {
   const end = Math.max(...[...account.matchAll(/\d/g)].map(({ index }) => index)) + 1;
   return account.slice(0, end).replace(/\d(?=(?:\D*\d){4})/g, '*');
 };
+
+/** Halaman supplier untuk menyetujui PO dan mengunduh dokumennya */
+export const supplierOrderUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/pesanan-supplier/${id}`;
+};
