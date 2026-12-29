@@ -28,5 +28,6 @@ export const parseBankAccount = (input: BankAccountInput, { required = false } =
   }
   const bank_account_no = text('bank_account_no').replace(/[\s.-]/g, '');
   if (!/^\d{5,30}$/.test(bank_account_no)) throw invalid('bank_account_no', 'Nomor rekening harus 5 sampai 30 digit angka');
-  return { bank_name: text('bank_name'), bank_account_no, bank_account_name: text('bank_account_name') };
+  // seragam di invoice dan daftar supplier: bca, Bca, dan BCA tersimpan sebagai BCA
+  return { bank_name: text('bank_name').toUpperCase(), bank_account_no, bank_account_name: text('bank_account_name') };
 };
