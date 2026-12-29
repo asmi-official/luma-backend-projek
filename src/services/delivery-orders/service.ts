@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
@@ -13,7 +14,7 @@ import type DeliveryOrder from './model';
 import { noteFileName, renderDeliveryNote } from './note';
 import { createDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
 import type { CreateDeliveryOrderInput } from './types';
-import { parseDeliveryOrder } from './validation';
+import { parseDeliveryOrder, type parseShipping } from './validation';
 import { sendDeliveryNote } from './whatsapp';
 
 const assertWithinRest = (order: OrderWithItems, deliveries: DeliveryOrder[], quantities: Map<string, number>): void => {
@@ -26,20 +27,27 @@ const assertWithinRest = (order: OrderWithItems, deliveries: DeliveryOrder[], qu
   }
 };
 
+type DeliveryDraft = { order: OrderWithItems; quantities: Map<string, number>; shipping: ReturnType<typeof parseShipping>; return_order_id?: string };
+
+/** Menerbitkan DO; jumlahnya sudah diperiksa pemanggil, yang juga mengunci SO-nya */
+export const issueDelivery = async ({ order, quantities, shipping, return_order_id }: DeliveryDraft, requester: JwtPayload, t: Transaction): Promise<string> => {
+  const id = randomUUID();
+  const { owner_id, company_id } = order;
+  const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
+  const [do_no] = await generateSerialNumbers({ type_naming_series: 'DELIVERY_ORDER', owner_id, prefix: 'DO', year: new Date().getFullYear(), company_code }, 1, t);
+  const author = { created_by: requester.email, updated_by: requester.email };
+  const items = [...quantities].map(([sales_order_item_id, quantity]) => ({ delivery_order_id: id, sales_order_item_id, quantity, owner_id }));
+  await createDeliveryOrder({ id, do_no: do_no!, sales_order_id: order.id, return_order_id, ...shipping, issued_by: await signerName(requester, t), company_id, owner_id, ...author }, items, t);
+  return id;
+};
+
 export const createDeliveryOrderService = async (order_id: string, input: CreateDeliveryOrderInput | undefined, requester: JwtPayload) => {
   const { quantities, shipping } = parseDeliveryOrder(input);
-  const id = randomUUID();
-  await sequelize.transaction(async (t) => {
+  const id = await sequelize.transaction(async (t) => {
     const { order, status, deliveries } = await lockOwnOrder(order_id, requester, t);
     if (status !== 'paid') throw new ConflictError('DO hanya bisa dibuat untuk Sales Order yang sudah lunas dan belum selesai dikirim');
     assertWithinRest(order, deliveries, quantities);
-
-    const { owner_id, company_id } = order;
-    const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
-    const [do_no] = await generateSerialNumbers({ type_naming_series: 'DELIVERY_ORDER', owner_id, prefix: 'DO', year: new Date().getFullYear(), company_code }, 1, t);
-    const author = { created_by: requester.email, updated_by: requester.email };
-    const items = [...quantities].map(([sales_order_item_id, quantity]) => ({ delivery_order_id: id, sales_order_item_id, quantity, owner_id }));
-    await createDeliveryOrder({ id, do_no: do_no!, sales_order_id: order.id, ...shipping, issued_by: await signerName(requester, t), company_id, owner_id, ...author }, items, t);
+    return issueDelivery({ order, quantities, shipping }, requester, t);
   });
   if (shipping.courier) await sendDeliveryNote(id);
   return { delivery_id: id, order: await getSalesOrderService(order_id, requester) };

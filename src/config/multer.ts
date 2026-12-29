@@ -103,6 +103,9 @@ export const transferProofUpload = multer({ storage: multer.memoryStorage(), lim
 // Foto surat jalan yang ditandatangani, langsung dari kamera HP. Isi filenya diperiksa lagi di service
 export const deliveryReceiptUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 10 * 1024 * 1024 } });
 
+// Foto barang rusak untuk return, langsung dari kamera HP. Isi filenya diperiksa lagi di service
+export const returnPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 10 * 1024 * 1024 } });
+
 /** Satu file bukti; yang terlalu besar dibalas dengan pesan yang bisa dibaca pengguna */
 export const singleEvidence = (uploader: multer.Multer, field: string, tooLarge: string) => (req: Request, res: Response, next: NextFunction) => {
   uploader.single(field)(req, res, (err: unknown) => {

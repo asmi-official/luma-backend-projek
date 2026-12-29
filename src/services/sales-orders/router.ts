@@ -16,7 +16,12 @@ import {
 
 const router = Router();
 
-router.use(authenticate, requireMenu({ write: ['Sales Order'] }));
+router.use(authenticate);
+
+// SO menjadi sent sesudah semua barangnya diterima lewat DO
+router.use('/:id/deliveries', requireMenu({ write: ['Sales Order', 'Return'] }), deliveryOrders);
+
+router.use(requireMenu({ write: ['Sales Order'] }));
 
 router.get('/', getSalesOrders);
 router.post('/', createAdminSalesOrder);
@@ -28,8 +33,5 @@ router.post('/:id/invoice', resendInvoice);
 // tidak ada jalan untuk menandai lunas sendiri: hanya Midtrans, atau bukti transfer dari customer
 router.post('/:id/transfer/accept', acceptTransfer);
 router.post('/:id/transfer/reject', rejectTransfer);
-
-// SO menjadi sent sesudah semua barangnya diterima lewat DO
-router.use('/:id/deliveries', deliveryOrders);
 
 export default router;

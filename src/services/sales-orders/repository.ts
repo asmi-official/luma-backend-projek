@@ -3,6 +3,7 @@ import sequelize from '../../databases';
 import Company from '../company/model';
 import DeliveryOrderItem from '../delivery-order-items/model';
 import DeliveryOrder from '../delivery-orders/model';
+import { DELIVERY_ATTRIBUTES, includeReturn } from '../delivery-orders/repository';
 import SalesOrderItem, { type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
 import type { SalesOrderStage } from './types';
 import SalesOrder, { type SalesOrderAttributes, type SalesOrderCreationAttributes } from './model';
@@ -19,8 +20,8 @@ const includeRelations = [
   {
     model: DeliveryOrder,
     as: 'deliveries',
-    attributes: ['id', 'do_no', 'status', 'recipient_name', 'sender_name', 'address', 'courier', 'driver_phone', 'vehicle_no', 'shipping_paid_by', 'shipping_cost', 'receipt_url', 'receipt_uploaded_at', 'receipt_reject_reason', 'original_returned_at', 'issued_by', 'received_by', 'cancelled_by', 'cancel_reason', 'received_at', 'cancelled_at', 'created_at'],
-    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
+    attributes: DELIVERY_ATTRIBUTES,
+    include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }, includeReturn],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],
   },

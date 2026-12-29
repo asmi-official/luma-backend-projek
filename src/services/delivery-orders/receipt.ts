@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { uploadDocumentService } from '../documents/service';
 import { notifyDeliveryReceipt } from '../notifications/events';
 import { createPurchaseService } from '../purchases/service';
+import { updateReturnOrder } from '../return-orders/repository';
 import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
 import { getSalesOrderService } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
@@ -35,11 +36,16 @@ const recordShippingCost = async ({ courier, do_no, shipping_paid_by, shipping_c
   );
 };
 
-/** Menyelesaikan DO, dan SO-nya kalau semua barangnya sudah diterima */
+/** Menyelesaikan DO, dan return-nya untuk DO pengganti, atau SO-nya kalau semua barangnya sudah diterima */
 const finishDelivery = async ({ order, status, deliveries }: LockedOrder, delivery: DeliveryOrder, receipt_url: string, requester: JwtPayload, t: Transaction) => {
   const received_at = new Date();
-  await updateDeliveryOrder(delivery.id, { status: 'received', receipt_url, received_at, received_by: await signerName(requester, t), receipt_reject_reason: null, updated_by: requester.email }, t);
+  const received_by = await signerName(requester, t);
+  await updateDeliveryOrder(delivery.id, { status: 'received', receipt_url, received_at, received_by, receipt_reject_reason: null, updated_by: requester.email }, t);
   await recordShippingCost(delivery, requester, t);
+  if (delivery.return_order_id) {
+    await updateReturnOrder(delivery.return_order_id, { status: 'done', finished_at: received_at, finished_by: received_by, updated_by: requester.email }, t);
+    return;
+  }
 
   const received = sumQuantities(deliveries, (row) => row.status === 'received' || row.id === delivery.id);
   const isComplete = order.items.every((item) => (received.get(item.id) ?? 0) >= item.quantity);

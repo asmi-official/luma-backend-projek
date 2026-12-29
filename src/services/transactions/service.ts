@@ -14,6 +14,7 @@ import {
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
+import { sumReturnRefunds } from '../return-orders/repository';
 import { sendOrderInvoice } from '../sales-orders/delivery';
 import { cancelRefundedOrder, settleSalesOrder } from '../sales-orders/settlement';
 import { sendCashierReceipt, sendPaidInvoice } from '../whatsapp/service';
@@ -307,5 +308,10 @@ export const getAllTransactionsService = async (
   const scope = { ...rest, owner_id: await resolveOwnerId(requester, t), [Op.and]: conditions };
   const list = await findAllTransactions(status === undefined ? scope : { ...scope, status }, order, page, limit, t);
   // ringkasan mengabaikan filter status, supaya jumlah tiap status tetap terlihat
-  return { ...list, summary: await summarizeTransactions(scope, t) };
+  const summary = await summarizeTransactions(scope, t);
+  // return punya tanggalnya sendiri dan tidak punya metode atau asal, jadi hanya dihitung kalau daftarnya tidak disaring lagi
+  const { created_at, company_id, ...others } = rest;
+  const isWhole = !payment_method && !source && !search?.trim() && Object.keys(others).length === 0;
+  const returnScope = { owner_id: scope.owner_id, ...(company_id !== undefined && { company_id }), ...(created_at !== undefined && { finished_at: created_at }), [Op.and]: conditions } as WhereOptions;
+  return { ...list, summary: { ...summary, total_returned: isWhole ? await sumReturnRefunds(returnScope, t) : 0 } };
 };

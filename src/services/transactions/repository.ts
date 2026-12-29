@@ -133,6 +133,9 @@ export const findPendingOrderPayments = async (sales_order_id: string) =>
 export const findOrderPayment = async (sales_order_id: string, status: TransactionStatus[]) =>
   SalesTransaction.findOne({ where: { sales_order_id, status }, include: includeRelations, order: [['created_at', 'DESC']] });
 
+export const findPaidOrderPayment = async (sales_order_id: string, t: Transaction) =>
+  SalesTransaction.findOne({ where: { sales_order_id, status: 'paid' }, attributes: ['id', 'is_test'], transaction: t });
+
 export const countOrderPayments = async (sales_order_id: string, t: Transaction) =>
   SalesTransaction.count({ where: { sales_order_id, status: 'paid' }, transaction: t });
 

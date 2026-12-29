@@ -6,17 +6,18 @@ import type { CreateDeliveryOrderInput } from './types';
 
 const MAX_SHIPPING_COST = 1_000_000_000;
 
-const parseItems = (items: CreateDeliveryOrderInput['items']): Map<string, number> => {
-  if (!Array.isArray(items)) throw invalid('items', 'Jumlah yang dikirim wajib diisi');
+/** `verb` = apa yang dilakukan pada barangnya, untuk pesannya */
+export const parseQuantities = (items: unknown, verb: 'dikirim' | 'dikembalikan'): Map<string, number> => {
+  if (!Array.isArray(items)) throw invalid('items', `Jumlah yang ${verb} wajib diisi`);
   const quantities = new Map<string, number>();
   items.forEach((item, i) => {
     const id = assertUuid(item?.item_id, `items[${i}].item_id`, 'Produk').toLowerCase();
     if (quantities.has(id)) throw invalid(`items[${i}].item_id`, 'Produk yang sama tidak boleh dua kali');
     if (!Number.isInteger(item.quantity) || item.quantity < 0) throw invalid(`items[${i}].quantity`, 'Jumlah harus bilangan bulat');
-    // 0 = produk itu belum ikut di pengiriman ini
+    // 0 = produk itu tidak ikut
     if (item.quantity > 0) quantities.set(id, item.quantity);
   });
-  if (quantities.size === 0) throw invalid('items', 'Isi jumlah yang dikirim minimal untuk 1 produk');
+  if (quantities.size === 0) throw invalid('items', `Isi jumlah yang ${verb} minimal untuk 1 produk`);
   return quantities;
 };
 
@@ -44,11 +45,13 @@ const parseCourier = (input: CreateDeliveryOrderInput) => {
   };
 };
 
+export const parseShipping = (input: CreateDeliveryOrderInput = {}) => ({
+  recipient_name: requireText(input.recipient_name, 'recipient_name', 'Nama penerima', 100),
+  address: requireText(input.address, 'address', 'Alamat kirim', 500),
+  ...parseCourier(input),
+});
+
 export const parseDeliveryOrder = (input: CreateDeliveryOrderInput = {}) => ({
-  quantities: parseItems(input.items),
-  shipping: {
-    recipient_name: requireText(input.recipient_name, 'recipient_name', 'Nama penerima', 100),
-    address: requireText(input.address, 'address', 'Alamat kirim', 500),
-    ...parseCourier(input),
-  },
+  quantities: parseQuantities(input.items, 'dikirim'),
+  shipping: parseShipping(input),
 });
