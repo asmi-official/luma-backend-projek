@@ -6,9 +6,10 @@ import type { JwtPayload } from '../../utils/jwt';
 import { uploadDocumentService } from '../documents/service';
 import { notifyDeliveryReceipt } from '../notifications/events';
 import { createPurchaseService } from '../purchases/service';
-import { updateReturnOrder } from '../return-orders/repository';
+import { sumUnfulfilled, updateReturnOrder } from '../return-orders/repository';
 import { lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
 import { getSalesOrderService } from '../sales-orders/service';
+import { isOrderComplete } from '../sales-orders/settlement';
 import { parseReason } from '../sales-orders/validation';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type LockedOrder } from './lock';
 import type DeliveryOrder from './model';
@@ -48,7 +49,7 @@ const finishDelivery = async ({ order, status, deliveries }: LockedOrder, delive
   }
 
   const received = sumQuantities(deliveries, (row) => row.status === 'received' || row.id === delivery.id);
-  const isComplete = order.items.every((item) => (received.get(item.id) ?? 0) >= item.quantity);
+  const isComplete = isOrderComplete(order.items, received, await sumUnfulfilled([order.id], t, { finished: true }));
   // SO yang uangnya sudah dikembalikan tetap batal
   if (isComplete && status === 'paid') await updateSalesOrder(order.id, { status: 'sent', sent_at: received_at, updated_by: requester.email }, t);
 };

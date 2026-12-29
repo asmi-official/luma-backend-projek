@@ -6,6 +6,7 @@ import { findCompanyById } from '../company/repository';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import type FlexParam from '../flex-params/model';
 import { CASH_VALUE_PARAM, getCustomerPaymentMethods, requireActivePaymentMethod } from '../payment-methods/service';
+import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesTransaction from '../transactions/model';
 import { getPayableOptions, toPublicPayment, withInstructions, type OnlinePayment } from '../transactions/payment';
@@ -86,6 +87,7 @@ export const getSalesInvoiceService = async (id: string) => {
     options: await getOptions(order, branch),
     payment: toPayment(payment),
     deliveries: toCustomerDeliveries(order.deliveries),
+    returns: toCustomerReturns(order.returns),
     transfer: order.transfer_proof_at ? { sent_at: order.transfer_proof_at, reject_reason: order.transfer_reject_reason } : null,
   };
 };

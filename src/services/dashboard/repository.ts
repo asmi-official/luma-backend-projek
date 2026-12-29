@@ -1,6 +1,7 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { returnRefundItems, returnRefunds } from '../return-orders/refund-sql';
+import { isSold } from '../transactions/sold-sql';
 import type { DashboardPeriod } from './period';
 
 type Scope = { company_ids: string[]; period: DashboardPeriod };
@@ -9,7 +10,7 @@ type Scope = { company_ids: string[]; period: DashboardPeriod };
 // dilonggarkan sehari supaya index per cabang terpakai tanpa melewatkan pembayaran yang lunasnya lewat tengah malam
 const salesBetween = (start: string, end: string) => `
   SELECT id, total, COALESCE(paid_at, created_at) AS sold_at FROM transactions
-  WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test
+  WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test
     AND created_at >= CAST(${start} AS timestamptz) - INTERVAL '1 day'
     AND COALESCE(paid_at, created_at) >= ${start} AND COALESCE(paid_at, created_at) < ${end}`;
 

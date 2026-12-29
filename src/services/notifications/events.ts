@@ -188,3 +188,12 @@ export const notifyDeliveryReceipt = async (order: OrderEvent, do_no: string, t:
   const message = `${order.buyer_name} mengunggah foto surat jalan ${do_no}. Cek nomor DO, jumlah, dan tanda tangannya.`;
   await notifyOrder(order, { type: 'DELIVERY_RECEIPT', title: 'Cek foto surat jalan', message }, t);
 };
+
+/** Jawaban customer atau supplier atas usulan return */
+export const notifyReturnAnswer = async (
+  { id, company_id, owner_id }: { id: string; company_id: string; owner_id: string },
+  notification: Pick<NotificationCreationAttributes, 'type' | 'title' | 'message'>,
+  t: Transaction
+): Promise<void> => {
+  await createNotifications([{ ...notification, menu: 'Return', reference_id: id, company_id, owner_id }], t);
+};

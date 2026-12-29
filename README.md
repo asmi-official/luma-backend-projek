@@ -80,7 +80,7 @@ luma-backend-projek/
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
 │       ├── shops/                      # Toko online partai satu usaha (tanpa login, tanpa tabel sendiri)
 │       ├── suppliers/                  # Supplier (pemasok), disimpan di tabel companies
-│       ├── return-orders/              # Return barang rusak dari DO: barang pengganti atau uang kembali
+│       ├── return-orders/              # Return penjualan: usulan, persetujuan customer, dokumen resmi, barang pengganti atau uang kembali
 │       ├── purchase-orders/            # Purchase Order (PO) ke supplier: terima barang ke stok, bayar, PDF
 │       ├── purchase-returns/           # Return ke supplier dari PO, memakai tabel return_orders
 │       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
@@ -477,8 +477,8 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 
 - Pajak = `tax_rate` cabangnya (persen, default 0), diatur Owner lewat `PUT /api/cabangs/:id`. Tarifnya disalin ke transaksi, jadi struk lama tidak berubah
 - `cash_received` khusus TUNAI dan boleh kosong; kalau diisi harus bulat dan tidak kurang dari `total`. Kembalian = `cash_received` - `total`
-- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis. 409 kalau SO-nya punya return yang belum selesai atau uangnya sudah kembali lewat return
-- Ringkasan di `GET /`: `total_sales` = nilai transaksi lunas, `total_returned` = uang yang dikembalikan lewat Return pada rentang tanggal itu. `total_returned` 0 kalau daftarnya disaring menurut metode, asal, pencarian, atau isian lain, karena return tidak punya isian itu
+- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis. Untuk Sales Order hanya pembayaran ganda atau yang SO-nya sudah batal; selain itu 409, karena uang SO dikembalikan lewat Return
+- Ringkasan di `GET /`: `total_sales` = nilai transaksi lunas (termasuk yang batal lewat Return, `return_order_id`), `total_returned` = uang yang dikembalikan lewat Return pada rentang tanggal itu. `total_returned` 0 kalau daftarnya disaring menurut metode, asal, pencarian, atau isian lain, karena return tidak punya isian itu
 - Harga, promo, pajak, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
 - Tunai langsung `paid`. QRIS, VA, dan e-wallet `pending` sejak dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan pembayaran jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
 - Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
@@ -670,22 +670,40 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
 
 ### Return — `/api/return-orders`
-Barang rusak dari DO yang sudah diterima. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Tabelnya sama dengan return ke supplier, dibedakan oleh `type` (`sales`/`purchase`); endpoint ini hanya tipe `sales`.
+Dua jenis (`kind`): `damaged` = barang rusak dari DO yang sudah diterima, `unfulfilled` = barang SO lunas yang tidak bisa dikirim. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Tabelnya sama dengan return ke supplier, dibedakan oleh `type` (`sales`/`purchase`); endpoint ini hanya tipe `sales`.
+
+Status: `proposed` (menunggu persetujuan customer) → `open` (resmi, terkunci) → `done`. Customer bisa minta diubah (`revising`), lalu penjual mengusulkan lagi. `cancelled` dari mana saja sebelum `done`.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/` | Bearer | Daftar return, terbaru dulu. `status` = `open`, `done`, `cancelled`; `company_id`, `search` (nomor return, DO, SO, atau nama customer) |
+| GET | `/` | Bearer | Daftar return, terbaru dulu. `status`, `company_id`, `search` (nomor return, DO, SO, atau nama customer) |
 | GET | `/deliveries` | Bearer | DO yang masih bisa di-return, dengan sisa tiap barangnya (`items[].rest`). `company_id`, `search` |
-| POST | `/` | Bearer | Terbitkan return (multipart, foto barang rusak di field `photo`, maks 10MB): `delivery_order_id`, `items` (teks JSON `[{ item_id, quantity }]`), `reason`, `approved_by` (nama yang setuju di pihak customer), `resolution` `replacement`/`refund`. Semua wajib |
-| GET | `/:id` | Bearer | Detail return beserta barang dan DO penggantinya (`replacements`) |
+| GET | `/orders` | Bearer | SO lunas yang barangnya belum semua dikirim (`items[].rest`). `company_id`, `search`, `order_id` |
+| POST | `/` | Bearer | Buat usulan (multipart): `kind`, `items` (teks JSON `[{ item_id, quantity }]`), `reason`. `damaged`: `delivery_order_id`, foto di field `photo` (maks 10MB), `resolution` `replacement`/`refund`, dan `refund_amount` (kosong = seharga barangnya). `unfulfilled`: `sales_order_id`, selalu uang kembali seharga barangnya |
+| GET | `/:id` | Bearer | Detail return, riwayat usulannya (`history`), dan DO penggantinya (`replacements`) |
+| PUT | `/:id` | Bearer | Usulkan jumlah baru `{ items, refund_amount }` selama belum resmi; harus disetujui lagi |
+| POST | `/:id/approval` | Bearer | Catat persetujuan customer di luar link (multipart): `name`, `account` (rekening, kalau uang kembali), dan buktinya di field `proof` (wajib) |
+| POST | `/:id/send` | Bearer | Kirim ulang dokumen dan link-nya ke WhatsApp |
+| GET | `/:id/pdf` | Bearer | Dokumennya sesuai status sekarang: usulan, resmi, atau batal |
 | POST | `/:id/replacement` | Bearer | Buat DO barang pengganti. Isiannya seperti `POST /sales-orders/:id/deliveries` tanpa `items`: jumlahnya selalu sama dengan return. Balasannya `{ delivery_id, return_order }` |
-| POST | `/:id/refund` | Bearer | Catat uang yang dikembalikan `amount` dan bukti transfernya (multipart, field `proof`). Maksimal harga barangnya. Return menjadi `done` |
-| POST | `/:id/cancel` | Bearer | Batalkan yang masih `open` `{ reason }` (wajib). 409 kalau DO penggantinya belum dibatalkan |
+| POST | `/:id/refund` | Bearer | Simpan bukti transfer (multipart, field `proof`) sebesar uang yang disetujui. Return menjadi `done` |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` (wajib). 409 kalau DO penggantinya belum dibatalkan |
 
-- Yang terbit tidak bisa diubah atau dihapus. Yang batal tetap tersimpan beserta `cancelled_by` dan `cancel_reason`, dan jumlahnya bisa di-return lagi
+- Jumlah di return `unfulfilled` langsung ditahan dari DO sejak diusulkan, dan dilepas kalau batal
+- Uang `unfulfilled` selesai: kalau semua barang SO dikembalikan, SO dan transaksinya batal; kalau sisanya sudah diterima semua, SO selesai; selain itu sisanya tetap jalan
 - `replacement`: DO penggantinya diurus lewat endpoint DO di `/sales-orders` (boleh dengan menu `Return`), dan return menjadi `done` saat DO itu `received`
-- `refund`: uangnya ditransfer sendiri oleh usaha. Dashboard, total cabang, dan penjualan per produk berkurang di tanggal uangnya kembali (`finished_at`); jumlah terjual dan jumlah transaksi tidak berubah. SO yang dibayar lewat Midtrans Sandbox (`is_test`) tidak mengurangi laporan
+- `refund`: uangnya ditransfer sendiri oleh usaha. Dashboard, total cabang, dan penjualan per produk berkurang di tanggal uangnya kembali (`finished_at`), bukan di tanggal lunasnya; jumlah terjual dan jumlah transaksi tidak berubah. SO yang dibayar lewat Midtrans Sandbox (`is_test`) tidak mengurangi laporan
 - `return_no` lewat naming-series (`RT/2026/N2TW/0000001`)
+
+### Persetujuan Return — `/api/return-documents`
+Tanpa login, dibuka customer atau supplier dari link di WhatsApp (halaman `/persetujuan/:id`). `:id` = id return.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | - | Isi return dan nomor usulannya (`version`), tanpa nomor WhatsApp dan alamat |
+| GET | `/:id/pdf` | - | Dokumennya |
+| POST | `/:id/approve` | - | Setuju `{ name, account, version }`; `account` hanya kalau `needs_account`. 409 kalau usulannya sudah diganti |
+| POST | `/:id/change-request` | - | Minta diubah `{ name, note, version }` |
 
 ### Produksi — `/api/productions`
 Mengolah bahan Inventory menjadi stok produk. Butuh menu `Produksi`, dan karyawan hanya melihat produksi cabangnya.
@@ -728,18 +746,19 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 - `po_no` lewat naming-series (`PO/2026/N2TW/0000001`). Supplier nonaktif tidak bisa dipesan, dan supplier yang sudah punya PO tidak bisa dihapus
 
 ### Return ke Supplier — `/api/purchase-returns`
-Barang rusak dari PO yang sudah datang. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya.
+Barang rusak dari PO yang sudah datang. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Status, persetujuan (oleh supplier), `PUT /:id`, `/:id/approval`, `/:id/send`, dan `/:id/pdf` sama dengan return penjualan.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/` | Bearer | Daftar return, terbaru dulu. `status` = `open`, `done`, `cancelled`; `company_id`, `search` (nomor return, PO, atau supplier) |
+| GET | `/` | Bearer | Daftar return, terbaru dulu. `status`, `company_id`, `search` (nomor return, PO, atau supplier) |
 | GET | `/orders` | Bearer | PO yang barangnya masih bisa dikembalikan (`items[].rest`). `company_id`, `search` |
-| POST | `/` | Bearer | Terbitkan return (multipart, foto barang rusak di field `photo`, maks 10MB): `purchase_order_id`, `items`, `reason`, `approved_by` (nama yang setuju di pihak supplier), `resolution` `replacement`/`refund`. Stok langsung berkurang |
+| POST | `/` | Bearer | Buat usulan (multipart, foto barang rusak di field `photo`, maks 10MB): `purchase_order_id`, `items`, `reason`, `resolution` `replacement`/`refund`, `refund_amount` (kosong = seharga barangnya) |
 | GET | `/:id` | Bearer | Detail return beserta barang pengganti yang sudah datang (`receipts`) |
 | POST | `/:id/replacement` | Bearer | Barang pengganti datang, isiannya seperti `/purchase-orders/:id/receipts`. Boleh bertahap; return `done` saat semuanya datang |
-| POST | `/:id/refund` | Bearer | Uang dari supplier: `amount` dan bukti transfer (`proof`). Maksimal harga barangnya, dan mengurangi Pengeluaran |
-| POST | `/:id/cancel` | Bearer | Batalkan yang masih `open` `{ reason }` sebelum penggantinya datang. Stok kembali seperti semula |
+| POST | `/:id/refund` | Bearer | Uang dari supplier sebesar yang disetujui, dengan bukti transfer (`proof`). Mengurangi Pengeluaran |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum penggantinya datang |
 
+- Stok berkurang saat supplier menyetujui, bukan saat usulan dibuat; kalau return resmi dibatalkan, stoknya kembali
 - `refund` hanya untuk PO yang sudah dibayar. Return ke supplier tidak mengubah laporan penjualan
 
 ### Surat Jalan untuk Customer — `/api/delivery-notes`

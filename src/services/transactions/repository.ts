@@ -7,6 +7,7 @@ import Company from '../company/model';
 import User from '../users/model';
 import Product from '../products/model';
 import type { CustomerOrderState } from './types';
+import { isSold } from './sold-sql';
 import type { ReducedProduct } from './stock';
 
 // kasir, cabang, dan metode yang sudah dihapus tetap tampil di riwayat
@@ -78,7 +79,7 @@ export const findCustomerOrders = async (state: CustomerOrderState, scope: Where
 export const summarizeTransactions = async (where: WhereOptions, t: Transaction) => {
   const rows = (await SalesTransaction.findAll({
     where: { [Op.and]: [where, { is_test: false }] },
-    attributes: ['status', [fn('COUNT', col('id')), 'count'], [fn('SUM', col('total')), 'total']],
+    attributes: ['status', [fn('COUNT', col('id')), 'count'], [fn('SUM', literal(`CASE WHEN ${isSold()} THEN total ELSE 0 END`)), 'total']],
     group: ['status'],
     raw: true,
     transaction: t,
@@ -86,7 +87,7 @@ export const summarizeTransactions = async (where: WhereOptions, t: Transaction)
 
   const of = (status: TransactionStatus) => rows.find((row) => row.status === status);
   return {
-    total_sales: Number(of('paid')?.total ?? 0),
+    total_sales: Number(of('paid')?.total ?? 0) + Number(of('refunded')?.total ?? 0),
     count_paid: Number(of('paid')?.count ?? 0),
     count_pending: Number(of('pending')?.count ?? 0),
     count_cancelled: Number(of('cancelled')?.count ?? 0),
@@ -134,7 +135,7 @@ export const findOrderPayment = async (sales_order_id: string, status: Transacti
   SalesTransaction.findOne({ where: { sales_order_id, status }, include: includeRelations, order: [['created_at', 'DESC']] });
 
 export const findPaidOrderPayment = async (sales_order_id: string, t: Transaction) =>
-  SalesTransaction.findOne({ where: { sales_order_id, status: 'paid' }, attributes: ['id', 'is_test'], transaction: t });
+  SalesTransaction.findOne({ where: { sales_order_id, status: 'paid' }, attributes: ['id', 'transaction_no', 'total', 'is_test', 'company_id', 'owner_id'], transaction: t });
 
 export const countOrderPayments = async (sales_order_id: string, t: Transaction) =>
   SalesTransaction.count({ where: { sales_order_id, status: 'paid' }, transaction: t });

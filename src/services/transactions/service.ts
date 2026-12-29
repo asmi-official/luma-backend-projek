@@ -15,9 +15,9 @@ import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
 import { findUsedMaterials, parseIsMade } from '../material-uses/service';
-import { sumReturnRefunds } from '../return-orders/repository';
+import { findRefundedReturns, sumReturnRefunds } from '../return-orders/repository';
 import { sendOrderInvoice } from '../sales-orders/delivery';
-import { cancelRefundedOrder, settleSalesOrder } from '../sales-orders/settlement';
+import { assertRefundableOutsideReturn, settleSalesOrder } from '../sales-orders/settlement';
 import { sendCashierReceipt, sendPaidInvoice } from '../whatsapp/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
@@ -152,7 +152,13 @@ const readOwnTransaction = async (id: string, requester: Requester, t: Transacti
 
 const findOwnTransaction = (id: string, requester: Requester) => sequelize.transaction((t) => readOwnTransaction(id, requester, t));
 
-export const getTransactionByIdService = findOwnTransaction;
+/** Dengan return yang mengurangi nilainya, untuk transaksi Sales Order */
+export const getTransactionByIdService = (id: string, requester: Requester) =>
+  sequelize.transaction(async (t) => {
+    const transaction = await readOwnTransaction(id, requester, t);
+    const { sales_order_id } = transaction;
+    return { ...transaction.toJSON(), returns: sales_order_id ? await findRefundedReturns(sales_order_id, t) : [] };
+  });
 
 export const getTransactionMaterialsService = (id: string, requester: Requester) =>
   sequelize.transaction(async (t) => findUsedMaterials(id, (await readOwnTransaction(id, requester, t)).company_id, t));
@@ -168,6 +174,7 @@ export const sendReceiptService = async (id: string, input: { phone?: unknown } 
  * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan dan stok produknya kembali.
  * Bahan produk yang dibuat saat dipesan hanya kembali kalau pesanannya belum dibuat (`is_made`).
  * Uangnya dikembalikan kasir sendiri, juga untuk QRIS; Luma tidak menarik uang dari Midtrans.
+ * Untuk Sales Order hanya pembayaran gandanya; uang SO dikembalikan lewat Return.
  */
 export const refundTransactionService = async (id: string, input: { reason?: unknown; is_made?: unknown } | undefined, requester: Requester) => {
   const reason = parseRefundReason(input?.reason);
@@ -175,6 +182,7 @@ export const refundTransactionService = async (id: string, input: { reason?: unk
     const { items } = await readOwnTransaction(id, requester, t);
     const transaction = (await lockTransaction(id, t))!;
     if (transaction.status !== 'paid') throw new ConflictError('Hanya transaksi lunas yang bisa dibatalkan');
+    if (transaction.sales_order_id) await assertRefundableOutsideReturn(transaction.sales_order_id, t);
     const is_made = !transaction.is_test && items.some(({ made_to_order }) => made_to_order) ? parseIsMade(input?.is_made) : false;
 
     const refund_shift_id = await holdRefundShift(transaction.company_id, transaction.shift_id, requester.user_id, t);
@@ -183,9 +191,8 @@ export const refundTransactionService = async (id: string, input: { reason?: unk
       { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, updated_by: requester.email },
       t
     );
-    if (transaction.sales_order_id) await cancelRefundedOrder(transaction.sales_order_id, reason, requester.email, t);
     // pembayaran tes dan Sales Order tidak pernah memotong stok
-    else if (!transaction.is_test) await returnSaleStock(id, is_made, requester.email, t);
+    if (!transaction.is_test && !transaction.sales_order_id) await returnSaleStock(id, is_made, requester.email, t);
     const refunded = (await findTransactionById(id, t))!;
     if (!transaction.is_test) await notifyRefund(refunded, reason, t);
     return refunded;

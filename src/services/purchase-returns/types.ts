@@ -4,7 +4,7 @@ export interface CreatePurchaseReturnInput {
   /** [{ item_id, quantity }] dengan item_id = id barang di PO */
   items?: unknown;
   reason?: unknown;
-  /** Nama yang menyetujui di pihak supplier */
-  approved_by?: unknown;
   resolution?: unknown;
+  /** Uang yang diminta kembali; kosong = seharga barangnya */
+  refund_amount?: unknown;
 }

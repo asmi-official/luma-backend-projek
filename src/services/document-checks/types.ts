@@ -1,5 +1,5 @@
 /** Huruf pertama nomor dokumennya, dipakai di alamat QR: /cek/<jenis>/<check_code> */
-export type DocumentKind = 'so' | 'do';
+export type DocumentKind = 'so' | 'do' | 'rt';
 
 /**
  * Isi dokumen yang tersimpan, untuk dicocokkan dengan PDF. Siapa pun yang memegang PDF-nya bisa membukanya, jadi tanpa id,

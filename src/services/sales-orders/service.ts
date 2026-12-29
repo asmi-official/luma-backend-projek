@@ -5,6 +5,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveOwnerId } from '../access/service';
 import { signerName } from '../delivery-orders/lock';
+import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
 import { closeOrderPayments } from '../transactions/service';
 import { createAdminOrder, createShopOrders } from './create';
@@ -22,7 +23,7 @@ const NOT_FOUND = 'Pesanan tidak ditemukan';
 /** Yang dilihat pembeli: tanpa id pemilik dan email karyawan supplier */
 const toBuyerOrder = (order: SalesOrder) => {
   const { owner_id: _owner, created_by: _created, updated_by: _updated, buyer_id: _buyer, invoice_error: _error, check_code: _code, confirmed_by: _confirmer, ...rest } = order.toJSON();
-  return { ...rest, deliveries: toCustomerDeliveries(order.deliveries) };
+  return { ...rest, deliveries: toCustomerDeliveries(order.deliveries), returns: toCustomerReturns(order.returns) };
 };
 
 export const createSalesOrdersService = async (input: CreateSalesOrderInput | undefined, requester: JwtPayload) =>
@@ -101,7 +102,7 @@ export const rejectSalesOrderService = async (id: string, input: ReasonInput, re
   return getSalesOrderService(id, requester);
 };
 
-/** Yang sudah lunas dibatalkan lewat refund di Riwayat Transaksi, supaya uangnya ikut tercatat kembali */
+/** Yang sudah lunas dibatalkan lewat Return, supaya persetujuan customer dan uangnya ikut tercatat */
 export const cancelSalesOrderService = async (id: string, input: ReasonInput, requester: JwtPayload) => {
   const reject_reason = parseReason(input?.reason);
   const { status } = await getSalesOrderService(id, requester);

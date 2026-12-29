@@ -1,11 +1,14 @@
 import type { Transaction } from 'sequelize';
 import { ConflictError, InternalServerError } from '../../utils/app-error';
-import { notifyDoublePayment, notifySalesOrderPaid } from '../notifications/events';
+import type { JwtPayload } from '../../utils/jwt';
+import type { LockedOrder } from '../delivery-orders/lock';
+import { sumQuantities } from '../delivery-orders/repository';
+import { notifyDoublePayment, notifyRefund, notifySalesOrderPaid } from '../notifications/events';
 import { findProductsByIds } from '../products/repository';
-import { findBlockingReturn } from '../return-orders/repository';
+import { sumUnfulfilled } from '../return-orders/repository';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesTransaction from '../transactions/model';
-import { countOrderPayments } from '../transactions/repository';
+import { countOrderPayments, findPaidOrderPayment, updateTransaction } from '../transactions/repository';
 import { createTransactionNo, requireSaleSource } from '../transactions/sale';
 import type SalesOrder from './model';
 import { lockSalesOrder, updateSalesOrder } from './repository';
@@ -67,17 +70,37 @@ export const settleSalesOrder = async (payment: OrderPayment, paid_at: Date, upd
   return null;
 };
 
-/** Uang SO dikembalikan, jadi SO-nya batal. Mengembalikan pembayaran ganda tidak membatalkan apa pun */
-export const cancelRefundedOrder = async (sales_order_id: string, reason: string, updated_by: string, t: Transaction): Promise<void> => {
-  await lockSalesOrder(sales_order_id, t);
-  if ((await countOrderPayments(sales_order_id, t)) > 0) return;
-  const blocking = await findBlockingReturn(sales_order_id, t);
-  if (blocking) {
-    throw new ConflictError(
-      blocking.status === 'open'
-        ? `${blocking.return_no} belum selesai. Selesaikan atau batalkan dulu di menu Return`
-        : `Uang Sales Order ini sudah pernah dikembalikan lewat ${blocking.return_no}. Untuk barang lainnya, buat return lagi di menu Return`
-    );
+/**
+ * Transaksi SO dibatalkan di Riwayat hanya untuk pembayaran ganda, atau yang SO-nya sudah batal. Uang SO yang masih
+ * berlaku dikembalikan lewat Return, supaya barang, persetujuan customer, dan uangnya tercatat di satu tempat.
+ */
+export const assertRefundableOutsideReturn = async (sales_order_id: string, t: Transaction): Promise<void> => {
+  const order = await lockSalesOrder(sales_order_id, t);
+  if (order?.status === 'cancelled' || (await countOrderPayments(sales_order_id, t)) > 1) return;
+  throw new ConflictError(`Uang ${order?.so_no ?? 'Sales Order'} dikembalikan lewat menu Return, dengan persetujuan customer`);
+};
+
+/** Setiap barang SO sudah diterima customer atau uangnya sudah kembali */
+export const isOrderComplete = (items: Pick<SalesOrderItem, 'id' | 'quantity'>[], received: Map<string, number>, refunded: Map<string, number>): boolean =>
+  items.every(({ id, quantity }) => (received.get(id) ?? 0) + (refunded.get(id) ?? 0) >= quantity);
+
+type FinishedReturn = { id: string; reason: string; at: Date; finished_by: string };
+
+/**
+ * Sesudah uang barang yang tidak bisa dikirim kembali: SO batal beserta transaksinya kalau semua barangnya begitu, atau
+ * selesai kalau sisanya sudah diterima. Selain itu sisanya tetap jalan. SO-nya sudah dikunci pemanggil.
+ */
+export const settleUnfulfilled = async ({ order, status, deliveries }: LockedOrder, { id, reason, at, finished_by }: FinishedReturn, { user_id, email }: JwtPayload, t: Transaction): Promise<void> => {
+  const refunded = await sumUnfulfilled([order.id], t, { finished: true });
+  if (isOrderComplete(order.items, new Map(), refunded)) {
+    const payment = await findPaidOrderPayment(order.id, t);
+    if (payment) {
+      await updateTransaction(payment.id, { status: 'refunded', status_note: reason, refunded_at: at, refunded_by: user_id, return_order_id: id, updated_by: email }, t);
+      if (!payment.is_test) await notifyRefund(Object.assign(payment, { refunder: { full_name: finished_by } }), reason, t);
+    }
+    await updateSalesOrder(order.id, { status: 'cancelled', cancelled_at: at, reject_reason: reason, updated_by: email }, t);
+    return;
   }
-  await updateSalesOrder(sales_order_id, { status: 'cancelled', cancelled_at: new Date(), reject_reason: reason, updated_by }, t);
+  const received = sumQuantities(deliveries, (row) => row.status === 'received');
+  if (status === 'paid' && isOrderComplete(order.items, received, refunded)) await updateSalesOrder(order.id, { status: 'sent', sent_at: at, updated_by: email }, t);
 };

@@ -71,6 +71,7 @@ export interface TransactionAttributes {
   invoice_error?: string | null;  // alasan invoice otomatisnya gagal
   delivered_at?: Date | null;     // pesanan menu QR sudah sampai ke pelanggan; kosong = masih di Order Customer
   sales_order_id?: string | null; // pembayaran Sales Order: tidak memotong stok, dipantau di menu Sales Order
+  return_order_id?: string | null; // return yang membatalkannya: penjualannya dikurangi di tanggal uang kembali, bukan dihapus dari tanggal lunas
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -78,7 +79,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id' | 'return_order_id'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -112,6 +113,7 @@ class SalesTransaction
   declare invoice_error: string | null;
   declare delivered_at: Date | null;
   declare sales_order_id: string | null;
+  declare return_order_id: string | null;
   declare created_at: Date;
   declare items: TransactionItem[];
   declare created_by: string;
@@ -159,6 +161,7 @@ SalesTransaction.init(
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
     delivered_at: { type: DataTypes.DATE, allowNull: true },
     sales_order_id: { type: DataTypes.UUID, allowNull: true },
+    return_order_id: { type: DataTypes.UUID, allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },
