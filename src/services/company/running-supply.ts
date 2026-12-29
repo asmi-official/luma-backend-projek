@@ -1,6 +1,6 @@
 import { QueryTypes, type Transaction } from 'sequelize';
 import sequelize from '../../databases';
-import { ConflictError } from '../../utils/app-error';
+import { invalid } from '../../utils/app-error';
 import { hasSupplyMenu } from './business-type';
 
 /** Nomor dokumen Supply Chain yang belum selesai di satu cabang */
@@ -22,5 +22,5 @@ export const assertTypeChangeable = async (company: { id: string; business_type_
   if (business_type_id === company.business_type_id) return;
   if (!(await hasSupplyMenu(company, t)) || (await hasSupplyMenu({ business_type_id }, t))) return;
   const number = await findRunningDocument(company.id, t);
-  if (number) throw new ConflictError(`Jenis usaha belum bisa diganti karena ${number} masih berjalan. Selesaikan atau batalkan dulu`);
+  if (number) throw invalid('business_type_id', `Jenis usaha belum bisa diganti karena ${number} masih berjalan. Selesaikan atau batalkan dulu`);
 };

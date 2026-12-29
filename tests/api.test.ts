@@ -1537,7 +1537,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // jenis usaha tidak bisa menghilangkan menunya selama masih ada yang berjalan
     const jenis = (await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]);
     const ganti = (nama: string) => owner('PUT', `/cabangs/${pusat}`, { business_type_id: new Map<string, string>(jenis).get(nama) });
-    assert.match((await ganti('Layanan & Penjualan')).body.message, /SO\/.* masih berjalan/);
+    const [salahJenis] = (await ganti('Layanan & Penjualan')).body.errors;
+    assert.equal(salahJenis.field, 'business_type_id');
+    assert.match(salahJenis.message, /SO\/.* masih berjalan/);
     assert.equal((await ganti('Supply Chain')).status, 200);
     // produk di SO berjalan hanya bisa dinonaktifkan
     assert.match((await owner('DELETE', `/products/${rose}`)).body.message, /belum selesai/);
