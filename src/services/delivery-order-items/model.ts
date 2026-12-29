@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type SalesOrderItem from '../sales-order-items/model';
 
 /** Nama dan satuan produknya dibaca dari sales_order_items, yang tidak berubah sejak dipesan */
 export interface DeliveryOrderItemAttributes {
@@ -18,6 +19,12 @@ class DeliveryOrderItem extends Model<DeliveryOrderItemAttributes, DeliveryOrder
   declare sales_order_item_id: string;
   declare quantity: number;
   declare owner_id: string;
+  declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit' | 'price'>;
+
+  static associate(models: Record<string, any>): void {
+    // foreign key-nya dibuat lewat migration
+    DeliveryOrderItem.belongsTo(models['SalesOrderItem'], { foreignKey: 'sales_order_item_id', as: 'sales_order_item', constraints: false });
+  }
 }
 
 DeliveryOrderItem.init(

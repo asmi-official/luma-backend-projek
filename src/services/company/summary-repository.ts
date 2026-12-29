@@ -1,5 +1,6 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { returnRefunds } from '../return-orders/refund-sql';
 import { wibDayStart } from '../../utils/time';
 
 /** Tanggal WIB (YYYY-MM-DD), keduanya ikut dihitung */
@@ -13,7 +14,7 @@ export interface BranchTotals {
   expense_count: number;
 }
 
-/** Penjualan Lunas (menurut waktu lunasnya) dan pengeluaran Selesai, satu baris untuk tiap cabang yang diminta */
+/** Penjualan Lunas (menurut waktu lunasnya) dikurangi uang return, dan pengeluaran Selesai, satu baris untuk tiap cabang yang diminta */
 export const findBranchTotals = async (
   company_ids: string[],
   { from, to }: DateRange,
@@ -31,6 +32,9 @@ export const findBranchTotals = async (
          AND COALESCE(paid_at, created_at) >= :start
          AND COALESCE(paid_at, created_at) < CAST(:last AS timestamptz) + INTERVAL '1 day'
        GROUP BY company_id
+     ), refunds AS (
+       SELECT company_id, SUM(refund_amount) AS total
+       FROM (${returnRefunds('IN (:company_ids)', ':start', "CAST(:last AS timestamptz) + INTERVAL '1 day'")}) r GROUP BY company_id
      ), expenses AS (
        SELECT company_id, SUM(total_amount) AS total, COUNT(*) AS count FROM purchases
        WHERE company_id IN (:company_ids) AND status = 'Selesai' AND deleted_at IS NULL
@@ -38,10 +42,11 @@ export const findBranchTotals = async (
        GROUP BY company_id
      )
      SELECT c.id AS company_id,
-       COALESCE(s.total, 0) AS sales_total, COALESCE(s.count, 0) AS transaction_count,
+       COALESCE(s.total, 0) - COALESCE(r.total, 0) AS sales_total, COALESCE(s.count, 0) AS transaction_count,
        COALESCE(e.total, 0) AS expense_total, COALESCE(e.count, 0) AS expense_count
      FROM companies c
        LEFT JOIN sales s ON s.company_id = c.id
+       LEFT JOIN refunds r ON r.company_id = c.id
        LEFT JOIN expenses e ON e.company_id = c.id
      WHERE c.id IN (:company_ids)`,
     {

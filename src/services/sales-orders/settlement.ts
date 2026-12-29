@@ -1,7 +1,8 @@
 import type { Transaction } from 'sequelize';
-import { InternalServerError } from '../../utils/app-error';
+import { ConflictError, InternalServerError } from '../../utils/app-error';
 import { notifyDoublePayment, notifySalesOrderPaid } from '../notifications/events';
 import { findProductsByIds } from '../products/repository';
+import { findBlockingReturn } from '../return-orders/repository';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesTransaction from '../transactions/model';
 import { countOrderPayments } from '../transactions/repository';
@@ -68,5 +69,13 @@ export const settleSalesOrder = async (payment: OrderPayment, paid_at: Date, upd
 export const cancelRefundedOrder = async (sales_order_id: string, reason: string, updated_by: string, t: Transaction): Promise<void> => {
   await lockSalesOrder(sales_order_id, t);
   if ((await countOrderPayments(sales_order_id, t)) > 0) return;
+  const blocking = await findBlockingReturn(sales_order_id, t);
+  if (blocking) {
+    throw new ConflictError(
+      blocking.status === 'open'
+        ? `${blocking.return_no} belum selesai. Selesaikan atau batalkan dulu di menu Return`
+        : `Uang Sales Order ini sudah pernah dikembalikan lewat ${blocking.return_no}. Untuk barang lainnya, buat return lagi di menu Return`
+    );
+  }
   await updateSalesOrder(sales_order_id, { status: 'cancelled', cancelled_at: new Date(), reject_reason: reason, updated_by }, t);
 };

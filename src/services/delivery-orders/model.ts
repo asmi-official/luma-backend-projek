@@ -1,6 +1,8 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 import type DeliveryOrderItem from '../delivery-order-items/model';
+import type ReturnOrder from '../return-orders/model';
+import type SalesOrder from '../sales-orders/model';
 
 // shipping  → surat jalan dibuat, barang dibawa ke customer
 // checking  → customer sudah mengunggah foto surat jalannya, menunggu dicocokkan penjual
@@ -13,6 +15,8 @@ export interface DeliveryOrderAttributes {
   do_no: string;
   status: DeliveryOrderStatus;
   sales_order_id: string;
+  /** Terisi = barang pengganti untuk return itu, di luar jumlah yang dipesan di SO */
+  return_order_id: string | null;
   recipient_name: string;
   /** Yang membawa barangnya: tim sendiri, atau driver jasa angkut */
   sender_name: string | null;
@@ -42,7 +46,7 @@ export interface DeliveryOrderAttributes {
 
 export type DeliveryOrderCreationAttributes = Optional<
   DeliveryOrderAttributes,
-  'status' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'received_at' | 'cancelled_at'
+  'status' | 'return_order_id' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'received_at' | 'cancelled_at'
 >;
 
 class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreationAttributes> implements DeliveryOrderAttributes {
@@ -50,6 +54,7 @@ class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreation
   declare do_no: string;
   declare status: DeliveryOrderStatus;
   declare sales_order_id: string;
+  declare return_order_id: string | null;
   declare recipient_name: string;
   declare sender_name: string | null;
   declare address: string;
@@ -75,10 +80,14 @@ class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreation
   declare created_at: Date;
   declare updated_at: Date;
   declare items: DeliveryOrderItem[];
+  declare sales_order: SalesOrder;
+  declare return_order: Pick<ReturnOrder, 'id' | 'return_no'> | null;
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
     DeliveryOrder.hasMany(models['DeliveryOrderItem'], { foreignKey: 'delivery_order_id', as: 'items', constraints: false });
+    DeliveryOrder.belongsTo(models['SalesOrder'], { foreignKey: 'sales_order_id', as: 'sales_order', constraints: false });
+    DeliveryOrder.belongsTo(models['ReturnOrder'], { foreignKey: 'return_order_id', as: 'return_order', constraints: false });
   }
 }
 
@@ -88,6 +97,7 @@ DeliveryOrder.init(
     do_no: { type: DataTypes.STRING(100), allowNull: false },
     status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'shipping' },
     sales_order_id: { type: DataTypes.UUID, allowNull: false },
+    return_order_id: { type: DataTypes.UUID, allowNull: true },
     recipient_name: { type: DataTypes.STRING(100), allowNull: false },
     sender_name: { type: DataTypes.STRING(100), allowNull: true },
     address: { type: DataTypes.STRING(500), allowNull: false },

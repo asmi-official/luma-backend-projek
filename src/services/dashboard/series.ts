@@ -47,7 +47,10 @@ export const seriesPoints = (rows: TimeRow[], period: DashboardPeriod): SeriesPo
 };
 
 /** Tiga jam berurutan yang paling sepi, dibanding jam tersibuk; null bila jam jualannya terlalu pendek */
-export const findQuietHours = (hours: ReturnType<typeof hourPoints>) => {
+export const findQuietHours = (allHours: ReturnType<typeof hourPoints>) => {
+  // jam yang hanya berisi uang return bukan jam jualan
+  const selling = allHours.filter(({ count }) => count > 0).map(({ hour }) => hour);
+  const hours = allHours.filter(({ hour }) => hour >= selling[0]! && hour <= selling[selling.length - 1]!);
   if (hours.length < QUIET_HOURS * 2) return null;
   const peak = hours.reduce((best, point) => (point.count > best.count ? point : best));
   // jam buka dan tutup memang sepi, jadi yang dinilai hanya jam di antaranya

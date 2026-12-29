@@ -33,6 +33,7 @@ const drawParties = (doc: PdfDoc, order: NoteOrder, delivery: DeliveryOrder, top
   let right = write(doc, 'Untuk pesanan', y, { ...RIGHT, size: 8.5, color: MUTED });
   right = write(doc, order.so_no, right + 1, { ...RIGHT, bold: true });
   if (order.customer_po_no) right = write(doc, `Nomor PO: ${order.customer_po_no}`, right, { ...RIGHT });
+  if (delivery.return_order) right = write(doc, `Barang pengganti untuk return ${delivery.return_order.return_no}`, right, { ...RIGHT });
   if (delivery.courier) {
     const driver = [delivery.sender_name, delivery.driver_phone, delivery.vehicle_no].filter(Boolean).join(', ');
     right = write(doc, `Lewat ${delivery.courier}`, right + 6, { ...RIGHT });

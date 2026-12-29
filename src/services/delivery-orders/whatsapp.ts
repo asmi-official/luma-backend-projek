@@ -14,11 +14,12 @@ const noteUrl = (id: string): string => {
   return `${frontendUrl}/surat-jalan/${id}`;
 };
 
-const buildCaption = ({ id, do_no, courier, recipient_name, receipt_reject_reason }: DeliveryOrder, seller: string): string => {
+const buildCaption = ({ id, do_no, courier, recipient_name, receipt_reject_reason, return_order_id }: DeliveryOrder, seller: string): string => {
   if (receipt_reject_reason) {
     return `Halo ${recipient_name}, foto surat jalan *${do_no}* dari *${seller}* belum sesuai: ${receipt_reject_reason}\n\nUnggah foto baru di sini: ${noteUrl(id)}`;
   }
-  return `Halo ${recipient_name}, pesanan Anda dari *${seller}* dikirim lewat ${courier} dengan surat jalan *${do_no}*.\n\nSetelah barangnya sampai, cek jumlahnya, tanda tangani surat jalannya, lalu unggah fotonya di sini: ${noteUrl(id)}`;
+  const goods = return_order_id ? 'barang pengganti' : 'pesanan';
+  return `Halo ${recipient_name}, ${goods} Anda dari *${seller}* dikirim lewat ${courier} dengan surat jalan *${do_no}*.\n\nSetelah barangnya sampai, cek jumlahnya, tanda tangani surat jalannya, lalu unggah fotonya di sini: ${noteUrl(id)}`;
 };
 
 const send = async (id: string): Promise<void> => {
