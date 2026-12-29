@@ -3,9 +3,10 @@ import sequelize from '../../databases';
 import type DeliveryOrderItem from '../delivery-order-items/model';
 
 // shipping  → surat jalan dibuat, barang dibawa ke customer
+// checking  → customer sudah mengunggah foto surat jalannya, menunggu dicocokkan penjual
 // received  → foto surat jalan yang ditandatangani sudah diunggah
 // cancelled → tidak jadi dikirim, jumlahnya kembali menjadi sisa SO
-export type DeliveryOrderStatus = 'shipping' | 'received' | 'cancelled';
+export type DeliveryOrderStatus = 'shipping' | 'checking' | 'received' | 'cancelled';
 
 export interface DeliveryOrderAttributes {
   id: string;
@@ -13,9 +14,24 @@ export interface DeliveryOrderAttributes {
   status: DeliveryOrderStatus;
   sales_order_id: string;
   recipient_name: string;
+  /** Yang membawa barangnya: tim sendiri, atau driver jasa angkut */
   sender_name: string | null;
   address: string;
+  /** null = dikirim tim sendiri */
+  courier: string | null;
+  driver_phone: string | null;
+  vehicle_no: string | null;
+  shipping_paid_by: 'company' | 'customer' | null;
+  shipping_cost: string | null; // DECIMAL → string, hanya yang ditanggung penjual
   receipt_url: string | null;
+  receipt_uploaded_at: Date | null; // oleh customer
+  receipt_reject_reason: string | null;
+  original_returned_at: Date | null;
+  // nama saat itu, supaya dokumennya tetap terbaca walau akunnya berubah atau dihapus
+  issued_by: string | null;
+  received_by: string | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
   received_at: Date | null;
   cancelled_at: Date | null;
   company_id: string;
@@ -24,7 +40,10 @@ export interface DeliveryOrderAttributes {
   updated_by: string;
 }
 
-export type DeliveryOrderCreationAttributes = Optional<DeliveryOrderAttributes, 'status' | 'receipt_url' | 'received_at' | 'cancelled_at'>;
+export type DeliveryOrderCreationAttributes = Optional<
+  DeliveryOrderAttributes,
+  'status' | 'receipt_url' | 'receipt_uploaded_at' | 'receipt_reject_reason' | 'original_returned_at' | 'received_by' | 'cancelled_by' | 'cancel_reason' | 'received_at' | 'cancelled_at'
+>;
 
 class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreationAttributes> implements DeliveryOrderAttributes {
   declare id: string;
@@ -34,7 +53,19 @@ class DeliveryOrder extends Model<DeliveryOrderAttributes, DeliveryOrderCreation
   declare recipient_name: string;
   declare sender_name: string | null;
   declare address: string;
+  declare courier: string | null;
+  declare driver_phone: string | null;
+  declare vehicle_no: string | null;
+  declare shipping_paid_by: 'company' | 'customer' | null;
+  declare shipping_cost: string | null;
   declare receipt_url: string | null;
+  declare receipt_uploaded_at: Date | null;
+  declare receipt_reject_reason: string | null;
+  declare original_returned_at: Date | null;
+  declare issued_by: string | null;
+  declare received_by: string | null;
+  declare cancelled_by: string | null;
+  declare cancel_reason: string | null;
   declare received_at: Date | null;
   declare cancelled_at: Date | null;
   declare company_id: string;
@@ -60,7 +91,19 @@ DeliveryOrder.init(
     recipient_name: { type: DataTypes.STRING(100), allowNull: false },
     sender_name: { type: DataTypes.STRING(100), allowNull: true },
     address: { type: DataTypes.STRING(500), allowNull: false },
+    courier: { type: DataTypes.STRING(50), allowNull: true },
+    driver_phone: { type: DataTypes.STRING(20), allowNull: true },
+    vehicle_no: { type: DataTypes.STRING(20), allowNull: true },
+    shipping_paid_by: { type: DataTypes.STRING(10), allowNull: true },
+    shipping_cost: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
     receipt_url: { type: DataTypes.TEXT, allowNull: true },
+    receipt_uploaded_at: { type: DataTypes.DATE, allowNull: true },
+    receipt_reject_reason: { type: DataTypes.STRING(200), allowNull: true },
+    original_returned_at: { type: DataTypes.DATE, allowNull: true },
+    issued_by: { type: DataTypes.STRING, allowNull: true },
+    received_by: { type: DataTypes.STRING, allowNull: true },
+    cancelled_by: { type: DataTypes.STRING, allowNull: true },
+    cancel_reason: { type: DataTypes.STRING(200), allowNull: true },
     received_at: { type: DataTypes.DATE, allowNull: true },
     cancelled_at: { type: DataTypes.DATE, allowNull: true },
     company_id: { type: DataTypes.UUID, allowNull: false },

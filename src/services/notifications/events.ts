@@ -173,3 +173,8 @@ export const notifyPublications = async (publications: Publication[], channel: s
     logger.error(`[notifications] kabar tayang gagal disimpan: ${err instanceof Error ? err.message : String(err)}`);
   }
 };
+
+export const notifyDeliveryReceipt = async (order: OrderEvent, do_no: string, t: Transaction): Promise<void> => {
+  const message = `${order.buyer_name} mengunggah foto surat jalan ${do_no}. Cek nomor DO, jumlah, dan tanda tangannya.`;
+  await notifyOrder(order, { type: 'DELIVERY_RECEIPT', title: 'Cek foto surat jalan', message }, t);
+};

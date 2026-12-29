@@ -19,7 +19,7 @@ const includeRelations = [
   {
     model: DeliveryOrder,
     as: 'deliveries',
-    attributes: ['id', 'do_no', 'status', 'recipient_name', 'sender_name', 'address', 'receipt_url', 'received_at', 'cancelled_at', 'created_at'],
+    attributes: ['id', 'do_no', 'status', 'recipient_name', 'sender_name', 'address', 'courier', 'driver_phone', 'vehicle_no', 'shipping_paid_by', 'shipping_cost', 'receipt_url', 'receipt_uploaded_at', 'receipt_reject_reason', 'original_returned_at', 'issued_by', 'received_by', 'cancelled_by', 'cancel_reason', 'received_at', 'cancelled_at', 'created_at'],
     include: [{ model: DeliveryOrderItem, as: 'items', attributes: ['sales_order_item_id', 'quantity'] }],
     separate: true,
     order: [['created_at', 'DESC']] as OrderItem[],

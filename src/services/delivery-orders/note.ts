@@ -33,6 +33,11 @@ const drawParties = (doc: PdfDoc, order: NoteOrder, delivery: DeliveryOrder, top
   let right = write(doc, 'Untuk pesanan', y, { ...RIGHT, size: 8.5, color: MUTED });
   right = write(doc, order.so_no, right + 1, { ...RIGHT, bold: true });
   if (order.customer_po_no) right = write(doc, `Nomor PO: ${order.customer_po_no}`, right, { ...RIGHT });
+  if (delivery.courier) {
+    const driver = [delivery.sender_name, delivery.driver_phone, delivery.vehicle_no].filter(Boolean).join(', ');
+    right = write(doc, `Lewat ${delivery.courier}`, right + 6, { ...RIGHT });
+    if (driver) right = write(doc, driver, right, { ...RIGHT });
+  }
   return Math.max(left, right) + 20;
 };
 
@@ -76,7 +81,7 @@ const drawSignature = (doc: PdfDoc, title: string, name: string | null, x: numbe
 };
 
 /** Catatan dan tanda tangan selalu di halaman yang sama, karena halaman itu yang difoto */
-const drawReceipt = (doc: PdfDoc, { sender_name, recipient_name }: DeliveryOrder, top: number) => {
+const drawReceipt = (doc: PdfDoc, { sender_name, recipient_name, issued_by }: DeliveryOrder, top: number) => {
   let y = top + 8;
   if (y + SIGNATURE_BLOCK > BOTTOM) {
     doc.addPage();
@@ -87,7 +92,10 @@ const drawReceipt = (doc: PdfDoc, { sender_name, recipient_name }: DeliveryOrder
   y += 78;
   drawSignature(doc, 'Pengirim', sender_name, MARGIN + 30, y);
   drawSignature(doc, 'Penerima', recipient_name, WIDTH - MARGIN - 200, y);
+  if (issued_by) write(doc, `Diterbitkan oleh ${issued_by}. Perubahan hanya lewat surat jalan baru.`, HEIGHT - MARGIN - 13, { size: 8, color: MUTED, align: 'center' });
 };
+
+export const noteFileName = ({ do_no }: DeliveryOrder): string => `Surat-Jalan-${do_no.replace(/\//g, '-')}.pdf`;
 
 /** Surat jalan satu DO, A4 */
 export const renderDeliveryNote = async (order: NoteOrder, delivery: DeliveryOrder, seller: Seller): Promise<Buffer> => {

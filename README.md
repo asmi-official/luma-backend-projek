@@ -640,10 +640,14 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | POST | `/:id/transfer/reject` | Bearer | Bukti tidak sesuai `{ reason }`: customer dikabari dan bisa mengirim bukti baru |
 | POST | `/:id/cancel` | Bearer | Batalkan yang belum dibayar `{ reason }`. Pembayaran Midtrans yang terbuka ditutup dulu |
 | POST | `/:id/invoice` | Bearer | Kirim ulang invoice PDF ke WhatsApp customer |
-| POST | `/:id/deliveries` | Bearer | Buat Delivery Order `{ items: [{ item_id, quantity }], recipient_name, sender_name, address }`. Hanya SO `paid`; `item_id` = id di `items` SO; 409 kalau melebihi sisa yang belum dikirim |
+| POST | `/:id/deliveries` | Bearer | Buat Delivery Order `{ items: [{ item_id, quantity }], recipient_name, sender_name, address, courier, driver_phone, vehicle_no, shipping_paid_by, shipping_cost }`. `courier` (mis. Grab) diisi kalau lewat jasa angkut: `sender_name` = nama driver, dan surat jalan beserta link unggah foto dikirim ke WhatsApp customer. `shipping_paid_by` `company`/`customer`. Kalau `courier` diisi, semua data driver dan `shipping_paid_by` wajib, `shipping_cost` wajib untuk `company`, dan semuanya terkunci; ada perubahan berarti batalkan dan buat baru. Hanya SO `paid`; `item_id` = id di `items` SO; 409 kalau melebihi sisa yang belum dikirim |
 | GET | `/:id/deliveries/:deliveryId/note` | Bearer | Surat jalan PDF, tanpa harga |
 | POST | `/:id/deliveries/:deliveryId/receipt` | Bearer | Foto surat jalan yang sudah ditandatangani (multipart, field `photo`; JPG/PNG/WEBP/PDF, maks 10MB). DO menjadi `received` |
-| POST | `/:id/deliveries/:deliveryId/cancel` | Bearer | Batalkan DO yang masih `shipping`; jumlahnya kembali menjadi sisa SO |
+| POST | `/:id/deliveries/:deliveryId/note/send` | Bearer | Kirim ulang surat jalan dan link-nya ke WhatsApp customer (hanya jasa angkut) |
+| POST | `/:id/deliveries/:deliveryId/receipt/accept` | Bearer | Foto dari customer sesuai: DO `checking` menjadi `received` |
+| POST | `/:id/deliveries/:deliveryId/receipt/reject` | Bearer | Foto tidak sesuai `{ reason }`: kembali ke `shipping`, customer dikabari lewat WhatsApp |
+| POST | `/:id/deliveries/:deliveryId/original` | Bearer | Tandai kertas surat jalan asli sudah/belum kembali `{ returned }`. Tidak menahan DO |
+| POST | `/:id/deliveries/:deliveryId/cancel` | Bearer | Batalkan DO yang masih `shipping` `{ reason }` (wajib). DO yang terbit tidak bisa diubah atau dihapus; yang batal tetap tersimpan beserta `cancelled_by` dan `cancel_reason`, dan jumlahnya kembali menjadi sisa SO |
 
 - Alurnya `waiting` → `confirmed` → `paid` → `sent`; berhenti di `rejected` atau `cancelled`
 - SO menjadi `sent` otomatis setelah semua barangnya ada di DO `received`. Satu SO boleh beberapa DO (kirim bertahap); `deliveries` ikut di detail dan daftar SO
@@ -652,6 +656,17 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Stok produk tidak dipotong, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`
 - Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
+
+### Surat Jalan untuk Customer — `/api/delivery-notes`
+
+Tanpa login, dibuka dari link di WhatsApp. Tidak memuat alamat, ongkir, atau foto.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Isi surat jalan, driver, dan status DO |
+| POST | `/:id/receipt` | Customer mengunggah foto surat jalan bertanda tangan (multipart, field `photo`, maks 10MB). Hanya DO jasa angkut yang `shipping`; DO menjadi `checking` |
+
+Ongkir yang ditanggung penjual (`shipping_paid_by` = `company`) dicatat ke Pengeluaran satu kali, saat DO menjadi `received`.
 
 ### Tagihan Sales Order — `/api/sales-invoices`
 | Method | URL | Auth | Keterangan |
