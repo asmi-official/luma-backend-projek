@@ -1,7 +1,7 @@
-// Uang kembali lewat return mengurangi penjualan di tanggal uangnya dikembalikan, bukan di tanggal penjualannya, supaya
+// Uang kembali ke customer lewat return mengurangi penjualan di tanggal uangnya dikembalikan, bukan di tanggal penjualannya, supaya
 // laporan yang sudah lewat tidak berubah. Jumlah terjual tidak ikut berkurang. Dipakai semua query laporan penjualan.
 const refunded = (company: string, start: string, end: string) => `
-  r.company_id ${company} AND r.status = 'done' AND r.resolution = 'refund' AND NOT r.is_test
+  r.type = 'sales' AND r.company_id ${company} AND r.status = 'done' AND r.resolution = 'refund' AND NOT r.is_test
     AND r.finished_at >= ${start} AND r.finished_at < ${end}`;
 
 /** Satu baris per return: company_id, refund_amount, finished_at. `company` = kondisi cabangnya, mis. "= :company_id" */

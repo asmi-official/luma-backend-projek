@@ -1,4 +1,5 @@
-import { Transaction, WhereOptions, OrderItem, literal } from 'sequelize';
+import { Transaction, WhereOptions, OrderItem, QueryTypes, literal } from 'sequelize';
+import sequelize from '../../databases';
 import Inventory, { InventoryCreationAttributes } from './model';
 import InventoryItem, { InventoryItemCreationAttributes } from '../inventory-items/model';
 import Product from '../products/model';
@@ -129,4 +130,66 @@ export const updateInventory = async (
 export const deleteInventory = async (id: string, deleted_by: string, t: Transaction) => {
   await Inventory.update({ deleted_by }, { where: { id }, transaction: t });
   return Inventory.destroy({ where: { id }, transaction: t });
+};
+
+/** Beberapa stok masuk sekaligus, beserta produk yang memakainya */
+export const bulkCreateBatches = async (rows: InventoryCreationAttributes[], items: InventoryItemCreationAttributes[], t: Transaction) => {
+  await Inventory.bulkCreate(rows, { transaction: t });
+  await InventoryItem.bulkCreate(items, { transaction: t });
+};
+
+/** Yang terbaru dulu, dan dikunci supaya sisanya tidak berubah sebelum disesuaikan. Yang sudah dihapus tidak ikut */
+export const lockBatches = async (ids: string[], t: Transaction) =>
+  Inventory.findAll({ where: { id: ids }, order: [['created_at', 'DESC'], ['id', 'DESC']], transaction: t, lock: t.LOCK.UPDATE });
+
+/** Jumlah masuk dan sisanya sama-sama berubah; kalau hanya sisanya, selisihnya terbaca sebagai terpakai */
+export const adjustBatches = async (changes: Map<string, number>, updated_by: string, t: Transaction): Promise<void> => {
+  await sequelize.query(
+    `UPDATE inventories i SET stock = i.stock + c.quantity, remaining_stock = i.remaining_stock + c.quantity, updated_by = :updated_by, updated_at = now()
+     FROM unnest(ARRAY[:ids]::uuid[], ARRAY[:quantities]::numeric[]) AS c (id, quantity) WHERE i.id = c.id`,
+    { replacements: { ids: [...changes.keys()], quantities: [...changes.values()], updated_by }, type: QueryTypes.UPDATE, transaction: t }
+  );
+};
+
+export type KnownMaterial = { name: string; unit_id: string; unit: string; products: { product_id: string; quantity: number; unit_id: string }[]; last_price: number | null };
+
+/**
+ * Bahan yang pernah masuk Inventory atau pernah dipesan lewat PO di satu cabang. Nama yang sama (tanpa membedakan huruf
+ * besar) adalah bahan yang sama; satuan dan takarannya dari yang terakhir. `names` membatasi ke nama tertentu.
+ */
+export const findKnownMaterials = async (
+  company_id: string,
+  { names, search, limit }: { names?: string[]; search?: string; limit: number },
+  t: Transaction
+): Promise<KnownMaterial[]> => {
+  const rows = await sequelize.query<Omit<KnownMaterial, 'last_price'> & { last_price: string | null }>(
+    `WITH known AS (
+       SELECT name, unit_id, created_at, id AS inventory_id, NULL::jsonb AS products
+       FROM inventories WHERE company_id = :company_id AND deleted_at IS NULL
+       UNION ALL
+       SELECT i.name, i.unit_id, o.created_at, NULL, i.products
+       FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id
+       WHERE o.company_id = :company_id AND o.status <> 'cancelled'
+     ), latest AS (
+       SELECT DISTINCT ON (lower(name)) * FROM known
+       WHERE ${names ? 'lower(name) IN (:names)' : 'name ILIKE :pattern'}
+       ORDER BY lower(name), created_at DESC
+     )
+     SELECT l.name, l.unit_id, u.value_param AS unit,
+       COALESCE(l.products, (
+         SELECT jsonb_agg(jsonb_build_object('product_id', ii.product_id, 'quantity', ii.quantity, 'unit_id', ii.unit_id))
+         FROM inventory_items ii WHERE ii.inventory_id = l.inventory_id AND ii.deleted_at IS NULL
+       ), '[]') AS products,
+       (SELECT i.price FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id
+        WHERE o.company_id = :company_id AND o.status <> 'cancelled' AND lower(i.name) = lower(l.name)
+        ORDER BY o.created_at DESC LIMIT 1) AS last_price
+     FROM latest l JOIN flex_params u ON u.id = l.unit_id
+     ORDER BY lower(l.name) LIMIT :limit`,
+    {
+      replacements: { company_id, names: names ?? [], pattern: `%${(search ?? '').replace(/[\\%_]/g, '\\$&')}%`, limit },
+      type: QueryTypes.SELECT,
+      transaction: t,
+    }
+  );
+  return rows.map((row) => ({ ...row, last_price: row.last_price === null ? null : Number(row.last_price) }));
 };

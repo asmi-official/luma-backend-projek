@@ -1,26 +1,31 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 import type DeliveryOrder from '../delivery-orders/model';
+import type PurchaseReceipt from '../purchase-receipts/model';
 import type ReturnOrderItem from '../return-order-items/model';
 
-// open      → sudah disepakati, barang pengganti atau uangnya belum sampai ke customer
-// done      → DO penggantinya diterima, atau bukti transfernya disimpan
+// open      → sudah disepakati, barang pengganti atau uangnya belum sampai
+// done      → barang penggantinya diterima, atau bukti transfernya disimpan
 // cancelled → tidak jadi; jumlahnya bisa di-return lagi
 export const RETURN_STATUSES = ['open', 'done', 'cancelled'] as const;
 export type ReturnOrderStatus = (typeof RETURN_STATUSES)[number];
+/** sales = dari customer (DO), purchase = ke supplier (PO) */
+export type ReturnType = 'sales' | 'purchase';
 export type ReturnResolution = 'replacement' | 'refund';
 
 export interface ReturnOrderAttributes {
   id: string;
   return_no: string;
-  type: 'sales';
+  type: ReturnType;
   status: ReturnOrderStatus;
   resolution: ReturnResolution;
-  sales_order_id: string;
-  delivery_order_id: string;
+  // sales memakai keduanya, purchase memakai purchase_order_id
+  sales_order_id: string | null;
+  delivery_order_id: string | null;
+  purchase_order_id: string | null;
   reason: string;
   photo_url: string;
-  /** Nama yang menyetujui di pihak customer */
+  /** Nama yang menyetujui di pihak customer atau supplier */
   approved_by: string;
   refund_amount: string | number | null;
   refund_proof_url: string | null;
@@ -41,17 +46,18 @@ export interface ReturnOrderAttributes {
 
 export type ReturnOrderCreationAttributes = Optional<
   ReturnOrderAttributes,
-  'type' | 'status' | 'refund_amount' | 'refund_proof_url' | 'is_test' | 'finished_at' | 'finished_by' | 'cancelled_at' | 'cancelled_by' | 'cancel_reason'
+  'type' | 'status' | 'sales_order_id' | 'delivery_order_id' | 'purchase_order_id' | 'refund_amount' | 'refund_proof_url' | 'is_test' | 'finished_at' | 'finished_by' | 'cancelled_at' | 'cancelled_by' | 'cancel_reason'
 >;
 
 class ReturnOrder extends Model<ReturnOrderAttributes, ReturnOrderCreationAttributes> implements ReturnOrderAttributes {
   declare id: string;
   declare return_no: string;
-  declare type: 'sales';
+  declare type: ReturnType;
   declare status: ReturnOrderStatus;
   declare resolution: ReturnResolution;
-  declare sales_order_id: string;
-  declare delivery_order_id: string;
+  declare sales_order_id: string | null;
+  declare delivery_order_id: string | null;
+  declare purchase_order_id: string | null;
   declare reason: string;
   declare photo_url: string;
   declare approved_by: string;
@@ -73,6 +79,8 @@ class ReturnOrder extends Model<ReturnOrderAttributes, ReturnOrderCreationAttrib
   declare items: ReturnOrderItem[];
   /** DO pengganti, termasuk yang dibatalkan; terbaru dulu */
   declare replacements: DeliveryOrder[];
+  /** Barang pengganti yang datang dari supplier, untuk tipe purchase */
+  declare receipts: PurchaseReceipt[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
@@ -80,6 +88,8 @@ class ReturnOrder extends Model<ReturnOrderAttributes, ReturnOrderCreationAttrib
     ReturnOrder.hasMany(models['DeliveryOrder'], { foreignKey: 'return_order_id', as: 'replacements', constraints: false });
     ReturnOrder.belongsTo(models['DeliveryOrder'], { foreignKey: 'delivery_order_id', as: 'delivery_order', constraints: false });
     ReturnOrder.belongsTo(models['SalesOrder'], { foreignKey: 'sales_order_id', as: 'sales_order', constraints: false });
+    ReturnOrder.belongsTo(models['PurchaseOrder'], { foreignKey: 'purchase_order_id', as: 'purchase_order', constraints: false });
+    ReturnOrder.hasMany(models['PurchaseReceipt'], { foreignKey: 'return_order_id', as: 'receipts', constraints: false });
     ReturnOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }
 }
@@ -91,8 +101,9 @@ ReturnOrder.init(
     type: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'sales' },
     status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'open' },
     resolution: { type: DataTypes.STRING(20), allowNull: false },
-    sales_order_id: { type: DataTypes.UUID, allowNull: false },
-    delivery_order_id: { type: DataTypes.UUID, allowNull: false },
+    sales_order_id: { type: DataTypes.UUID, allowNull: true },
+    delivery_order_id: { type: DataTypes.UUID, allowNull: true },
+    purchase_order_id: { type: DataTypes.UUID, allowNull: true },
     reason: { type: DataTypes.STRING(200), allowNull: false },
     photo_url: { type: DataTypes.TEXT, allowNull: false },
     approved_by: { type: DataTypes.STRING(100), allowNull: false },

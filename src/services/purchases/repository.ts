@@ -2,6 +2,7 @@ import { Transaction, WhereOptions, OrderItem, fn, col } from 'sequelize';
 import Purchase, { PurchaseCreationAttributes } from './model';
 import PurchaseItem from '../purchase-items/model';
 import Company from '../company/model';
+import PurchaseOrder from '../purchase-orders/model';
 
 // kolom yang ikut di response — secukupnya untuk ditampilkan di list & detail
 const includeRelations = [
@@ -26,6 +27,7 @@ const includeRelations = [
     attributes: ['id', 'company_name', 'company_code', 'company_cabang'],
     required: false,
   },
+  { model: PurchaseOrder, as: 'purchase_order', attributes: ['id', 'po_no'], required: false },
 ];
 
 export const createPurchase = async (

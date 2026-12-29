@@ -1,0 +1,119 @@
+import { invalid } from '../../utils/app-error';
+import { assertUuid } from '../../utils/quantity';
+import { wibDate } from '../../utils/time';
+import { readJson } from '../return-orders/validation';
+import { parseText, requireText } from '../sales-orders/validation';
+import { PURCHASE_ORDER_STATUSES, type PurchaseOrderStatus } from './model';
+import type { CreatePurchaseOrderInput, PurchaseOrderItemInput, ReceiveGoodsInput } from './types';
+
+const MAX_ITEMS = 100;
+const MAX_QUANTITY = 1e9;
+/** Batas kolom total, sama dengan purchases.total_amount */
+const MAX_AMOUNT = 1e12;
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+/** Dua desimal, sama dengan jumlah di Pengeluaran, supaya hitungannya cocok dengan yang tertulis di PDF */
+const parseAmount = (value: unknown, field: string): number => {
+  const amount = value === '' || value === null ? NaN : Number(value);
+  if (!Number.isFinite(amount) || amount < 0 || amount > MAX_QUANTITY) throw invalid(field, 'Jumlah harus lebih dari 0');
+  if (Math.abs(round2(amount) - amount) > 1e-9) throw invalid(field, 'Jumlah maksimal 2 angka di belakang koma');
+  return round2(amount);
+};
+
+const parsePrice = (value: unknown, field: string): number => {
+  const price = Number(value);
+  if (!Number.isInteger(price) || price < 1 || price >= MAX_AMOUNT) throw invalid(field, 'Harga wajib diisi dalam rupiah');
+  return price;
+};
+
+export const lineTotal = ({ quantity, price }: { quantity: number; price: number }): number => Math.round(quantity * price);
+
+export const sumLines = (lines: { quantity: number; price: number }[]): number => lines.reduce((total, line) => total + lineTotal(line), 0);
+
+const parseDate = (value: unknown, field: string, label: string): string => {
+  const date = typeof value === 'string' ? value.trim() : '';
+  if (!date) throw invalid(field, `${label} wajib diisi`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) !== date) throw invalid(field, `${label} tidak valid`);
+  return date;
+};
+
+const parseItem = (item: PurchaseOrderItemInput | undefined, i: number) => {
+  const quantity = parseAmount(item?.quantity, `items[${i}].quantity`);
+  if (quantity === 0) throw invalid(`items[${i}].quantity`, 'Jumlah harus lebih dari 0');
+  const price = parsePrice(item?.price, `items[${i}].price`);
+  if (lineTotal({ quantity, price }) < 1) throw invalid(`items[${i}].price`, 'Subtotal minimal Rp1');
+  return {
+    name: requireText(item?.name, `items[${i}].name`, 'Nama bahan', 255),
+    quantity,
+    price,
+    unit_id: item?.unit_id ? assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan') : null,
+    products: item?.products,
+  };
+};
+
+export type OrderLine = ReturnType<typeof parseItem>;
+
+export const parsePurchaseOrder = (input: CreatePurchaseOrderInput = {}) => {
+  const { items } = input;
+  if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Barang wajib diisi minimal 1');
+  if (items.length > MAX_ITEMS) throw invalid('items', `Maksimal ${MAX_ITEMS} barang per PO`);
+  const lines = items.map(parseItem);
+  const names = lines.map(({ name }) => name.toLowerCase());
+  names.forEach((name, i) => {
+    if (names.indexOf(name) !== i) throw invalid(`items[${i}].name`, 'Barang yang sama tidak boleh dua kali');
+  });
+  const total = sumLines(lines);
+  if (total >= MAX_AMOUNT) throw invalid('items', 'Total PO terlalu besar');
+
+  const needed_date = parseDate(input.needed_date, 'needed_date', 'Tanggal dibutuhkan');
+  if (needed_date < wibDate(new Date())) throw invalid('needed_date', 'Tanggal dibutuhkan tidak boleh sudah lewat');
+  return {
+    company_id: assertUuid(input.company_id, 'company_id', 'Cabang'),
+    supplier_id: assertUuid(input.supplier_id, 'supplier_id', 'Supplier'),
+    needed_date,
+    note: parseText(input.note, 'note', 'Catatan', 500),
+    lines,
+    total,
+  };
+};
+
+/** Jumlah per barang PO, dipakai saat barang datang dan saat dikembalikan. 0 = barang itu tidak ikut */
+export const parseItemAmounts = (value: unknown, verb: 'datang' | 'dikembalikan'): Map<string, number> => {
+  const items = readJson(value);
+  if (!Array.isArray(items)) throw invalid('items', `Jumlah yang ${verb} wajib diisi`);
+  const amounts = new Map<string, number>();
+  items.forEach((item, i) => {
+    const id = assertUuid(item?.item_id, `items[${i}].item_id`, 'Barang').toLowerCase();
+    if (amounts.has(id)) throw invalid(`items[${i}].item_id`, 'Barang yang sama tidak boleh dua kali');
+    const quantity = parseAmount(item.quantity, `items[${i}].quantity`);
+    if (quantity > 0) amounts.set(id, quantity);
+  });
+  if (amounts.size === 0) throw invalid('items', `Isi jumlah yang ${verb} minimal untuk 1 barang`);
+  return amounts;
+};
+
+export const parseReceipt = (input: ReceiveGoodsInput = {}) => ({
+  amounts: parseItemAmounts(input.items, 'datang'),
+  received_by: requireText(input.received_by, 'received_by', 'Nama penerima', 100),
+});
+
+export const parsePaidDate = (value: unknown): string => {
+  const date = parseDate(value, 'paid_date', 'Tanggal bayar');
+  if (date > wibDate(new Date())) throw invalid('paid_date', 'Tanggal bayar tidak boleh lebih dari hari ini');
+  return date;
+};
+
+const oneOf = <T extends string>(value: unknown, field: string, known: readonly T[]): T | undefined => {
+  if (value === undefined || value === '') return undefined;
+  const found = known.find((option) => option === value);
+  if (!found) throw invalid(field, `Pilihan harus salah satu dari: ${known.join(', ')}`);
+  return found;
+};
+
+export type PurchaseOrderStage = 'running' | 'history';
+
+export const parseListFilter = ({ stage, status }: { stage?: string; status?: string }): { stage?: PurchaseOrderStage; status?: PurchaseOrderStatus } => ({
+  stage: oneOf(stage, 'stage', ['running', 'history']),
+  status: oneOf(status, 'status', PURCHASE_ORDER_STATUSES),
+});
