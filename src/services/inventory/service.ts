@@ -4,6 +4,7 @@ import { assertBranchAccess, branchCondition, resolveOwnerId } from '../access/s
 import { findProductsByIds } from '../products/repository';
 import { findRunningProductionNo } from '../productions/repository';
 import { findCompanyById } from '../company/repository';
+import { syncProductCosts } from '../products/costing';
 import FlexParam, { UNIT_TYPE_PARAM } from '../flex-params/model';
 import { findFlexParamsByIdsAndType } from '../flex-params/repository';
 import { ConflictError, NotFoundError, invalid } from '../../utils/app-error';
@@ -18,6 +19,16 @@ const parseName = (value: unknown): string => {
   if (!name) throw invalid('name', 'Nama barang wajib diisi');
   if (name.length > 255) throw invalid('name', 'Nama barang maksimal 255 karakter');
   return name;
+};
+
+const MAX_TOTAL_COST = 1e12;
+
+/** Harga per 1 satuan stok dari total di notanya. Boleh 0 untuk barang gratis, dan kosong kalau belum tahu */
+const parseUnitCost = (total_cost: unknown, stock: number): number | null => {
+  if (total_cost === null || total_cost === undefined || total_cost === '') return null;
+  const total = Number(total_cost);
+  if (!Number.isInteger(total) || total < 0 || total >= MAX_TOTAL_COST) throw invalid('total_cost', 'Total belanja harus dalam rupiah, minimal 0');
+  return roundQuantity(total / stock);
 };
 
 const parseNotes = (value: unknown): string | null => (typeof value === 'string' && value.trim()) || null;
@@ -106,6 +117,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
       unit_id,
       stock,
       remaining_stock: stock,
+      unit_cost: parseUnitCost(input.total_cost, stock),
       notes: parseNotes(input.notes),
       user_id: requester.user_id,
       owner_id,
@@ -116,6 +128,7 @@ export const createBatchService = async (input: CreateBatchInput, requester: Req
   );
 
   await syncItems({ id: created.id, unit_id, company_id }, input.items, owner_id, requester.email, t);
+  await syncProductCosts(await findBatchProductIds(created.id, t), t);
 
   return findBatch({ id: created.id }, t);
 };
@@ -178,6 +191,11 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
   const name = input.name === undefined ? batch.name : parseName(input.name);
   if (stock !== batch.stock || name !== batch.name) assertNotFromOrder(batch, 'nama dan jumlahnya tidak bisa diubah');
 
+  const unit_cost = input.total_cost === undefined ? batch.unit_cost : parseUnitCost(input.total_cost, stock);
+  if (unit_cost !== batch.unit_cost) assertNotFromOrder(batch, 'harganya mengikuti PO');
+  // yang dilepas dari bahan ini ikut dihitung ulang
+  const attached = await findBatchProductIds(id, t);
+
   await updateInventory(
     id,
     {
@@ -185,6 +203,7 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
       ...(input.notes !== undefined && { notes: parseNotes(input.notes) }),
       stock,
       remaining_stock: roundQuantity(stock - used),
+      unit_cost,
       updated_by: requester.email,
     },
     t
@@ -192,6 +211,7 @@ export const updateBatchService = async (id: string, input: UpdateBatchInput, re
   if (input.items !== undefined) {
     await syncItems({ id, unit_id, company_id: batch.company_id }, input.items, batch.owner_id, requester.email, t);
   }
+  await syncProductCosts([...attached, ...(await findBatchProductIds(id, t))], t);
 
   return findBatch({ id }, t);
 };
@@ -201,6 +221,8 @@ export const deleteBatchService = async (id: string, requester: Requester, t: Tr
   // produksi yang dibatalkan mengembalikan bahannya ke stok masuk ini
   const production_no = await findRunningProductionNo(id, t);
   if (production_no) throw new ConflictError(`Bahan ini sedang dipakai ${production_no}. Selesaikan atau batalkan produksinya dulu`);
+  const attached = await findBatchProductIds(id, t);
   await syncBatchItems(id, [], requester.email, t);
   await deleteInventory(id, requester.email, t);
+  await syncProductCosts(attached, t);
 };

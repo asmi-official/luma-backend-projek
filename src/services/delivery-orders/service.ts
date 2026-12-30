@@ -8,6 +8,7 @@ import { assertShippable } from '../customer-credits/hold';
 import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { sumUnfulfilled } from '../return-orders/repository';
+import { syncOrderSaleCosts } from '../sales-orders/cost';
 import { getSalesOrderService, readOwnOrder } from '../sales-orders/service';
 import { parseReason } from '../sales-orders/validation';
 import { OWNER_ROLE } from '../users/model';
@@ -59,6 +60,7 @@ export const issueDelivery = async ({ order, quantities, shipping, return_order_
   }));
   await createDeliveryOrder({ id, do_no: do_no!, sales_order_id: order.id, return_order_id, ...shipping, issued_by: await signerName(requester, t), company_id, owner_id, ...author }, items, t);
   await recordMaterialUses(plans, { delivery_order_id: id }, { owner_id, email: requester.email }, t);
+  await syncOrderSaleCosts(order.id, t);
   return id;
 };
 
@@ -96,6 +98,7 @@ export const cancelDeliveryOrderService = async (order_id: string, id: string, i
     await restockReturned(order, delivery, returned, requester.email, t);
     await saveHandovers(delivery, returned, t);
     await updateDeliveryOrder(delivery.id, { status: 'cancelled', cancelled_at: new Date(), cancelled_by: await signerName(requester, t), cancel_reason, updated_by: requester.email }, t);
+    await syncOrderSaleCosts(order.id, t);
   });
   return getSalesOrderService(order_id, requester);
 };

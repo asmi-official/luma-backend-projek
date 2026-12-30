@@ -166,7 +166,7 @@ export const findBulkProducts = async (company_ids: string[], ids: string[] | un
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
     where: { company_id: company_ids },
-    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'sell_price', 'bulk_price', 'min_order', 'lead_time_days'],
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'cost_price', 'auto_cost', 'sell_price', 'bulk_price', 'min_order', 'lead_time_days'],
     transaction: t,
   });
 };
@@ -252,7 +252,7 @@ export const findLowStockProducts = async (company_id: string | string[], limit:
 
 /** Dikunci dengan urutan yang sama seperti di Kasir, supaya dua pengurangan stok yang berbarengan tidak saling menunggu */
 export const lockProductStocks = async (ids: string[], t: Transaction) =>
-  Product.findAll({ where: { id: ids }, attributes: ['id', 'stock', 'made_to_order'], order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
+  Product.findAll({ where: { id: ids }, attributes: ['id', 'stock', 'made_to_order', 'cost_price', 'auto_cost', 'extra_cost'], order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
 
 export const findProductStocks = async (ids: string[], t: Transaction) =>
   Product.findAll({ where: { id: [...new Set(ids)] }, attributes: ['id', 'stock', 'made_to_order'], transaction: t });

@@ -514,6 +514,8 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/copy` | Bearer | Salin produk ke cabang lain, berjalan di latar belakang |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
+| GET | `/auto-costs?company_id=` | Bearer, menu Produk | Produk yang belum dipilih cara hitung modalnya dan sudah bisa dihitung dari bahan: `cost_price` (sekarang) dan `new_cost` |
+| POST | `/auto-costs` | Bearer, menu Produk | Modal produk ini mulai dihitung dari bahan `{ company_id, product_ids }` |
 | GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
 | PUT | `/:id` | Bearer | Update (multipart) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
@@ -526,6 +528,11 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
 - `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum pajak. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
 
+- Harga modal (`cost_price`) diketik sendiri, atau dihitung dari bahan kalau `auto_cost` = `true` (yang dikirim di `cost_price` diabaikan). `auto_cost` `null` = belum pernah dipilih, jadi ditawarkan di `GET /auto-costs`. `extra_cost` = biaya lain per 1 produk
+  - Dibuat saat dipesan: harga bahan yang akan dipakai berikutnya x takarannya + `extra_cost`. `transaction_items.cost_price` memakai bahan yang benar-benar terambil
+  - Diproduksi dulu: biaya bahan dibagi hasil yang jadi + `extra_cost`, lalu dirata-rata dengan stok lama. Harga bahan yang berubah sesudahnya tidak mengubahnya
+  - Ada bahan tanpa harga: modal terakhir tetap dipakai, dan nama bahannya ada di `unpriced_materials` (`null` = belum punya bahan)
+  - Penjualan yang sudah tercatat tidak berubah, kecuali Sales Order: modalnya disesuaikan saat barangnya dikirim lewat DO
 - Mengubah `stock` produk yang punya bahan wajib menyertakan `stock_reason`; hasil produksi dicatat di `/api/productions`
 - `made_to_order` baru bisa dinyalakan sesudah stoknya habis dan produksinya selesai. Produk di SO yang berjalan tidak bisa dihapus, hanya dinonaktifkan (409)
 
@@ -541,12 +548,13 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 
 ```json
 {
-  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100, "total_cost": 1400000,
   "items": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
 }
 ```
 
 - Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
+- `total_cost` = total di nota (rupiah), boleh kosong. Disimpan sebagai `unit_cost`, harga per 1 satuan stok, untuk menghitung modal produk; tidak masuk Pengeluaran. Barang dari PO memakai harga PO-nya (bonus ikut membagi) dan tidak bisa diubah
 - `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
 - `items` wajib minimal 1 dan setiap produk hanya boleh sekali per stok masuk. Disimpan di `inventory_items` dan bersifat **sync penuh**: produk di luar daftar baru dilepas (soft delete, `deleted_by` terisi). `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
 - `remaining_stock` berkurang oleh Produksi, dan oleh penjualan atau DO produk `made_to_order`; yang terlama dibeli dipakai dulu. Pemakaiannya tercatat di `material_uses`
@@ -762,7 +770,8 @@ Mengolah bahan Inventory menjadi stok produk. Butuh menu `Produksi`, dan karyawa
 | POST | `/:id/cancel` | Bearer | Batalkan yang masih `running` `{ reason }` (wajib). Bahannya kembali |
 
 - Produk `made_to_order` tidak diproduksi: `stock`-nya di `/api/products` adalah jumlah yang bisa dibuat dari bahannya, dan `missing_materials` menyebut bahan yang habis
-- `GET /api/products/:id/materials` (menu Produk): bahan untuk satu produk (`needed`, `stock`) dan `max`, yaitu yang bisa dibuat sekarang
+- `GET /api/products/:id/materials` (menu Produk): bahan untuk satu produk (`needed`, `stock`, `cost`), `max` (yang bisa dibuat sekarang), `material_cost`, `next_material_cost` (sesudah stok lama habis), dan `is_produced`
+- Produksi yang selesai membawa `material_cost`, `unit_cost` (modal per hasil yang jadi), serta `stock_before` dan `cost_before` (stok lama yang ikut dirata-rata). `null` kalau ada bahan tanpa harga
 - Produk nonaktif tidak muncul di Kasir, menu QR, toko partai, dan Sales Order baru. SO yang sudah ada tetap bisa diproduksi dan dikirim
 - Stok masuk yang dipakai produksi berjalan tidak bisa dihapus
 - `production_no` lewat naming-series (`PRD/2026/N2TW/0000001`)

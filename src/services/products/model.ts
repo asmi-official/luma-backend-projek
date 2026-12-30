@@ -12,6 +12,8 @@ export interface ProductAttributes {
   category_id?: string | null;
   unit: string;
   cost_price: number;
+  auto_cost: boolean | null;        // true = cost_price dihitung dari bahan, null = belum pernah dipilih
+  extra_cost: number;               // biaya selain bahan per 1 produk, hanya untuk yang otomatis
   sell_price: number;
   stock: number;
   made_to_order: boolean;           // dibuat saat dipesan: yang terpotong bahannya, `stock` tidak dipakai
@@ -33,6 +35,7 @@ export interface ProductAttributes {
   company_id?: string | null;
   source_product_id?: string | null;   // khusus hasil salin ke cabang lain: produk paling awal
   missing_materials?: string[];
+  unpriced_materials?: string[] | null;
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -47,6 +50,8 @@ export interface ProductCreationAttributes
     | 'id'
     | 'category_id'
     | 'made_to_order'
+    | 'auto_cost'
+    | 'extra_cost'
     | 'bulk_price'
     | 'min_order'
     | 'lead_time_days'
@@ -73,11 +78,15 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare category_id: string | null;
   declare unit: string;
   declare cost_price: number;
+  declare auto_cost: boolean | null;
+  declare extra_cost: number;
   declare sell_price: number;
   declare stock: number;
   declare made_to_order: boolean;
   /** Hanya untuk yang dibuat saat dipesan: bahan yang habis. Diisi di makeable.ts, tidak disimpan */
   declare missing_materials?: string[];
+  /** Hanya untuk yang modalnya otomatis. Diisi di costing.ts, tidak disimpan */
+  declare unpriced_materials?: string[] | null;
   declare bulk_price: string | null;
   declare min_order: number | null;
   declare lead_time_days: number | null;
@@ -169,6 +178,8 @@ Product.init(
       allowNull: false,
       defaultValue: 0,
     },
+    auto_cost: { type: DataTypes.BOOLEAN, allowNull: true },
+    extra_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     sell_price: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: false,
@@ -185,6 +196,7 @@ Product.init(
       defaultValue: false,
     },
     missing_materials: { type: DataTypes.VIRTUAL },
+    unpriced_materials: { type: DataTypes.VIRTUAL },
     bulk_price: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: true,

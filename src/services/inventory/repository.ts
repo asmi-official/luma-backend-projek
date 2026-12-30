@@ -90,7 +90,7 @@ export const findBatch = async (where: WhereOptions, t: Transaction) => {
   return Inventory.findOne({ where, attributes: batchAttributes, include: batchInclude(), transaction: t });
 };
 
-export const findBatchProductIds = async (inventory_id: string, t: Transaction): Promise<string[]> => {
+export const findBatchProductIds = async (inventory_id: string | string[], t: Transaction): Promise<string[]> => {
   const items = await InventoryItem.findAll({ where: { inventory_id }, attributes: ['product_id'], transaction: t });
   return items.map((item) => item.product_id);
 };
@@ -159,14 +159,14 @@ export const adjustRemaining = async (changes: Map<string, number>, updated_by: 
 };
 
 /** `per_product` sudah dalam satuan stok masuknya; `conversion` = isi 1 satuan itu dalam satuan dasarnya */
-export type MaterialBatch = { id: string; product_id: string; name: string; unit: string; conversion: number; per_product: number; remaining: number };
+export type MaterialBatch = { id: string; product_id: string; name: string; unit: string; conversion: number; per_product: number; remaining: number; unit_cost: number | null };
 
 /** Semua stok masuk yang dipakai beberapa produk, yang terlama dulu. Yang sudah habis ikut, supaya bahannya tetap terbaca kurang */
 export const findProductBatches = async (product_ids: string[], t: Transaction): Promise<MaterialBatch[]> => {
   if (product_ids.length === 0) return [];
   return sequelize.query<MaterialBatch>(
     `SELECT i.id, ii.product_id, i.name, u.value_param AS unit, u.conversion::float8 AS conversion, i.remaining_stock::float8 AS remaining,
-       (ii.quantity * iu.conversion / u.conversion)::float8 AS per_product
+       (ii.quantity * iu.conversion / u.conversion)::float8 AS per_product, i.unit_cost::float8 AS unit_cost
      FROM inventory_items ii
      JOIN products p ON p.id = ii.product_id
      JOIN inventories i ON i.id = ii.inventory_id AND i.deleted_at IS NULL AND i.company_id = p.company_id

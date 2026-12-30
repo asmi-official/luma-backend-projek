@@ -72,7 +72,8 @@ const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, onProgres
 
 /** Yang kosong di asalnya tidak mengosongkan produk tujuan, karena jenis usaha kedua cabang bisa berbeda */
 const copySelling = ({ source: product, target }: ProductCopy) => ({
-  cost_price: product.cost_price,
+  // modal yang dihitung dari bahan cabangnya sendiri tidak ditimpa
+  cost_price: target?.auto_cost ? target.cost_price : product.cost_price,
   sell_price: Number(product.sell_price) > 0 ? product.sell_price : target?.sell_price ?? 0,
   bulk_price: product.bulk_price ?? target?.bulk_price ?? null,
   min_order: product.min_order ?? target?.min_order ?? null,

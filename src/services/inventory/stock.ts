@@ -3,10 +3,11 @@ import type { Transaction } from 'sequelize';
 import { ConflictError } from '../../utils/app-error';
 import { formatQuantity, roundQuantity } from '../../utils/quantity';
 import { findProductsByIds } from '../products/repository';
-import { adjustBatches, bulkCreateBatches, lockBatches } from './repository';
+import { syncProductCosts } from '../products/costing';
+import { adjustBatches, bulkCreateBatches, findBatchProductIds, lockBatches } from './repository';
 import type { BatchItemInput } from './types';
 
-type StockRow = { name: string; unit_id: string; quantity: number; products: BatchItemInput[] };
+type StockRow = { name: string; unit_id: string; quantity: number; unit_cost: number; products: BatchItemInput[] };
 type StockContext = { company_id: string; owner_id: string; user_id: string; email: string; notes: string };
 
 /**
@@ -18,9 +19,9 @@ export const receiveStock = async (rows: StockRow[], { company_id, owner_id, use
   const productIds = [...new Set(rows.flatMap(({ products }) => products.map(({ product_id }) => product_id)))];
   const live = new Set((await findProductsByIds(productIds, owner_id, t)).map(({ id }) => id));
 
-  const batches = rows.map(({ name, unit_id, quantity, products }) => ({ id: randomUUID(), name, unit_id, quantity, products }));
+  const batches = rows.map((row) => ({ id: randomUUID(), ...row }));
   await bulkCreateBatches(
-    batches.map(({ id, name, unit_id, quantity }) => ({ id, name, unit_id, stock: quantity, remaining_stock: quantity, notes, company_id, user_id, ...author })),
+    batches.map(({ id, name, unit_id, quantity, unit_cost }) => ({ id, name, unit_id, stock: quantity, remaining_stock: quantity, unit_cost, notes, company_id, user_id, ...author })),
     batches.flatMap(({ id, products }) =>
       products
         .filter(({ product_id }) => live.has(product_id))
@@ -28,6 +29,7 @@ export const receiveStock = async (rows: StockRow[], { company_id, owner_id, use
     ),
     t
   );
+  await syncProductCosts([...live], t);
   return batches.map(({ id }) => id);
 };
 
@@ -45,6 +47,7 @@ export const takeStock = async (rows: { name: string; unit: string; quantity: nu
     if (rest > 0) throw new ConflictError(`Stok ${name} dari PO ini di Inventory tinggal ${formatQuantity(roundQuantity(quantity - rest))} ${unit}`);
   }
   await adjustBatches(changes, email, t);
+  await syncProductCosts(await findBatchProductIds([...changes.keys()], t), t);
 };
 
 /** Barang yang batal dikembalikan masuk ke stok masuknya yang terbaru, atau jadi stok masuk baru kalau yang lama sudah dihapus */
@@ -52,7 +55,10 @@ export const restoreStock = async (rows: (StockRow & { inventory_ids: string[] }
   const batches = await lockBatches(rows.flatMap(({ inventory_ids }) => inventory_ids), t);
   const targets = rows.map((row) => ({ row, batch: batches.find(({ id }) => row.inventory_ids.includes(id)) }));
   const changes = new Map(targets.flatMap(({ row, batch }) => (batch ? [[batch.id, row.quantity] as const] : [])));
-  if (changes.size > 0) await adjustBatches(changes, context.email, t);
+  if (changes.size > 0) {
+    await adjustBatches(changes, context.email, t);
+    await syncProductCosts(await findBatchProductIds([...changes.keys()], t), t);
+  }
   const orphans = targets.filter(({ batch }) => !batch).map(({ row }) => row);
   if (orphans.length > 0) await receiveStock(orphans, context, t);
 };

@@ -4,6 +4,9 @@ import { BadRequestError } from './app-error';
 // sisa hitungan float (0.1 + 0.2) tidak ikut tersimpan atau membuat stok terlihat kurang
 export const roundQuantity = (value: number): number => Math.round(value * 1e6) / 1e6;
 
+/** Rupiah dengan 2 desimal, seperti kolom harga di database */
+export const roundMoney = (value: number): number => Math.round(value * 100) / 100;
+
 export const formatQuantity = (value: number): string =>
   value.toLocaleString('id-ID', { maximumFractionDigits: 6 });
 

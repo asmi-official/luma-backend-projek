@@ -5,13 +5,13 @@ import { findFlexParamIdsByName } from '../flex-params/repository';
 import { notifySalesOrderDeposit, notifySalesOrderPaid } from '../notifications/events';
 import { PAYMENT_METHOD_TYPE_PARAM } from '../payment-methods/service';
 import { depositOf } from '../payment-terms/terms';
-import { findProductsByIds } from '../products/repository';
 import { countOrderRefunds } from '../return-orders/counted';
 import type SalesOrderItem from '../sales-order-items/model';
 import type { PaymentProof } from '../transactions/model';
 import { createTransaction, hasTestInstalment } from '../transactions/repository';
 import { createTransactionNo, requireSaleSource } from '../transactions/sale';
 import { billedTotal, payableTotal } from './bill';
+import { findOrderCosts } from './cost';
 import type SalesOrder from './model';
 import { createTransfer, findOrderItems, sumTransfers, updateSalesOrder } from './repository';
 
@@ -20,7 +20,7 @@ const MAX_CUSTOMER_NAME = 100;
 /** Isi transaksi untuk pembayaran penuh satu SO, dengan harga yang disepakati di SO-nya */
 export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderItem[] }, payment_method_id: string, t: Transaction) => {
   const { items = [], owner_id } = order;
-  const costs = new Map((await findProductsByIds(items.map(({ product_id }) => product_id), owner_id, t)).map((product) => [product.id, Number(product.cost_price)]));
+  const costs = await findOrderCosts(order.id, t);
   const total = payableTotal(order);
   return {
     data: {
