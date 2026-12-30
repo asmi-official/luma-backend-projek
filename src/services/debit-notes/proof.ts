@@ -9,7 +9,7 @@ import { describeBenefit } from '../trade-promos/describe';
 import type DebitNote from './model';
 
 const readUsage = async (note: DebitNote, usage_id: string, t?: Transaction) => {
-  const [usage] = isUuid(usage_id) ? await findUsages({ id: usage_id, debit_note_id: note.id }, t) : [];
+  const [usage] = note.promo && isUuid(usage_id) ? await findUsages({ id: usage_id, debit_note_id: note.id }, t) : [];
   if (!usage) throw new NotFoundError('Bukti tidak ditemukan');
   return usage;
 };
@@ -21,7 +21,8 @@ const readUsage = async (note: DebitNote, usage_id: string, t?: Transaction) => 
 export const buildProof = async (note: DebitNote, usage_id: string) => {
   const usage = await readUsage(note, usage_id);
   const { sales_order: order } = usage;
-  const { company, promo } = note;
+  const { company } = note;
+  const promo = note.promo!;
   const deliveries = (await findDeliveryOrders(order.id)).filter(({ status, return_order_id }) => status === 'received' && !return_order_id).reverse();
   const content = await renderOfficialDocument({
     title: 'BUKTI PEMAKAIAN',

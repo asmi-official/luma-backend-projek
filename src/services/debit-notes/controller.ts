@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { respond, sendPdf } from '../../utils/respond';
+import { getCostChoicesService, getPriceChoicesService } from './choices';
 import { acceptRepaymentService, rejectRepaymentService } from './payments';
 import { cancelDebitNoteService, createDebitNoteService, getDebitNoteFileService, getDebitNoteProofService, getDebitNoteService, getDebitNotesService, resendDebitNoteService, reviseDebitNoteService } from './service';
 
@@ -14,9 +15,13 @@ export const getDebitNotes = (req: Request, res: Response): Promise<void> => {
 
 export const getDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => getDebitNoteService(idOf(req), req.user!), (result) => sendSuccess(res, result, 'Berhasil mengambil debit note'));
 
-export const createDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => createDebitNoteService(req.body, req.user!), (result) => sendCreated(res, result, 'Klaim terkirim ke supplier'));
+export const getPriceChoices = (req: Request, res: Response): Promise<void> => respond(res, () => getPriceChoicesService(req.user!, req.query), (result) => sendSuccess(res, result, 'Berhasil mengambil PO yang bisa ditagih'));
 
-export const reviseDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => reviseDebitNoteService(idOf(req), req.body, req.user!), (result) => sendSuccess(res, result, 'Klaim terkirim ulang ke supplier'));
+export const getCostChoices = (req: Request, res: Response): Promise<void> => respond(res, () => getCostChoicesService(req.user!, req.query), (result) => sendSuccess(res, result, 'Berhasil mengambil PO dan pengeluaran'));
+
+export const createDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => createDebitNoteService(req.body, req.file, req.user!), (result) => sendCreated(res, result, 'Debit note terkirim ke supplier'));
+
+export const reviseDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => reviseDebitNoteService(idOf(req), req.body, req.file, req.user!), (result) => sendSuccess(res, result, 'Debit note terkirim ulang ke supplier'));
 
 export const cancelDebitNote = (req: Request, res: Response): Promise<void> => respond(res, () => cancelDebitNoteService(idOf(req), req.body, req.user!), (result) => sendSuccess(res, result, 'Debit note dibatalkan'));
 

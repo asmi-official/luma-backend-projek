@@ -5,8 +5,7 @@ import { allowTradePromo, createTradePromo, getTradePromo, getTradePromoLetter, 
 
 const router = Router();
 
-// form Debit Note memilih promo yang diklaim dari sini
-router.use(authenticate, requireMenu({ read: ['Promo & Kesepakatan', 'Debit & Credit Note'], write: ['Promo & Kesepakatan'] }));
+router.use(authenticate, requireMenu({ write: ['Debit & Credit Note'] }));
 
 router.get('/', getTradePromos);
 router.post('/', createTradePromo);

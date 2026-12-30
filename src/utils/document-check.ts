@@ -33,6 +33,12 @@ export const supplierPromoUrl = (id: string): string | null => {
   return base && `${base}/promo-supplier/${id}`;
 };
 
+/** Halaman supplier untuk menyetujui kesepakatan harga atau biaya */
+export const supplierAgreementUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/kesepakatan-supplier/${id}`;
+};
+
 /** Halaman supplier untuk menyetujui klaim dan mengirim penggantiannya */
 export const supplierClaimUrl = (id: string): string | null => {
   const base = frontendUrl();

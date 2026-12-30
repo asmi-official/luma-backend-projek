@@ -13,12 +13,16 @@ import { remainingBill } from '../purchase-orders/bill';
 import { cutPayable } from '../purchase-orders/credit';
 import { lockOwnPurchaseOrder, saveOrderFile } from '../purchase-orders/lock';
 import { recordClaimPayment } from '../purchases/purchase-order';
+import { correctStockCosts } from '../debit-note-items/repository';
+import { findBatchProductIds } from '../inventory/repository';
+import { syncProductCosts } from '../products/costing';
 import { parseReason } from '../sales-orders/validation';
 import { remainingAmount, remainingQuantity } from './bill';
 import type DebitNote from './model';
 import { updateDebitNote } from './repository';
 import { restock } from './restock';
 import { assertNoteStatus, getDebitNoteService, lockOwnNote } from './service';
+import { subjectOf } from './subject';
 import type { AcceptRepaymentInput } from './types';
 import { parseRepaid, parseReplaced } from './validation';
 import { sendNoteDocument } from './whatsapp';
@@ -39,7 +43,7 @@ const lockWaiting = async (id: string, payment_id: string, requester: JwtPayload
 /** Uangnya sudah terlihat di rekening. Yang masuk lebih sedikit tetap dicatat, sisanya ditagih lagi */
 const acceptTransfer = async ({ note, payment, input, requester }: Accepting, t: Transaction): Promise<Accepted> => {
   const amount = parseRepaid(input.amount, remainingAmount(note));
-  await recordClaimPayment(note, { amount, note: `Klaim ${note.note_no}, ${note.promo.name}`, purchase_date: wibDate(new Date()), proof: { id: null, url: payment.proof_url! } }, requester, t);
+  await recordClaimPayment(note, { amount, note: `${note.note_no}, ${subjectOf(note).name}`, purchase_date: wibDate(new Date()), proof: { id: null, url: payment.proof_url! } }, requester, t);
   return { accepted_amount: amount };
 };
 
@@ -54,7 +58,7 @@ const acceptOffset = async ({ payment, by, requester }: Accepting, t: Transactio
 /** Hanya yang datang dalam kondisi baik yang dihitung; selebihnya tetap ditagih */
 const acceptGoods = async ({ note, payment, input, photo, requester }: Accepting, t: Transaction): Promise<Accepted> => {
   const file = parseEvidence(photo, 'photo', 'Foto barang', 'barang-pengganti');
-  const quantity = parseReplaced(input.quantity, Math.min(payment.quantity!, remainingQuantity(note)!), note.promo.free_product!.unit);
+  const quantity = parseReplaced(input.quantity, Math.min(payment.quantity!, remainingQuantity(note)!), note.promo!.free_product!.unit);
   await restock(note, quantity, requester, t);
   const { url } = await saveOrderFile(file, payment.id, 'FILE_DEBIT_NOTE', requester, t);
   return { accepted_quantity: quantity, accepted_amount: quantity * note.unit_value!, photo_url: url };
@@ -71,6 +75,7 @@ export const acceptRepaymentService = async (id: string, payment_id: string, inp
     const decided_at = new Date();
     await updateRepayment(payment.id, { ...accepted, status: 'accepted', decided_at, decided_by: by }, t);
     const isPaid = remainingAmount(note) <= Number(accepted.accepted_amount);
+    if (isPaid && note.type === 'price') await syncProductCosts(await findBatchProductIds(await correctStockCosts(id, requester.email, t), t), t);
     await updateDebitNote(id, { ...(isPaid && { status: 'paid', paid_at: decided_at, paid_by: by }), updated_by: requester.email }, t);
   });
   await sendNoteDocument(id);

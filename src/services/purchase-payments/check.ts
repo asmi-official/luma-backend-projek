@@ -1,7 +1,9 @@
 import { maskAccount } from '../../utils/document-check';
 import { writeDay } from '../../utils/pdf';
 import type { DocumentCheck } from '../document-checks/types';
+import { findDeductions } from '../purchase-orders/deductions';
 import { findPurchaseOrder } from '../purchase-orders/repository';
+import { billFacts } from './document';
 import type { PurchasePaymentState } from './model';
 import { findPurchasePayment } from './repository';
 
@@ -29,6 +31,7 @@ export const checkPurchasePayment = async (check_code: string): Promise<Document
       { label: 'Supplier', value: order.supplier_name },
       { label: 'Rekening', value: maskAccount(`${order.bank_name} ${order.bank_account_no}`) },
       { label: 'Tanggal transfer', value: writeDay(new Date(payment.paid_date)) },
+      ...billFacts(payment, await findDeductions(order.id, payment.created_at)),
     ],
     items: [],
     total: { label: 'Dibayar', amount: payment.amount },

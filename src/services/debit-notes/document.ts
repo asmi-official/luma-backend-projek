@@ -1,8 +1,10 @@
 import { checkUrl, supplierClaimUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, type Signatory } from '../../utils/official-document';
+import { formatPacked, shownPrice } from '../../utils/pack';
 import { rupiah, writeDay } from '../../utils/pdf';
 import { formatQuantity } from '../../utils/quantity';
 import type DebitNotePayment from '../debit-note-payments/model';
+import type TradePromo from '../trade-promos/model';
 import type { UsageView } from '../trade-promo-usages/claim';
 import { lastProposal } from '../trade-promos/agreement';
 import { writeDate } from '../trade-promos/describe';
@@ -10,6 +12,7 @@ import { usageTable } from '../trade-promos/document';
 import { paidAmount, remainingAmount } from './bill';
 import type DebitNote from './model';
 import type { DebitNoteStatus } from './model';
+import { agreementsOf, costFacts, subjectOf } from './subject';
 
 const MARKS: Record<DebitNoteStatus, Mark> = {
   proposed: { label: 'USULAN, BELUM RESMI', tone: 'wait' },
@@ -35,21 +38,54 @@ const paymentFacts = (note: DebitNote): OfficialDocument['facts'] => {
   return [
     ...accepted.map((payment) => ({
       label: 'Diganti dengan',
-      value: `${describeRepayment(payment, note.promo.free_product?.unit)}, dikirim ${payment.sent_by}, disetujui ${payment.decided_by} ${writeDay(payment.decided_at!)}`,
+      value: `${describeRepayment(payment, note.promo?.free_product?.unit)}, dikirim ${payment.sent_by}, disetujui ${payment.decided_by} ${writeDay(payment.decided_at!)}`,
     })),
     ...(accepted.length > 0 ? [{ label: 'Sudah diganti', value: rupiah(paidAmount(note)) }] : []),
     ...(note.approved_at ? [{ label: 'Sisa', value: remaining === 0 ? 'Tidak ada, sudah lunas' : rupiah(remaining) }] : []),
   ];
 };
 
+const describeSource = (note: DebitNote): OfficialDocument['facts'] => {
+  const { promo, quantity, unit_value, type, description } = note;
+  if (promo) {
+    return [
+      { label: 'Klaim untuk', value: `${promo.name}, ${promo.promo_no}` },
+      { label: 'Promo disetujui', value: `${promo.approved_by}, ${writeDay(promo.approved_at!)}` },
+      ...(quantity === null ? [] : [{ label: 'Barang gratis', value: `${formatQuantity(quantity)} ${promo.free_product!.unit} ${promo.free_product!.name}, ${rupiah(unit_value!)} per ${promo.free_product!.unit}` }]),
+    ];
+  }
+  return [
+    ...costFacts(note),
+    ...agreementsOf(note).map(({ no, approved_by, approved_at }) => ({ label: 'Kesepakatan', value: `${no}, disetujui ${approved_by} ${writeDay(approved_at)}` })),
+    ...(type === 'price' && description ? [{ label: 'Penjelasan', value: description }] : []),
+  ];
+};
+
+/** Harganya ditulis per satuan yang dibeli, sama dengan yang tertulis di PO */
+const priceTable = (items: DebitNote['items']): NonNullable<OfficialDocument['table']> => ({
+  columns: [
+    { label: 'Barang', share: 28 },
+    { label: 'Jumlah', share: 18 },
+    { label: 'Harga di PO', share: 18, align: 'right' },
+    { label: 'Harga benar', share: 18, align: 'right' },
+    { label: 'Selisih', share: 18, align: 'right' },
+  ],
+  rows: items.map(({ order_item, quantity, billed_price, agreed_price, amount }) => {
+    const pack = { quantity, pack_size: order_item.pack_size };
+    return [order_item.name, formatPacked(quantity, order_item.unit, order_item), rupiah(shownPrice({ ...pack, price: billed_price })), rupiah(shownPrice({ ...pack, price: agreed_price })), rupiah(amount)];
+  }),
+});
+
+const usageRows = (promo: TradePromo, usages: UsageView[]) =>
+  // yang ditulis jumlah yang diklaim, yang bisa lebih kecil dari pemakaiannya karena return
+  usageTable(promo, usages.map((row) => ({ ...row, covered_amount: row.claim.amount, covered_quantity: row.claim.quantity })));
+
 const buildFacts = (note: DebitNote): OfficialDocument['facts'] => {
-  const { promo, company, pay_by, status, quantity, unit_value, cancel_reason } = note;
+  const { company, pay_by, status, cancel_reason } = note;
   const link = supplierClaimUrl(note.id);
   const isOpen = status !== 'paid' && status !== 'cancelled';
   return [
-    { label: 'Klaim untuk', value: `${promo.name}, ${promo.promo_no}` },
-    { label: 'Promo disetujui', value: `${promo.approved_by}, ${writeDay(promo.approved_at!)}` },
-    ...(quantity === null ? [] : [{ label: 'Barang gratis', value: `${formatQuantity(quantity)} ${promo.free_product!.unit} ${promo.free_product!.name}, ${rupiah(unit_value!)} per ${promo.free_product!.unit}` }]),
+    ...describeSource(note),
     ...paymentFacts(note),
     ...(isOpen && company.bank_account_no ? [{ label: 'Rekening', value: `${company.bank_name} ${company.bank_account_no} a.n. ${company.bank_account_name}` }] : []),
     ...(status === 'open' && pay_by ? [{ label: 'Diganti paling lambat', value: writeDate(pay_by) }] : []),
@@ -73,15 +109,15 @@ const buildSignatories = (note: DebitNote): [Signatory, Signatory] => {
 
 const buildClosing = ({ status, company, supplier_name }: DebitNote): string => {
   if (status === 'cancelled') return 'Debit note ini sudah dibatalkan, jadi dokumen ini tidak berlaku lagi.';
-  if (status === 'paid') return `Klaim ini sudah diganti penuh. ${company.company_name} dan ${supplier_name} memegang dokumen yang sama.`;
+  if (status === 'paid') return `Debit note ini sudah diganti penuh. ${company.company_name} dan ${supplier_name} memegang dokumen yang sama.`;
   return status === 'open' ? 'Lunas setelah penggantiannya dicek dan disetujui penerbit.' : 'Dokumen ini baru berlaku setelah disetujui supplier.';
 };
 
-/** Tagihan klaim promo ke supplier, dengan Sales Order yang memakainya. Harga jual tidak pernah ikut */
+/** Tagihan ke supplier: klaim promo dengan Sales Order yang memakainya, selisih harga PO, atau biaya. Harga jual tidak pernah ikut */
 export const renderDebitNote = (note: DebitNote, usages: UsageView[]): Promise<Buffer> => {
-  const { company, promo } = note;
-  // yang ditulis jumlah yang diklaim, yang bisa lebih kecil dari pemakaiannya karena return
-  const rows = usages.map((row) => ({ ...row, covered_amount: row.claim.amount, covered_quantity: row.claim.quantity }));
+  const { company, promo, items } = note;
+  const { name, ref } = subjectOf(note);
+  const table = promo ? usageRows(promo, usages) : items.length > 0 ? priceTable(items) : undefined;
   return renderOfficialDocument({
     title: 'DEBIT NOTE',
     no: note.note_no,
@@ -90,11 +126,11 @@ export const renderDebitNote = (note: DebitNote, usages: UsageView[]): Promise<B
     company: { name: company.company_name, address: company.address, phone: company.phone },
     parties: [
       { label: 'Kepada', name: note.supplier_name, lines: [`${note.supplier_contact}, ${note.supplier_phone}`] },
-      { label: 'Klaim', name: promo.name, lines: [promo.promo_no] },
+      { label: 'Untuk', name, lines: [ref] },
     ],
     items: [],
-    table: usageTable(promo, rows),
-    total: { label: 'Total klaim', amount: note.amount },
+    ...(table && { table }),
+    total: { label: 'Total ditagih', amount: note.amount },
     facts: buildFacts(note),
     signatories: { title: 'Persetujuan kedua pihak', both: buildSignatories(note) },
     check_url: note.approved_at ? checkUrl('dn', note.check_code) : null,

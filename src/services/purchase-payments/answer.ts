@@ -5,6 +5,7 @@ import { ConflictError, NotFoundError, TooManyRequestsError } from '../../utils/
 import { isUuid } from '../../utils/quantity';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { notifyPaymentAnswer } from '../notifications/events';
+import { findDeductions } from '../purchase-orders/deductions';
 import type PurchaseOrder from '../purchase-orders/model';
 import { findPurchaseOrder, lockPurchaseOrder } from '../purchase-orders/repository';
 import { requireText } from '../sales-orders/validation';
@@ -31,6 +32,9 @@ export const getSupplierPaymentService = async (id: string) => {
     kind,
     state,
     amount,
+    /** Yang sudah memotong tagihannya sebelum pembayaran ini */
+    bill_total,
+    deductions: (await findDeductions(order.id, payment.created_at)).map(({ kind, no, name, amount: cut }) => ({ kind, no, name, amount: cut })),
     remaining: Math.max(0, bill_total - paid_total),
     paid_date,
     proof: { url: proof_url, is_pdf: path.extname(proof_url) === '.pdf' },

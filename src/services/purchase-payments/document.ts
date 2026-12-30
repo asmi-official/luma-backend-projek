@@ -4,6 +4,7 @@ import { checkUrl, supplierPaymentUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, type Signatory } from '../../utils/official-document';
 import { rupiah, writeDay } from '../../utils/pdf';
 import { readDocumentFile } from '../documents/service';
+import { deductionFacts, findDeductions, type Deduction } from '../purchase-orders/deductions';
 import type PurchaseOrder from '../purchase-orders/model';
 import { CONFIRM_DAYS } from './deadline';
 import type PurchasePayment from './model';
@@ -52,8 +53,14 @@ const buildClosing = ({ company, supplier_name }: PurchaseOrder, { state, is_aut
   return state === 'waiting' && deadline ? `${official} Tanpa jawaban sampai batasnya, pembayaran ini ditutup otomatis dan uangnya dianggap sudah diterima supplier.` : official;
 };
 
+/** bill_total sudah dipotong, jadi potongannya ditulis supaya supplier tahu kenapa transfernya lebih kecil dari PO */
+export const billFacts = ({ bill_total }: Pick<PurchasePayment, 'bill_total'>, deductions: Deduction[]): { label: string; value: string }[] => {
+  const cut = deductions.reduce((sum, { amount }) => sum + amount, 0);
+  if (cut === 0) return [{ label: 'Total PO', value: rupiah(bill_total) }];
+  return [{ label: 'Nilai PO', value: rupiah(bill_total + cut) }, ...deductionFacts(deductions), { label: 'Yang harus dibayar', value: rupiah(bill_total) }];
+};
+
 const buildFacts = ({ bill_total, paid_total, state }: PurchasePayment, deadline: Date | null): OfficialDocument['facts'] => [
-  { label: 'Total PO', value: rupiah(bill_total) },
   { label: 'Sudah dibayar', value: rupiah(paid_total) },
   { label: 'Sisa', value: paid_total >= bill_total ? 'Tidak ada, sudah lunas' : rupiah(bill_total - paid_total) },
   ...(state === 'waiting' && deadline ? [{ label: 'Batas menjawab', value: `${CONFIRM_DAYS} hari, sampai ${writeTime(deadline)}` }] : []),
@@ -62,6 +69,7 @@ const buildFacts = ({ bill_total, paid_total, state }: PurchasePayment, deadline
 /** Bukti pembayaran PO untuk dipegang pembeli dan supplier, A4. deadline = batas supplier menjawab, yang di pengiriman pertama belum tersimpan */
 export const renderPaymentDocument = async (order: PurchaseOrder, payment: PurchasePayment, deadline = payment.auto_confirm_at): Promise<Buffer> => {
   const { company } = order;
+  const deductions = await findDeductions(order.id, payment.created_at);
   return renderOfficialDocument({
     title: 'BUKTI PEMBAYARAN',
     no: order.po_no,
@@ -74,7 +82,7 @@ export const renderPaymentDocument = async (order: PurchaseOrder, payment: Purch
     ],
     items: [],
     total: { label: TOTAL_LABEL[payment.kind], amount: payment.amount },
-    facts: buildFacts(payment, deadline),
+    facts: [...billFacts(payment, deductions), ...buildFacts(payment, deadline)],
     evidence: {
       title: `Bukti transfer, ${writeDay(new Date(payment.paid_date))}`,
       note: `Diunggah ${payment.recorded_by}, ${writeTime(payment.created_at)}`,

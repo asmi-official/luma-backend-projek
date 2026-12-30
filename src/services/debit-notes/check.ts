@@ -3,6 +3,7 @@ import { writeDay } from '../../utils/pdf';
 import { formatQuantity } from '../../utils/quantity';
 import type { DebitNoteStatus } from './model';
 import { findDebitNote } from './repository';
+import { agreementsOf, subjectOf } from './subject';
 
 const STATES: Record<DebitNoteStatus, Pick<DocumentCheck, 'state' | 'status'>> = {
   proposed: { state: 'pending', status: 'belum disetujui supplier' },
@@ -17,6 +18,7 @@ export const checkDebitNote = async (check_code: string): Promise<DocumentCheck 
   const note = await findDebitNote({ check_code });
   if (!note) return null;
   const { company, promo, supplier_name, quantity, amount } = note;
+  const { name, ref } = subjectOf(note);
   return {
     title: 'Debit note',
     no: note.note_no,
@@ -25,12 +27,12 @@ export const checkDebitNote = async (check_code: string): Promise<DocumentCheck 
     facts: [
       { label: 'Penerbit', value: company.company_name },
       { label: 'Supplier', value: supplier_name },
-      { label: 'Klaim untuk', value: `${promo.name}, ${promo.promo_no}` },
-      { label: 'Promo disetujui', value: writeDay(promo.approved_at!) },
-      ...(quantity === null ? [] : [{ label: 'Barang gratis', value: `${formatQuantity(quantity)} ${promo.free_product!.unit} ${promo.free_product!.name}` }]),
+      { label: 'Untuk', value: `${name}, ${ref}` },
+      ...(promo ? [{ label: 'Promo disetujui', value: writeDay(promo.approved_at!) }] : agreementsOf(note).map(({ no, approved_at }) => ({ label: 'Kesepakatan', value: `${no}, disetujui ${writeDay(approved_at)}` }))),
+      ...(promo && quantity !== null ? [{ label: 'Barang gratis', value: `${formatQuantity(quantity)} ${promo.free_product!.unit} ${promo.free_product!.name}` }] : []),
     ],
     items: [],
-    total: { label: 'Total klaim', amount },
+    total: { label: 'Total ditagih', amount },
     events: [
       { label: 'Diterbitkan', at: note.created_at },
       ...(note.approved_at ? [{ label: 'Disetujui supplier', at: note.approved_at }] : []),

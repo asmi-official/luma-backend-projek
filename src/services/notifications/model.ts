@@ -24,6 +24,7 @@ import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 // PURCHASE_ORDER_*    → supplier menyetujui PO, atau minta PO-nya diubah
 // PURCHASE_PAYMENT_*  → supplier sudah mengecek uang PO yang ditransfer: diterima atau belum
 // TRADE_PROMO_*       → promo partai: menunggu izin Owner, disetujui, minta diubah, atau dihentikan supplier; batas klaimnya mendekat
+// SUPPLIER_AGREEMENT_* → supplier menyetujui kesepakatan harga atau biaya, atau minta diubah
 // DEBIT_NOTE_*        → jawaban supplier atas klaim, dan penggantian yang perlu dicek
 // SALES_ORDER_DOUBLE_PAID → pembayaran kedua untuk SO yang sudah lunas
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
@@ -64,6 +65,8 @@ export type NotificationType =
   | 'TRADE_PROMO_CHANGE'
   | 'TRADE_PROMO_STOPPED'
   | 'TRADE_PROMO_CLAIM_DUE'
+  | 'SUPPLIER_AGREEMENT_APPROVED'
+  | 'SUPPLIER_AGREEMENT_CHANGE'
   | 'DEBIT_NOTE_APPROVED'
   | 'DEBIT_NOTE_CHANGE'
   | 'DEBIT_NOTE_PAYMENT'

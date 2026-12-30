@@ -15,6 +15,7 @@ import {
   receiveGoods,
   resendPurchaseOrder,
 } from './controller';
+import { getAgreedPrices } from '../supplier-agreements/controller';
 
 const router = Router();
 const proof = singleEvidence(transferProofUpload, 'proof', 'Ukuran file maksimal 5 MB');
@@ -24,6 +25,7 @@ router.use(authenticate, requireMenu({ write: ['Purchase Order'] }));
 router.get('/', getPurchaseOrders);
 router.post('/', createPurchaseOrder);
 router.get('/materials', getMaterials);
+router.get('/agreed-prices', getAgreedPrices);
 router.get('/:id', getPurchaseOrder);
 router.get('/:id/note', getPurchaseOrderNote);
 router.post('/:id/note/send', resendPurchaseOrder);

@@ -12,7 +12,7 @@ import { generateSerialNumber } from '../naming-series/service';
 import { notifyTradePromo } from '../notifications/events';
 import { findProductsByIds } from '../products/repository';
 import { parseReason } from '../sales-orders/validation';
-import { findSupplierById } from '../suppliers/repository';
+import { findBranchSupplier } from '../suppliers/repository';
 import { withClaims } from '../trade-promo-usages/claim';
 import { findUsages } from '../trade-promo-usages/repository';
 import { OWNER_ROLE } from '../users/model';
@@ -84,13 +84,8 @@ const readProducts = async ({ product_ids, free_product_id }: ParsedPromo, compa
   return { products: product_ids.map((id) => products.get(id)!), free_product: free_product_id ? products.get(free_product_id)! : null };
 };
 
-const readSupplier = async (supplier_id: string | null, company_id: string, t: Transaction) => {
-  if (!supplier_id) return { supplier_id: null, supplier_name: null, supplier_contact: null, supplier_phone: null };
-  const supplier = await findSupplierById(supplier_id, t);
-  if (!supplier || supplier.header_id !== company_id) throw invalid('supplier_id', 'Supplier ini tidak ada di cabang ini');
-  if (!supplier.active) throw invalid('supplier_id', 'Supplier ini nonaktif. Aktifkan dulu di Data Supplier');
-  return { supplier_id, supplier_name: supplier.company_name, supplier_contact: supplier.contact_name, supplier_phone: supplier.phone };
-};
+const readSupplier = async (supplier_id: string | null, company_id: string, t: Transaction) =>
+  supplier_id ? findBranchSupplier(supplier_id, company_id, t) : { supplier_id: null, supplier_name: null, supplier_contact: null, supplier_phone: null };
 
 /** Yang ditanggung sendiri tidak perlu supplier, tetapi mengurangi uang usaha: buatan karyawan menunggu izin Owner */
 const nextStatus = ({ funded_by }: ParsedPromo, as_draft: boolean, requester: JwtPayload): TradePromoStatus => {
