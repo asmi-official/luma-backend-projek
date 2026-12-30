@@ -1,5 +1,7 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { returnRefundItems } from '../return-orders/refund-sql';
+import { isSold } from './sold-sql';
 
 /** Dua periode berurutan yang dibandingkan: [previousStart, previousEnd) dan [start, end) */
 export type SalesPeriod = { previousStart: Date; previousEnd: Date; start: Date; end: Date };
@@ -18,9 +20,14 @@ export interface ProductSalesRow {
 const PAID_SALES = `
   SELECT i.product_id, i.quantity, i.quantity * i.price AS revenue, COALESCE(t.paid_at, t.created_at) AS sold_at
   FROM transactions t JOIN transaction_items i ON i.transaction_id = t.id
-  WHERE t.company_id = :company_id AND t.status = 'paid' AND NOT t.is_test
+  WHERE t.company_id = :company_id AND ${isSold('t.')} AND NOT t.is_test
     AND t.created_at >= CAST(:from AS timestamptz) - INTERVAL '1 day'
     AND COALESCE(t.paid_at, t.created_at) >= :from AND COALESCE(t.paid_at, t.created_at) < :end`;
+
+/** Dengan baris return, yang jumlahnya 0 dan pendapatannya negatif */
+const NET_SALES = `${PAID_SALES}
+  UNION ALL
+  SELECT product_id, 0, -refund_amount, counted_at FROM (${returnRefundItems('= :company_id', ':from', ':end')}) refunds`;
 
 export const findProductSales = async (
   product: { id: string; category_id: string | null; company_id: string },
@@ -28,7 +35,7 @@ export const findProductSales = async (
   t: Transaction
 ): Promise<ProductSalesRow> => {
   const rows = await sequelize.query<Record<keyof ProductSalesRow, string>>(
-    `WITH sales AS (${PAID_SALES}), per_product AS (
+    `WITH sales AS (${NET_SALES}), per_product AS (
        SELECT p.id,
          COALESCE(SUM(s.quantity) FILTER (WHERE s.sold_at >= :start), 0) AS sold,
          COALESCE(SUM(s.quantity) FILTER (WHERE s.sold_at < :previous_end), 0) AS previous_sold,

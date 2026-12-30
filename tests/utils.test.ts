@@ -20,6 +20,10 @@ import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing
 import { comparePosts } from '../src/services/marketing-contents/evaluation';
 import { upcomingMoments } from '../src/services/marketing-contents/moments';
 import { categoryOn, mediaTypeFor, slotsBetween, weeklyHorizon, type SlotSchedule } from '../src/services/marketing-schedules/slots';
+import { countMakeable, latestCost, planMaterials, planProducts, unpricedMaterials } from '../src/services/inventory/materials';
+import type { MaterialBatch } from '../src/services/inventory/repository';
+import type TradePromoUsage from '../src/services/trade-promo-usages/model';
+import { readClaim } from '../src/services/trade-promo-usages/claim';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -32,6 +36,46 @@ import {
   parseFilterQuery,
   parseSortQuery,
 } from '../src/utils/query-filter';
+import { formatPacked, readPrice, shownPrice, toBoughtUnit, toPackPrice, toUnitPrice } from '../src/utils/pack';
+
+describe('hitungan bahan', () => {
+  const batch = (id: string, name: string, remaining: number, per_product: number, lain = {}): MaterialBatch =>
+    ({ id, product_id: 'kopi', name, unit: 'gram', conversion: 1, per_product, remaining, unit_cost: null, ...lain });
+
+  it('yang terlama dipakai dulu, dengan takaran dan satuannya sendiri', () => {
+    const batches = [batch('lama', 'Susu', 100, 20), batch('baru', 'SUSU', 1, 0.01, { unit: 'kg', conversion: 1000 })];
+    const { max, materials } = planMaterials(batches, 10);
+    assert.equal(max, 105);
+    assert.deepEqual(materials[0]!.uses, [
+      { inventory_id: 'lama', name: 'SUSU', unit: 'gram', quantity: 100, unit_cost: null },
+      { inventory_id: 'baru', name: 'SUSU', unit: 'kg', quantity: 0.05, unit_cost: null },
+    ]);
+    assert.deepEqual([materials[0]!.unit, materials[0]!.needed, materials[0]!.stock, materials[0]!.short], ['kg', 0.15, 1.1, 0]);
+  });
+
+  it('dibatasi bahan paling sedikit, dan takaran yang tidak habis dibagi tidak terbaca kurang', () => {
+    assert.equal(countMakeable([batch('a', 'Susu', 100, 10), batch('b', 'Gula', 15, 5)]), 3);
+    assert.equal(countMakeable([]), 0);
+    assert.deepEqual([planMaterials([batch('a', 'Susu', 0.999999, 0.333333)], 3).max, planMaterials([batch('a', 'Susu', 1, 0.1)], 10).materials[0]!.short], [3, 0]);
+  });
+
+  it('biaya mengikuti belanja yang dipakai, dan belum ada selama satu bahan belum punya harga', () => {
+    const susu = [batch('lama', 'Susu', 100, 20, { unit_cost: 10 }), batch('baru', 'Susu', 1, 0.02, { unit: 'kg', conversion: 1000, unit_cost: 15000 })];
+    // 5 dari yang lama (100 gram), 5 dari yang baru (0,1 kg)
+    assert.equal(Math.round(planMaterials(susu, 10).cost!), 2500);
+    assert.deepEqual([planMaterials(susu, 1).cost, latestCost(susu), unpricedMaterials(susu)], [200, 300, []]);
+    // yang kurang dihitung dari harga belanja terakhir
+    assert.equal(planMaterials([batch('a', 'Susu', 0, 20, { unit_cost: 10 })], 2).cost, 400);
+    const gula = batch('g', 'Gula', 10, 1);
+    assert.deepEqual([planMaterials([...susu, gula], 1).cost, latestCost([...susu, gula]), unpricedMaterials([...susu, gula])], [null, null, ['Gula']]);
+  });
+
+  it('bahan yang dipakai dua produk tidak dihitung dua kali', () => {
+    const batches = [batch('a', 'Susu', 100, 10), batch('a', 'Susu', 100, 10, { product_id: 'teh' })];
+    const plans = planProducts(batches, new Map([['kopi', 8], ['teh', 5]]));
+    assert.deepEqual([plans.get('kopi')!.max, plans.get('teh')!.max, plans.get('teh')!.materials[0]!.short], [10, 2, 30]);
+  });
+});
 
 describe('tanggal WIB', () => {
   it('berganti hari pukul 00.00 WIB, bukan 07.00', () => {
@@ -512,5 +556,65 @@ describe('jadwal konten mingguan', () => {
     assert.equal(mediaTypeFor(options, { media_type: 'carousel' }, 'Instagram'), 'carousel');
     assert.equal(mediaTypeFor(options, { media_type: 'story' }, 'TikTok'), null);
     assert.equal(mediaTypeFor({ ...options, facebook_single_image: false }, { media_type: 'carousel' }, 'Facebook'), 'carousel');
+  });
+});
+
+describe('satuan besar', () => {
+  const karton = { pack_unit: 'karton', pack_size: 24 };
+
+  it('jumlah ditulis dalam satuan besar dan sisanya', () => {
+    const tulis = (quantity: number, pack = {}) => formatPacked(quantity, 'botol', pack);
+    assert.deepEqual([246, 240, 6, 0].map((quantity) => tulis(quantity, karton)), ['10 karton + 6 botol', '10 karton', '6 botol', '0 botol']);
+    assert.equal(tulis(1246), '1.246 botol');
+    // isi berdesimal, misalnya jeriken 2,5 liter
+    assert.equal(formatPacked(8.7, 'liter', { pack_unit: 'jeriken', pack_size: '2.50' }), '3 jeriken + 1,2 liter');
+  });
+
+  it('harga karton yang tidak habis dibagi tetap pas saat dikali lagi', () => {
+    for (const [harga, isi, jumlah] of [[100000, 24, 100000], [99999, 7, 14285], [576000, 24, 10]] as const) {
+      const satuan = toUnitPrice(harga, isi);
+      assert.equal(toPackPrice(satuan, isi), harga);
+      assert.equal(Math.round(satuan * isi * jumlah), harga * jumlah);
+    }
+    assert.deepEqual([readPrice('24000'), readPrice('4166.66666667')], ['24000.00', '4166.66666667']);
+  });
+
+  it('dokumen memakai satuan yang dibeli selama kartonnya utuh', () => {
+    const baris = { unit: 'botol', price: 24000, ...karton };
+    assert.deepEqual(toBoughtUnit({ ...baris, quantity: 240 }), { quantity: 10, unit: 'karton', price: 576000 });
+    assert.deepEqual(toBoughtUnit({ ...baris, quantity: 26 }), { quantity: 26, unit: 'botol', price: 24000 });
+    assert.deepEqual([shownPrice({ ...baris, quantity: 26 }), shownPrice({ ...baris, quantity: 2 })], [576000, 24000]);
+  });
+});
+
+describe('klaim promo supplier', () => {
+  const barang = [{ id: 'rose', name: 'Rose', unit: 'botol' }];
+  const pakai = (items: object[], lain: object) =>
+    ({ sales_order_id: 'so', debit_note_id: null, sales_order: { status: 'sent', items }, ...lain }) as unknown as TradePromoUsage;
+  const kembali = (jumlah: Record<string, number>, pending: string[] = []) => ({ refunded: new Map(Object.entries(jumlah)), pending: new Set(pending) });
+
+  it('potongan hanya diklaim untuk barang yang tidak kembali, sebesar bagian yang ditanggung', () => {
+    const promo = { form: 'percent' as const, value: 5, products: barang, buy_quantity: null, free_quantity: null, free_product: null };
+    const item = { id: 'a', product_id: 'rose', quantity: 300, price: '23750', normal_price: '25000', is_bonus: false };
+    const penuh = pakai([item], { given_amount: 375000, covered_amount: 375000 });
+    assert.deepEqual(readClaim(promo, penuh, kembali({ a: 20 })), { state: 'ready', amount: 350000, quantity: 0 });
+    const separuh = pakai([item], { given_amount: 375000, covered_amount: 187500 });
+    assert.equal(readClaim(promo, separuh, kembali({ a: 150 })).amount, 93750);
+    assert.equal(readClaim(promo, penuh, kembali({ a: 300 })).state, 'empty');
+    assert.equal(readClaim(promo, penuh, kembali({}, ['so'])).state, 'returning');
+  });
+
+  it('barang gratis mengikuti jumlah yang tetap dibeli', () => {
+    const promo = { form: 'goods' as const, value: 18000, products: barang, buy_quantity: 100, free_quantity: 5, free_product: { id: 'rose', name: 'Rose', unit: 'botol' } };
+    const usage = pakai(
+      [
+        { id: 'a', product_id: 'rose', product_name: 'Rose', quantity: 300, price: '25000', normal_price: null, is_bonus: false },
+        { id: 'c', product_id: null, product_name: 'Botol (Bonus)', quantity: 15, price: '0', normal_price: null, is_bonus: true },
+        { id: 'b', product_id: 'rose', product_name: 'Rose (Bonus)', quantity: 15, price: '0', normal_price: null, is_bonus: true },
+      ],
+      { given_quantity: 15, covered_quantity: 15 }
+    );
+    assert.deepEqual(readClaim(promo, usage, kembali({ a: 100 })), { state: 'ready', amount: 180000, quantity: 10 });
+    assert.equal(readClaim(promo, usage, kembali({ b: 12 })).quantity, 3);
   });
 });

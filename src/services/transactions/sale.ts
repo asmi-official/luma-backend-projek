@@ -2,8 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import type { MidtransAccount } from '../../clients/midtrans';
+import { sellsDirectly } from '../company/business-type';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
+import { lockMaterials } from '../material-uses/service';
 import type PaymentGateway from '../payment-gateway/model';
 import { requireActivePaymentMethod, requireConnectedGateway } from '../payment-methods/service';
 import { findActivePromos } from '../promos/repository';
@@ -17,7 +19,7 @@ import { assertPayableAmount, requestPayment, type OnlinePayment, type PaymentRe
 import { getPromoPrice, getTotals } from './pricing';
 
 /** Asal transaksi di flex_params TRANSACTION_SOURCE */
-export type SaleSource = 'LUMA' | 'QR MENU';
+export type SaleSource = 'LUMA' | 'QR MENU' | 'SALES ORDER';
 
 interface SaleInput {
   source: SaleSource;
@@ -27,10 +29,10 @@ interface SaleInput {
   total: number | undefined;
 }
 
-type SaleBranch = { id: string; owner_id: string; tax_rate: string | number };
+type SaleBranch = { id: string; owner_id: string; tax_rate: string | number; business_type_id: string };
 
 // nomor ini juga menjadi order_id di Midtrans, supaya owner bisa mencocokkannya dengan dashboard Midtrans
-const createTransactionNo = (): string => {
+export const createTransactionNo = (): string => {
   const day = wibDate(new Date()).replace(/-/g, '');
   return `TRX-${day}-${randomBytes(6).toString('hex').toUpperCase()}`;
 };
@@ -41,10 +43,19 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
   const products = await lockProducts(ids, company_id, t);
   if (products.length !== ids.length) throw new NotFoundError('Ada produk yang tidak ditemukan di cabang ini');
 
+  const made = products.filter(({ made_to_order }) => made_to_order);
+  const plans = await lockMaterials(new Map(made.map(({ id }) => [id, quantities.get(id)!])), t);
   const problems = products.flatMap((product) => {
     if (!product.active) return [`${product.name} sedang tidak aktif`];
-    if (product.stock < quantities.get(product.id)!) return [`Stok ${product.name} tersisa ${product.stock}`];
-    return [];
+    if (Number(product.sell_price) <= 0) return [`${product.name} belum punya harga jual`];
+    const quantity = quantities.get(product.id)!;
+    if (product.made_to_order) {
+      const { max, materials } = plans.get(product.id)!;
+      if (materials.length === 0) return [`Bahan ${product.name} belum diisi`];
+      if (max >= quantity) return [];
+      return [max === 0 ? `Bahan ${product.name} habis` : `Bahan ${product.name} hanya cukup untuk ${max}`];
+    }
+    return product.stock < quantity ? [`Stok ${product.name} tersisa ${product.stock}`] : [];
   });
   if (problems.length > 0) throw new ConflictError(`Pembayaran dibatalkan: ${problems.join(', ')}`);
 
@@ -63,15 +74,25 @@ const prepareItems = async (quantities: Map<string, number>, owner_id: string, c
       price,
       cost_price: Number(product.cost_price),
       promo_id: price < normal_price ? product.promo_id : null,
+      made_to_order: product.made_to_order,
     };
   });
 };
 
-/** Isi penjualan yang sama untuk Kasir dan pesanan pelanggan */
-export const prepareSale = async ({ source, method, quantities, total }: SaleInput, { id: company_id, owner_id, tax_rate }: SaleBranch, t: Transaction) => {
-  const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
+export const requireSaleSource = async (source: SaleSource, t: Transaction): Promise<string> => {
   const [source_id] = await findFlexParamIdsByName(TRANSACTION_SOURCE_TYPE_PARAM, [source], t);
   if (!source_id) throw new InternalServerError('Master data asal transaksi belum ada, jalankan migration');
+  return source_id;
+};
+
+/** Isi penjualan yang sama untuk Kasir dan pesanan pelanggan */
+export const prepareSale = async ({ source, method, quantities, total }: SaleInput, branch: SaleBranch, t: Transaction) => {
+  const { id: company_id, owner_id, tax_rate } = branch;
+  if (!(await sellsDirectly(branch, t))) {
+    throw new ConflictError('Jenis usaha cabang ini Supply Chain, jadi tidak menerima penjualan lewat Kasir dan menu QR.');
+  }
+  const paymentMethod = await requireActivePaymentMethod(owner_id, method, t);
+  const source_id = await requireSaleSource(source, t);
 
   const items = await prepareItems(quantities, owner_id, company_id, t);
   const totals = getTotals(items, Number(tax_rate));
@@ -81,7 +102,9 @@ export const prepareSale = async ({ source, method, quantities, total }: SaleInp
   return { items, data: { transaction_no: createTransactionNo(), source_id, payment_method_id: paymentMethod.id, ...totals, company_id, owner_id } };
 };
 
-export type SaleItems = Awaited<ReturnType<typeof prepareSale>>['items'];
+type PreparedItem = Awaited<ReturnType<typeof prepareSale>>['items'][number];
+/** product_id kosong = barang gratis SO yang bukan produk */
+export type SaleItems = (Omit<PreparedItem, 'product_id'> & { product_id: string | null })[];
 
 export const toAccount = ({ environment, server_key }: PaymentGateway): MidtransAccount => ({ environment, serverKey: decrypt(server_key) });
 
@@ -96,6 +119,7 @@ interface OnlineSale {
   items: SaleItems;
   payment: OnlinePayment;
   account: MidtransAccount;
+  va_expiry_minutes?: number;
 }
 
 /**
@@ -103,7 +127,7 @@ interface OnlineSale {
  * kunci stok tidak ditahan selama menunggu Midtrans.
  */
 export const createOnlineSale = async (
-  { data, items, payment, account }: OnlineSale,
+  { data, items, payment, account, va_expiry_minutes }: OnlineSale,
   toProof: (proof: PaymentProof, reply: PaymentReply) => PaymentProof = (proof) => proof
 ) => {
   const id = randomUUID();
@@ -113,6 +137,7 @@ export const createOnlineSale = async (
     transaction_no: data.transaction_no,
     total: Number(data.total),
     callbackUrl: base && `${base}/api/transactions/${id}/midtrans-callback`,
+    va_expiry_minutes,
   });
 
   // disimpan sebelum cara membayarnya dikirim ke client, jadi tidak ada yang bisa dibayar tanpa catatan

@@ -4,11 +4,15 @@ import {
   checkPaymentService,
   createTransactionService,
   getAllTransactionsService,
+  getCustomerOrdersService,
   getTransactionByIdService,
+  getTransactionMaterialsService,
   midtransCallbackService,
   refundTransactionService,
   sendReceiptService,
+  setOrderDeliveredService,
 } from './service';
+import type { CustomerOrderListQuery } from './types';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import {
@@ -49,9 +53,35 @@ export const getAllTransactions = async (req: Request, res: Response): Promise<v
   }
 };
 
+export const getCustomerOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { page, limit } = parsePagination(req.query as Record<string, unknown>);
+    const { rows, count } = await getCustomerOrdersService(req.user!, req.query as CustomerOrderListQuery, page, limit);
+    sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil pesanan pelanggan');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const setOrderDelivered = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await setOrderDeliveredService(req.params['id'] as string, req.body, req.user!), 'Status pesanan diperbarui');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
 export const getTransactionById = async (req: Request, res: Response): Promise<void> => {
   try {
     sendSuccess(res, await getTransactionByIdService(req.params['id'] as string, req.user!), 'Berhasil mengambil detail transaksi');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getTransactionMaterials = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getTransactionMaterialsService(req.params['id'] as string, req.user!), 'Berhasil mengambil bahan yang terpakai');
   } catch (err) {
     handleError(err, res);
   }

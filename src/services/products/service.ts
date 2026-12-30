@@ -17,7 +17,11 @@ import { assertBranchAccess, assertSameBranch, branchCondition, resolveBranch, r
 import { deleteDocumentService, saveAttachment } from '../documents/service';
 import { findFlexParamById } from '../flex-params/repository';
 import Promo from '../promos/model';
-import { NotFoundError, ConflictError, BadRequestError } from '../../utils/app-error';
+import { NotFoundError, ConflictError, BadRequestError, invalid } from '../../utils/app-error';
+import { assertCanBeMadeToOrder, assertDeletable, readStockCorrection } from './guards';
+import { startAutoCost, syncProductCosts, withCostState } from './costing';
+import { readRecipe, withMakeable } from './makeable';
+import { parseSupply } from './supply';
 import { CreateProductInput, UpdateProductInput } from './types';
 
 // request multipart/form-data mengirim semua nilai sebagai string, jadi "false" / "0"
@@ -26,6 +30,15 @@ const toBoolean = (value: unknown): boolean => {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') return !['false', '0', '', 'null'].includes(value.toLowerCase().trim());
   return Boolean(value);
+};
+
+const MAX_EXTRA_COST = 1e10;
+
+/** Yang tidak dikirim tidak berubah */
+const parseCosting = ({ auto_cost, extra_cost }: Pick<UpdateProductInput, 'auto_cost' | 'extra_cost'>) => {
+  const extra = Number(extra_cost || 0);
+  if (!Number.isInteger(extra) || extra < 0 || extra >= MAX_EXTRA_COST) throw invalid('extra_cost', 'Biaya lain harus dalam rupiah, minimal 0');
+  return { ...(auto_cost !== undefined && { auto_cost: toBoolean(auto_cost) }), ...(extra_cost !== undefined && { extra_cost: extra }) };
 };
 
 // kategori harus dari cabang yang sama dengan produknya
@@ -86,8 +99,11 @@ export const createProductService = async (
       category_id: input.category_id,
       unit: input.unit,
       cost_price: Number(input.cost_price ?? 0),
+      ...parseCosting(input),
       sell_price: Number(input.sell_price ?? 0),
-      stock: Number(input.stock ?? 0),
+      made_to_order: toBoolean(input.made_to_order),
+      stock: toBoolean(input.made_to_order) ? 0 : Number(input.stock ?? 0),
+      ...parseSupply(input, { unit: input.unit }),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
       photo_id: photo.id,
@@ -134,7 +150,7 @@ export const getAllProductsService = async (
   const { active: _active, ...whereWithoutActive } = effectiveWhere as Record<string, unknown>;
   const summary = await countProductsByActive(whereWithoutActive as WhereOptions, t);
 
-  return { rows, count, ...summary };
+  return { rows: await withCostState(await withMakeable(rows, t), t), count, ...summary };
 };
 
 export const getProductByIdService = async (
@@ -152,6 +168,12 @@ export const getProductByIdService = async (
 
   return product;
 };
+
+export const getProductDetailService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
+  (await withCostState(await withMakeable([await getProductByIdService(id, requester, t)], t), t))[0]!;
+
+export const getProductRecipeService = async (id: string, requester: { user_id: string; role: string }, t: Transaction) =>
+  readRecipe((await getProductByIdService(id, requester, t)).id, t);
 
 export const updateProductService = async (
   id: string,
@@ -177,6 +199,10 @@ export const updateProductService = async (
     await assertBranchCategory(input.category_id, { owner_id, company_id }, t);
   }
 
+  const made_to_order = input.made_to_order === undefined ? product.made_to_order : toBoolean(input.made_to_order);
+  if (made_to_order && !product.made_to_order) await assertCanBeMadeToOrder(product, t);
+  const costing = parseCosting(input);
+  const auto_cost = costing.auto_cost ?? product.auto_cost;
   const photo = await saveAttachment(
     file,
     { id: product.photo_id, url: product.photo_url },
@@ -192,9 +218,13 @@ export const updateProductService = async (
       category_id: input.category_id,
       unit: input.unit,
       description: input.description,
-      cost_price: input.cost_price !== undefined ? Number(input.cost_price) : product.cost_price,
+      cost_price: input.cost_price !== undefined && !auto_cost ? Number(input.cost_price) : product.cost_price,
+      ...costing,
       sell_price: input.sell_price !== undefined ? Number(input.sell_price) : product.sell_price,
-      stock: input.stock !== undefined ? Number(input.stock) : product.stock,
+      made_to_order,
+      // yang dibuat saat dipesan mengirim jumlah hitungan, bukan stoknya
+      ...(!made_to_order && (await readStockCorrection(product, input, requester.email, t))),
+      ...parseSupply(input, product),
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
       photo_id: photo.id,
       photo_url: photo.url,
@@ -203,7 +233,10 @@ export const updateProductService = async (
     t
   );
 
-  return findProductById(id, t);
+  if (auto_cost && !product.auto_cost) await startAutoCost([await getProductByIdService(id, requester, t)], t);
+  else if (auto_cost) await syncProductCosts([id], t);
+
+  return getProductDetailService(id, requester, t);
 };
 
 // 1 produk tidak boleh terikat 2 promo yang sama-sama berjalan.
@@ -315,6 +348,7 @@ export const deleteProductService = async (
   t: Transaction
 ) => {
   const product = await getProductByIdService(id, requester, t);
+  await assertDeletable(id, t);
 
   if (product.photo_id) {
     await deleteDocumentService(product.photo_id, requester.email, t);

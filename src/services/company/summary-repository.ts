@@ -1,5 +1,7 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { returnRefunds } from '../return-orders/refund-sql';
+import { isSold } from '../transactions/sold-sql';
 import { wibDayStart } from '../../utils/time';
 
 /** Tanggal WIB (YYYY-MM-DD), keduanya ikut dihitung */
@@ -13,7 +15,7 @@ export interface BranchTotals {
   expense_count: number;
 }
 
-/** Penjualan Lunas (menurut waktu lunasnya) dan pengeluaran Selesai, satu baris untuk tiap cabang yang diminta */
+/** Penjualan Lunas (menurut waktu lunasnya) dikurangi uang return, dan pengeluaran Selesai, satu baris untuk tiap cabang yang diminta */
 export const findBranchTotals = async (
   company_ids: string[],
   { from, to }: DateRange,
@@ -26,11 +28,14 @@ export const findBranchTotals = async (
   const rows = await sequelize.query<Record<keyof BranchTotals, string>>(
     `WITH sales AS (
        SELECT company_id, SUM(total) AS total, COUNT(*) AS count FROM transactions
-       WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test
+       WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test
          AND created_at >= CAST(:start AS timestamptz) - INTERVAL '1 day'
          AND COALESCE(paid_at, created_at) >= :start
          AND COALESCE(paid_at, created_at) < CAST(:last AS timestamptz) + INTERVAL '1 day'
        GROUP BY company_id
+     ), refunds AS (
+       SELECT company_id, SUM(refund_amount) AS total
+       FROM (${returnRefunds('IN (:company_ids)', ':start', "CAST(:last AS timestamptz) + INTERVAL '1 day'")}) r GROUP BY company_id
      ), expenses AS (
        SELECT company_id, SUM(total_amount) AS total, COUNT(*) AS count FROM purchases
        WHERE company_id IN (:company_ids) AND status = 'Selesai' AND deleted_at IS NULL
@@ -38,10 +43,11 @@ export const findBranchTotals = async (
        GROUP BY company_id
      )
      SELECT c.id AS company_id,
-       COALESCE(s.total, 0) AS sales_total, COALESCE(s.count, 0) AS transaction_count,
+       COALESCE(s.total, 0) - COALESCE(r.total, 0) AS sales_total, COALESCE(s.count, 0) AS transaction_count,
        COALESCE(e.total, 0) AS expense_total, COALESCE(e.count, 0) AS expense_count
      FROM companies c
        LEFT JOIN sales s ON s.company_id = c.id
+       LEFT JOIN refunds r ON r.company_id = c.id
        LEFT JOIN expenses e ON e.company_id = c.id
      WHERE c.id IN (:company_ids)`,
     {
@@ -77,7 +83,7 @@ export interface BranchActivity {
 
 const ACTIVITY_SOURCES: Record<ActivityType, string> = {
   sale: `SELECT 'sale' AS type, id, transaction_no AS title, total AS amount, user_id, created_at
-    FROM transactions WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test`,
+    FROM transactions WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test`,
   expense: `SELECT 'expense' AS type, id, purchase_number AS title, total_amount AS amount, user_id, created_at
     FROM purchases WHERE company_id IN (:company_ids) AND status = 'Selesai' AND deleted_at IS NULL`,
   stock_in: `SELECT 'stock_in' AS type, id, name AS title, NULL::numeric AS amount, user_id, created_at

@@ -1,15 +1,18 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import type TransactionItem from '../transaction-items/model';
 
 // - pending   : QRIS, nomor VA, atau tagihan e-wallet sudah dibuat, uangnya belum diterima
 // - paid      : lunas, stok produk sudah berkurang
+// - partial   : DP atau pelunasan Sales Order. Belum penjualan; penjualannya satu transaksi penuh saat SO-nya lunas
 // - cancelled : tidak jadi dibayar
 // - refunded  : uangnya dikembalikan penuh
-export type TransactionStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
+export type TransactionStatus = 'pending' | 'paid' | 'partial' | 'cancelled' | 'refunded';
 
 /** Bukti pembayaran dari pihak yang menerima uangnya. Isinya disalin apa adanya dari balasan mereka */
 export interface PaymentProof {
-  provider: 'MIDTRANS';
+  /** TRANSFER = ke rekening cabang, dicocokkan sendiri oleh supplier dengan bukti dari customer */
+  provider: 'MIDTRANS' | 'TRANSFER';
   transaction_id: string | null;
   /** Nomor referensi dari penyedia QRIS, kalau dikirim Midtrans */
   reference_id: string | null;
@@ -23,6 +26,9 @@ export interface PaymentProof {
   va_number?: string;
   /** Khusus Mandiri: kode perusahaan yang diisi bersama va_number */
   biller_code?: string;
+  /** Khusus TRANSFER: rekening tujuan dan file buktinya */
+  account_no?: string;
+  proof_url?: string;
   /** Waktu WIB dari Midtrans */
   settlement_time: string | null;
   /** Khusus pesanan pelanggan yang belum dibayar: cara membayarnya, supaya link pesanannya bisa dibuka lagi */
@@ -57,6 +63,7 @@ export interface TransactionAttributes {
   is_test: boolean;            // dibayar lewat Midtrans Sandbox: tidak memotong stok dan tidak dihitung sebagai penjualan
   shift_id?: string | null;        // cashier_shifts tempat uangnya masuk; kosong = tidak lewat layar Kasir
   refund_shift_id?: string | null; // cashier_shifts yang mengembalikan uangnya
+  refund_restocked?: boolean | null; // saat dibatalkan, barangnya masih bisa dijual dan stoknya kembali; kosong = tidak ada stok yang dipotong
   company_id: string;
   owner_id: string;
   user_id: string;             // kasir; Owner untuk pesanan pelanggan dari menu QR
@@ -64,6 +71,9 @@ export interface TransactionAttributes {
   customer_phone?: string | null; // nomor WhatsApp-nya, 08xx
   invoice_sent_at?: Date | null;  // invoice terkirim otomatis lewat WhatsApp ke pelanggan
   invoice_error?: string | null;  // alasan invoice otomatisnya gagal
+  delivered_at?: Date | null;     // pesanan menu QR sudah sampai ke pelanggan; kosong = masih di Order Customer
+  sales_order_id?: string | null; // pembayaran Sales Order: tidak memotong stok, dipantau di menu Sales Order
+  return_order_id?: string | null; // return yang membatalkannya: penjualannya dikurangi di tanggal uang kembali, bukan dihapus dari tanggal lunas
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -71,7 +81,7 @@ export interface TransactionAttributes {
 }
 
 export interface TransactionCreationAttributes
-  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error'> {}
+  extends Optional<TransactionAttributes, 'id' | 'status_note' | 'cash_received' | 'paid_at' | 'refunded_at' | 'refunded_by' | 'shift_id' | 'refund_shift_id' | 'refund_restocked' | 'payment_proof' | 'is_test' | 'customer_name' | 'customer_phone' | 'invoice_sent_at' | 'invoice_error' | 'delivered_at' | 'sales_order_id' | 'return_order_id'> {}
 
 class SalesTransaction
   extends Model<TransactionAttributes, TransactionCreationAttributes>
@@ -96,6 +106,7 @@ class SalesTransaction
   declare is_test: boolean;
   declare shift_id: string | null;
   declare refund_shift_id: string | null;
+  declare refund_restocked: boolean | null;
   declare company_id: string;
   declare owner_id: string;
   declare user_id: string;
@@ -103,7 +114,11 @@ class SalesTransaction
   declare customer_phone: string | null;
   declare invoice_sent_at: Date | null;
   declare invoice_error: string | null;
+  declare delivered_at: Date | null;
+  declare sales_order_id: string | null;
+  declare return_order_id: string | null;
   declare created_at: Date;
+  declare items: TransactionItem[];
   declare created_by: string;
   declare updated_at: Date;
   declare updated_by: string;
@@ -140,6 +155,7 @@ SalesTransaction.init(
     is_test: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     shift_id: { type: DataTypes.UUID, allowNull: true },
     refund_shift_id: { type: DataTypes.UUID, allowNull: true },
+    refund_restocked: { type: DataTypes.BOOLEAN, allowNull: true },
     company_id: { type: DataTypes.UUID, allowNull: false },
     owner_id: { type: DataTypes.UUID, allowNull: false },
     user_id: { type: DataTypes.UUID, allowNull: false },
@@ -147,6 +163,9 @@ SalesTransaction.init(
     customer_phone: { type: DataTypes.STRING(20), allowNull: true },
     invoice_sent_at: { type: DataTypes.DATE, allowNull: true },
     invoice_error: { type: DataTypes.STRING(255), allowNull: true },
+    delivered_at: { type: DataTypes.DATE, allowNull: true },
+    sales_order_id: { type: DataTypes.UUID, allowNull: true },
+    return_order_id: { type: DataTypes.UUID, allowNull: true },
     created_by: { type: DataTypes.STRING(255), allowNull: false },
     updated_by: { type: DataTypes.STRING(255), allowNull: false },
   },

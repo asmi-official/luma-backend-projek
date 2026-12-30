@@ -16,6 +16,7 @@ import {
   findSalesByTime,
   findSalesTotals,
   findTopProductPair,
+  findUnpaidFigures,
   PRODUCT_SORTS,
   type ProductFigures,
   type ProductSales,
@@ -86,6 +87,7 @@ export const getDashboardService = async (query: DashboardQuery, requester: Requ
   return {
     period: { from, to, unit },
     ...(await loadSalesFigures(scope, t)),
+    ...(await findUnpaidFigures(scope, t)),
     activities: await findBranchActivities(scope.company_ids, { limit: ACTIVITY_ITEMS }, t),
   };
 };

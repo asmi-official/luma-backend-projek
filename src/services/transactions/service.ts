@@ -2,7 +2,7 @@ import { Op, OrderItem, Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import logger from '../../config/logger';
 import { expireMidtransPayment, getMidtransPayment, type MidtransAccount, type MidtransPayment } from '../../clients/midtrans';
-import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId } from '../access/service';
+import { assertBranchAccess, branchCondition, branchScope, resolveBranch, resolveOwnerId } from '../access/service';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { TRANSACTION_SOURCE_TYPE_PARAM } from '../flex-params/model';
 import { findPaymentGatewayByEnvironment } from '../payment-gateway/repository';
@@ -14,27 +14,32 @@ import {
 import { holdRefundShift } from '../cashier-shifts/repository';
 import { holdOwnShift } from '../cashier-shifts/service';
 import { notifyPayment, notifyRefund, notifySale } from '../notifications/events';
+import { findUsedMaterials, parseIsMade } from '../material-uses/service';
+import { findRefundedReturns, sumReturnRefunds } from '../return-orders/repository';
+import { sendOrderInvoice } from '../sales-orders/delivery';
+import { assertRefundableOutsideReturn, settleSalesOrder } from '../sales-orders/settlement';
 import { sendCashierReceipt, sendPaidInvoice } from '../whatsapp/service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import {
   createTransaction,
   findAllTransactions,
+  findCustomerOrders,
+  findPendingOrderPayments,
   findPendingTransaction,
   findPendingTransactions,
   findTransactionById,
   lockTransaction,
   markPendingTransaction,
-  reduceProductStock,
-  returnProductStock,
   searchCondition,
   summarizeTransactions,
   updateTransaction,
 } from './repository';
 import type SalesTransaction from './model';
 import { createOnlineSale, prepareSale, requirePaymentAccount, toAccount } from './sale';
-import { assertEnoughCash, parseItems, parsePayment, parseRefundReason, type PaymentChoice } from './validation';
-import type { CreateTransactionInput, Requester, TransactionListQuery } from './types';
+import { returnSaleStock, takeSaleStock } from './stock';
+import { assertEnoughCash, parseDelivered, parseItems, parseOrderState, parsePayment, parseRefundReason, parseSellable, type PaymentChoice } from './validation';
+import type { CreateTransactionInput, CustomerOrderListQuery, Requester, TransactionListQuery } from './types';
 
 const NOT_FOUND = 'Transaksi tidak ditemukan';
 
@@ -44,10 +49,10 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
 
   return sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
-    const { id: company_id, tax_rate } = await resolveBranch(requester, owner_id, input.company_id, t);
+    const { id: company_id, tax_rate, business_type_id } = await resolveBranch(requester, owner_id, input.company_id, t);
     const sale = await prepareSale(
       { source: 'LUMA', method: payment.method, quantities, total: input.total },
-      { id: company_id, owner_id, tax_rate },
+      { id: company_id, owner_id, tax_rate, business_type_id },
       t
     );
     const { items } = sale;
@@ -62,7 +67,7 @@ const prepareTransaction = (input: CreateTransactionInput, payment: PaymentChoic
       const { cash_received } = payment;
       assertEnoughCash(cash_received, data.total);
       const transaction = await createTransaction({ ...data, cash_received, status: 'paid', paid_at: new Date() }, items, t);
-      await notifySale(transaction, await reduceProductStock(transaction.id, requester.email, t), t);
+      await notifySale(transaction, await takeSaleStock(transaction, requester.email, t), t);
       return { transaction: await findTransactionById(transaction.id, t) };
     }
     return { data, items, payment, account: await requirePaymentAccount(payment, data.total, owner_id, t) };
@@ -91,12 +96,18 @@ const recordPayment = (id: string, payment: MidtransPayment, updated_by: string)
       await updateTransaction(id, { status: 'cancelled', status_note: transaction.status_note ?? EXPIRED_NOTE, payment_proof: payment.proof, updated_by }, t);
       return null;
     }
+    if (transaction.sales_order_id) {
+      // pesanan partai dibuat dulu sesudah lunas, jadi stok produknya tidak dipotong
+      const settlement = await settleSalesOrder(transaction, payment.paid_at, updated_by, t);
+      await updateTransaction(id, { ...settlement, paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
+      return transaction;
+    }
     if (transaction.is_test) {
       await updateTransaction(id, { status: 'paid', paid_at: payment.paid_at, payment_proof: payment.proof, updated_by }, t);
       return transaction;
     }
     // uangnya sudah diterima, jadi transaksinya tetap lunas walaupun stoknya ternyata kurang
-    const products = await reduceProductStock(id, updated_by, t);
+    const products = await takeSaleStock(transaction, updated_by, t);
     const short = products.filter((product) => product.is_short).map((product) => product.product_name);
     await updateTransaction(
       id,
@@ -119,7 +130,8 @@ const applyPayment = async (id: string, payment: MidtransPayment, updated_by: st
   if (payment.status === 'pending') return;
   const paid = await recordPayment(id, payment, updated_by);
   // sesudah commit, supaya kunci stok tidak menunggu WhatsApp
-  if (paid) await sendPaidInvoice(paid);
+  if (!paid) return;
+  await (paid.sales_order_id ? sendOrderInvoice(paid.sales_order_id) : sendPaidInvoice(paid));
 };
 
 /** Mode asal transaksinya, karena owner bisa mengganti mode selagi pembayarannya masih ditunggu */
@@ -140,7 +152,16 @@ const readOwnTransaction = async (id: string, requester: Requester, t: Transacti
 
 const findOwnTransaction = (id: string, requester: Requester) => sequelize.transaction((t) => readOwnTransaction(id, requester, t));
 
-export const getTransactionByIdService = findOwnTransaction;
+/** Dengan return yang mengurangi nilainya, untuk transaksi Sales Order */
+export const getTransactionByIdService = (id: string, requester: Requester) =>
+  sequelize.transaction(async (t) => {
+    const transaction = await readOwnTransaction(id, requester, t);
+    const { sales_order_id } = transaction;
+    return { ...transaction.toJSON(), returns: sales_order_id ? await findRefundedReturns(sales_order_id, t) : [] };
+  });
+
+export const getTransactionMaterialsService = (id: string, requester: Requester) =>
+  sequelize.transaction(async (t) => findUsedMaterials(id, (await readOwnTransaction(id, requester, t)).company_id, t));
 
 /** Mengirim struk PDF ke WhatsApp pembeli dari nomor usahanya */
 export const sendReceiptService = async (id: string, input: { phone?: unknown } | undefined, requester: Requester): Promise<void> => {
@@ -150,45 +171,92 @@ export const sendReceiptService = async (id: string, input: { phone?: unknown } 
 };
 
 /**
- * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan dan stok produknya kembali.
+ * Membatalkan transaksi yang sudah lunas: tidak lagi dihitung sebagai penjualan.
+ * Stok produk hanya kembali kalau barangnya masih bisa dijual (`is_sellable`), dan bahan produk yang dibuat saat dipesan
+ * hanya kalau pesanannya belum dibuat (`is_made`).
  * Uangnya dikembalikan kasir sendiri, juga untuk QRIS; Luma tidak menarik uang dari Midtrans.
+ * Untuk Sales Order hanya pembayaran gandanya; uang SO dikembalikan lewat Return.
  */
-export const refundTransactionService = async (id: string, input: { reason?: unknown } | undefined, requester: Requester) => {
+export const refundTransactionService = async (id: string, input: { reason?: unknown; is_made?: unknown; is_sellable?: unknown } | undefined, requester: Requester) => {
   const reason = parseRefundReason(input?.reason);
+  const is_sellable = parseSellable(input?.is_sellable);
   return sequelize.transaction(async (t) => {
-    await readOwnTransaction(id, requester, t);
+    const { items } = await readOwnTransaction(id, requester, t);
     const transaction = (await lockTransaction(id, t))!;
     if (transaction.status !== 'paid') throw new ConflictError('Hanya transaksi lunas yang bisa dibatalkan');
-
+    if (transaction.sales_order_id) await assertRefundableOutsideReturn(transaction.sales_order_id, t);
+    const is_made = !transaction.is_test && items.some(({ made_to_order }) => made_to_order) ? parseIsMade(input?.is_made) : false;
+    const hasStock = !transaction.is_test && !transaction.sales_order_id && items.some(({ made_to_order }) => !made_to_order);
     const refund_shift_id = await holdRefundShift(transaction.company_id, transaction.shift_id, requester.user_id, t);
     await updateTransaction(
       id,
-      { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, updated_by: requester.email },
+      { status: 'refunded', status_note: reason, refunded_at: new Date(), refunded_by: requester.user_id, refund_shift_id, refund_restocked: hasStock ? is_sellable : null, updated_by: requester.email },
       t
     );
-    // pembayaran tes tidak pernah memotong stok
-    if (!transaction.is_test) await returnProductStock(id, requester.email, t);
+    // pembayaran tes dan Sales Order tidak pernah memotong stok
+    if (!transaction.is_test && !transaction.sales_order_id) await returnSaleStock(id, { is_made, is_sellable }, requester.email, t);
     const refunded = (await findTransactionById(id, t))!;
     if (!transaction.is_test) await notifyRefund(refunded, reason, t);
     return refunded;
   });
 };
 
-/** Mencocokkan transaksi yang belum lunas dengan Midtrans; `cancel` menutup QR, nomor VA, atau tagihannya lebih dulu */
+/** Pesanan dari menu QR untuk layar Order Customer. Yang belum dibayar tidak ikut, supaya tidak telanjur dibuat */
+export const getCustomerOrdersService = async (
+  requester: Requester,
+  { order_state, company_id, search }: CustomerOrderListQuery,
+  page: number,
+  limit: number
+) => {
+  const state = parseOrderState(order_state);
+  return sequelize.transaction(async (t) => {
+    const scope = [await branchScope(requester, await resolveOwnerId(requester, t), company_id, t)];
+    if (search?.trim()) scope.push(searchCondition(search.trim()));
+    return findCustomerOrders(state, scope, page, limit, t);
+  });
+};
+
+/** Menandai pesanan sudah sampai ke pelanggan; `delivered` false mengembalikannya kalau salah tekan */
+export const setOrderDeliveredService = async (id: string, input: { delivered?: unknown } | undefined, requester: Requester) => {
+  const delivered = parseDelivered(input?.delivered);
+  return sequelize.transaction(async (t) => {
+    await readOwnTransaction(id, requester, t);
+    const transaction = (await lockTransaction(id, t))!;
+    if (!transaction.customer_phone || transaction.sales_order_id) throw new NotFoundError('Pesanan tidak ditemukan');
+    if (transaction.status !== 'paid') throw new ConflictError('Hanya pesanan lunas yang bisa ditandai');
+    // dua karyawan bisa menekannya bersamaan; jam yang pertama yang dipakai
+    if (delivered !== (transaction.delivered_at !== null)) {
+      await updateTransaction(id, { delivered_at: delivered ? new Date() : null, updated_by: requester.email }, t);
+    }
+    return findTransactionById(id, t);
+  });
+};
+
+type PendingPayment = Pick<SalesTransaction, 'id' | 'transaction_no' | 'owner_id' | 'is_test'>;
+
+/** Mencocokkan satu pembayaran dengan Midtrans; `cancel_note` menutup QR, nomor VA, atau tagihannya lebih dulu */
+const checkPending = async (transaction: PendingPayment, updated_by: string, cancel_note?: string): Promise<void> => {
+  const { id, transaction_no } = transaction;
+  const account = await getAccount(transaction);
+  if (cancel_note) {
+    // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
+    await markPendingTransaction(id, cancel_note);
+    await expireMidtransPayment(account, transaction_no);
+  }
+  // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
+  await applyPayment(id, await getMidtransPayment(account, transaction_no), updated_by);
+};
+
 export const checkPaymentService = async (id: string, requester: Requester, { cancel = false } = {}) => {
   const transaction = await findOwnTransaction(id, requester);
   if (transaction.status !== 'pending') return transaction;
-
-  const account = await getAccount(transaction);
-  if (cancel) {
-    // dicatat sebelum pembayarannya ditutup, karena callback Midtrans bisa tiba sebelum balasannya
-    await markPendingTransaction(id, CANCELLED_NOTE);
-    await expireMidtransPayment(account, transaction.transaction_no);
-  }
-  // pelanggan bisa saja membayar tepat sebelum ditutup, jadi statusnya selalu dibaca dari Midtrans
-  const payment = await getMidtransPayment(account, transaction.transaction_no);
-  await applyPayment(id, payment, requester.email);
+  await checkPending(transaction, requester.email, cancel ? CANCELLED_NOTE : undefined);
   return findOwnTransaction(id, requester);
+};
+
+/** Menutup semua pembayaran Sales Order yang masih terbuka. Yang ternyata sudah dibayar tetap menjadi lunas */
+export const closeOrderPayments = async (sales_order_id: string, note: string, updated_by: string): Promise<void> => {
+  for (const transaction of await findPendingOrderPayments(sales_order_id)) await checkPending(transaction, updated_by, note);
 };
 
 /**
@@ -243,7 +311,9 @@ export const getAllTransactionsService = async (
   { search, payment_method, source }: TransactionListQuery,
   t: Transaction
 ) => {
+  // DP dan pelunasan dilihat di Sales Order-nya; di sini baru tampil sebagai satu penjualan saat lunas
   const conditions: WhereOptions[] = [await branchCondition(requester, 'company_id', t)];
+  const sales: WhereOptions = { status: { [Op.ne]: 'partial' } };
   if (payment_method) {
     conditions.push({ payment_method_id: { [Op.in]: await findFlexParamIdsByName(PAYMENT_METHOD_TYPE_PARAM, getPaymentMethodNames(payment_method), t) } });
   }
@@ -251,8 +321,14 @@ export const getAllTransactionsService = async (
   if (search?.trim()) conditions.push(searchCondition(search.trim()));
 
   const { status, ...rest } = where as Record<string, unknown>;
-  const scope = { ...rest, owner_id: await resolveOwnerId(requester, t), [Op.and]: conditions };
+  const owner_id = await resolveOwnerId(requester, t);
+  const scope = { ...rest, owner_id, [Op.and]: [...conditions, sales] };
   const list = await findAllTransactions(status === undefined ? scope : { ...scope, status }, order, page, limit, t);
   // ringkasan mengabaikan filter status, supaya jumlah tiap status tetap terlihat
-  return { ...list, summary: await summarizeTransactions(scope, t) };
+  const summary = await summarizeTransactions(scope, t);
+  // return punya tanggalnya sendiri dan tidak punya metode atau asal, jadi hanya dihitung kalau daftarnya tidak disaring lagi
+  const { created_at, company_id, ...others } = rest;
+  const isWhole = !payment_method && !source && !search?.trim() && Object.keys(others).length === 0;
+  const returnScope = { owner_id, ...(company_id !== undefined && { company_id }), ...(created_at !== undefined && { counted_at: created_at }), [Op.and]: conditions } as WhereOptions;
+  return { ...list, summary: { ...summary, total_returned: isWhole ? await sumReturnRefunds(returnScope, t) : 0 } };
 };

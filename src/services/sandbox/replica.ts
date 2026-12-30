@@ -123,10 +123,10 @@ const copyCatalog = async ({ t, own }: SeedContext, source: Source, newBranch: N
   );
   const products = await Product.bulkCreate(
     source.products.map((product) => {
-      const { sku, name, category, unit, sell_price, stock, description, promo_discount, active, photo_url } = product;
+      const { sku, name, category, unit, sell_price, stock, made_to_order, bulk_price, pack_unit, pack_size, pack_price, min_order, lead_time_days, description, promo_discount, active, photo_url } = product;
       return {
         // photo_id sengaja kosong: menghapus produk contoh tidak boleh ikut menghapus file foto aslinya
-        sku, name, category, unit, sell_price, stock, description, promo_discount, active, photo_url,
+        sku, name, category, unit, sell_price, stock, made_to_order, bulk_price, pack_unit, pack_size, pack_price, min_order, lead_time_days, description, promo_discount, active, photo_url,
         ...own,
         id: newProduct(product.id)!,
         cost_price: sampleCost(sell_price),

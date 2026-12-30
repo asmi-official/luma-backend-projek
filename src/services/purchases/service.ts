@@ -14,9 +14,10 @@ import {
 import { assertBranchAccess, branchCondition, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
+import { hasActiveClaim } from '../debit-notes/repository';
 import { findProductsByIds } from '../products/repository';
 import { assertOwnDocuments, deleteDocumentService, saveAttachment } from '../documents/service';
-import { NotFoundError, BadRequestError } from '../../utils/app-error';
+import { NotFoundError, BadRequestError, ConflictError } from '../../utils/app-error';
 import type { PurchaseItemCreationAttributes } from '../purchase-items/model';
 import { CreatePurchaseInput, UpdatePurchaseInput, PurchaseItemInput } from './types';
 
@@ -135,7 +136,7 @@ export const createPurchaseService = async (
   input: CreatePurchaseInput,
   requester: { user_id: string; role: string; email: string },
   t: Transaction,
-  file?: Express.Multer.File
+  { file, delivery_order_id }: { file?: Express.Multer.File; delivery_order_id?: string } = {}
 ) => {
   const errors: { field: string; message: string }[] = [];
   if (!input.purchase_date) errors.push({ field: 'purchase_date', message: 'Tanggal belanja wajib diisi' });
@@ -193,6 +194,7 @@ export const createPurchaseService = async (
       status: input.status ?? 'Draft',
       attachment_id: attachment.id,
       attachment_url: attachment.url,
+      delivery_order_id,
       user_id: requester.user_id,
       owner_id,
       created_by: requester.email,
@@ -353,6 +355,11 @@ export const deletePurchaseService = async (
   t: Transaction
 ) => {
   const purchase = await getPurchaseByIdService(id, requester, t);
+  if (purchase.purchase_order_id) throw new ConflictError('Pengeluaran ini tercatat dari Purchase Order, jadi tidak bisa dihapus');
+  if (purchase.debit_note_id) throw new ConflictError('Uang ini tercatat dari Debit Note, jadi tidak bisa dihapus');
+  if (purchase.delivery_order_id) throw new ConflictError('Pengeluaran ini ongkir dari Delivery Order, jadi tidak bisa dihapus');
+
+  if (await hasActiveClaim(id, t)) throw new ConflictError('Pengeluaran ini sudah ditagih ke supplier lewat Debit Note, jadi tidak bisa dihapus');
 
   // bukti belanja ikut dihapus supaya filenya tidak tertinggal di disk
   if (purchase.attachment_id) {

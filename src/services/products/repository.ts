@@ -1,4 +1,4 @@
-import { Transaction, WhereOptions, OrderItem, Op, fn, col } from "sequelize";
+import { Transaction, WhereOptions, OrderItem, Op, QueryTypes, fn, col } from "sequelize";
 import sequelize from "../../databases";
 import Product, { LOW_STOCK_LIMIT, ProductCreationAttributes } from "./model";
 
@@ -139,11 +139,24 @@ export const findBranchProducts = async (company_id: string, ids: string[] | und
   });
 };
 
+// tanpa harga jual berarti hanya dijual partai ke usaha lain, jadi tidak ada di Kasir dan stoknya tidak dipantau
+const SOLD_DIRECTLY = { active: true, sell_price: { [Op.gt]: 0 } };
+
 /** Produk yang dijual satu cabang, untuk menu pelanggan */
 export const findMenuProducts = async (company_id: string, t: Transaction) => {
   return Product.findAll({
-    where: { company_id, active: true },
-    attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'promo_id', 'promo_discount'],
+    where: { company_id, ...SOLD_DIRECTLY },
+    attributes: ['id', 'name', 'category', 'description', 'photo_url', 'sell_price', 'stock', 'made_to_order', 'promo_id', 'promo_discount'],
+    order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
+    transaction: t,
+  });
+};
+
+/** Produk aktif yang dijual partai di beberapa cabang, semuanya atau hanya id yang diminta */
+export const findBulkProducts = async (company_ids: string[], ids: string[] | undefined, t: Transaction) => {
+  return Product.findAll({
+    where: { company_id: company_ids, active: true, [Op.or]: [{ bulk_price: { [Op.gt]: 0 } }, { pack_price: { [Op.gt]: 0 } }], ...(ids && { id: ids }) },
+    attributes: ['id', 'company_id', 'name', 'category', 'description', 'photo_url', 'unit', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price', 'min_order', 'lead_time_days'],
     order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     transaction: t,
   });
@@ -153,7 +166,7 @@ export const findMenuProducts = async (company_id: string, t: Transaction) => {
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
     where: { company_id: company_ids },
-    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url'],
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'cost_price', 'auto_cost', 'sell_price', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price', 'min_order', 'lead_time_days'],
     transaction: t,
   });
 };
@@ -163,9 +176,9 @@ export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: T
 };
 
 const COPIED_FIELDS = [
-  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'source_product_id', 'updated_by',
+  'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'min_order', 'lead_time_days', 'source_product_id', 'updated_by',
 ] as const;
-const PRICE_FIELDS = ['cost_price', 'sell_price'] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price'] as const;
 
 /** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
 export const bulkUpdateCopiedProducts = async (
@@ -225,14 +238,31 @@ export const deleteProduct = async (
   return Product.destroy({ where: { id }, transaction: t });
 };
 
-/** Produk aktif yang stoknya menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
+/** Produk aktif yang stoknya sendiri menipis di cabang yang diminta: jumlah semuanya, dan beberapa yang paling sedikit */
 export const findLowStockProducts = async (company_id: string | string[], limit: number, t: Transaction) => {
   const { count, rows } = await Product.findAndCountAll({
-    where: { company_id, active: true, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
+    where: { company_id, ...SOLD_DIRECTLY, made_to_order: false, stock: { [Op.lte]: LOW_STOCK_LIMIT } },
     attributes: ['id', 'name', 'category', 'stock', 'unit'],
     order: [['stock', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     limit,
     transaction: t,
   });
   return { count, items: rows };
+};
+
+/** Dikunci dengan urutan yang sama seperti di Kasir, supaya dua pengurangan stok yang berbarengan tidak saling menunggu */
+export const lockProductStocks = async (ids: string[], t: Transaction) =>
+  Product.findAll({ where: { id: ids }, attributes: ['id', 'stock', 'made_to_order', 'cost_price', 'auto_cost', 'extra_cost'], order: [['id', 'ASC']], lock: t.LOCK.UPDATE, transaction: t });
+
+export const findProductStocks = async (ids: string[], t: Transaction) =>
+  Product.findAll({ where: { id: [...new Set(ids)] }, attributes: ['id', 'stock', 'made_to_order'], transaction: t });
+
+/** Menambah (positif) atau mengurangi (negatif) stok beberapa produk sekaligus */
+export const adjustProductStocks = async (changes: Map<string, number>, updated_by: string, t: Transaction): Promise<void> => {
+  if (changes.size === 0) return;
+  await sequelize.query(
+    `UPDATE products p SET stock = p.stock + c.quantity, updated_by = :updated_by, updated_at = now()
+     FROM unnest(ARRAY[:ids]::uuid[], ARRAY[:quantities]::int[]) AS c (id, quantity) WHERE p.id = c.id`,
+    { replacements: { ids: [...changes.keys()], quantities: [...changes.values()], updated_by }, type: QueryTypes.UPDATE, transaction: t }
+  );
 };

@@ -12,9 +12,23 @@ export interface ProductAttributes {
   category_id?: string | null;
   unit: string;
   cost_price: number;
+  auto_cost: boolean | null;        // true = cost_price dihitung dari bahan, null = belum pernah dipilih
+  extra_cost: number;               // biaya selain bahan per 1 produk, hanya untuk yang otomatis
   sell_price: number;
   stock: number;
+  made_to_order: boolean;           // dibuat saat dipesan: yang terpotong bahannya, `stock` tidak dipakai
+  bulk_price?: string | number | null;   // harga partai untuk pesanan usaha lain (DECIMAL → string)
+  /** Satuan besar, misalnya karton isi 24. Stok dan min_order tetap dalam `unit` */
+  pack_unit?: string | null;
+  pack_size?: number | null;
+  pack_price?: string | number | null;   // harga partai per satuan besar; bulk_price kosong = dijual per satuan besar saja
+  min_order?: number | null;
+  lead_time_days?: number | null;
   description?: string | null;
+  /** Koreksi stok terakhir yang diketik di form Produk */
+  stock_correction_reason?: string | null;
+  stock_corrected_at?: Date | null;
+  stock_corrected_by?: string | null;
   promo_id?: string | null;         // FK ke promos, null = produk tidak sedang berpromo
   promo_discount?: string | null;   // nilai diskon promo untuk produk ini (DECIMAL → string)
   active: boolean;
@@ -24,6 +38,8 @@ export interface ProductAttributes {
   owner_id: string;
   company_id?: string | null;
   source_product_id?: string | null;   // khusus hasil salin ke cabang lain: produk paling awal
+  missing_materials?: string[];
+  unpriced_materials?: string[] | null;
   created_at?: Date;
   created_by: string;
   updated_at?: Date;
@@ -37,7 +53,19 @@ export interface ProductCreationAttributes
     ProductAttributes,
     | 'id'
     | 'category_id'
+    | 'made_to_order'
+    | 'auto_cost'
+    | 'extra_cost'
+    | 'bulk_price'
+    | 'pack_unit'
+    | 'pack_size'
+    | 'pack_price'
+    | 'min_order'
+    | 'lead_time_days'
     | 'description'
+    | 'stock_correction_reason'
+    | 'stock_corrected_at'
+    | 'stock_corrected_by'
     | 'promo_id'
     | 'promo_discount'
     | 'active'
@@ -57,9 +85,25 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   declare category_id: string | null;
   declare unit: string;
   declare cost_price: number;
+  declare auto_cost: boolean | null;
+  declare extra_cost: number;
   declare sell_price: number;
   declare stock: number;
+  declare made_to_order: boolean;
+  /** Hanya untuk yang dibuat saat dipesan: bahan yang habis. Diisi di makeable.ts, tidak disimpan */
+  declare missing_materials?: string[];
+  /** Hanya untuk yang modalnya otomatis. Diisi di costing.ts, tidak disimpan */
+  declare unpriced_materials?: string[] | null;
+  declare bulk_price: string | null;
+  declare pack_unit: string | null;
+  declare pack_size: number | null;
+  declare pack_price: string | null;
+  declare min_order: number | null;
+  declare lead_time_days: number | null;
   declare description: string | null;
+  declare stock_correction_reason: string | null;
+  declare stock_corrected_at: Date | null;
+  declare stock_corrected_by: string | null;
   declare promo_id: string | null;
   declare promo_discount: string | null;
   declare active: boolean;
@@ -144,6 +188,8 @@ Product.init(
       allowNull: false,
       defaultValue: 0,
     },
+    auto_cost: { type: DataTypes.BOOLEAN, allowNull: true },
+    extra_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     sell_price: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: false,
@@ -154,6 +200,34 @@ Product.init(
       allowNull: false,
       defaultValue: 0,
     },
+    made_to_order: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    missing_materials: { type: DataTypes.VIRTUAL },
+    unpriced_materials: { type: DataTypes.VIRTUAL },
+    bulk_price: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: true,
+      defaultValue: null,
+    },
+    pack_unit: { type: DataTypes.STRING(50), allowNull: true },
+    pack_size: { type: DataTypes.INTEGER, allowNull: true },
+    pack_price: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
+    min_order: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    lead_time_days: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
+    stock_correction_reason: { type: DataTypes.STRING(200), allowNull: true },
+    stock_corrected_at: { type: DataTypes.DATE, allowNull: true },
+    stock_corrected_by: { type: DataTypes.STRING, allowNull: true },
     description: {
       type: DataTypes.TEXT,
       allowNull: true,

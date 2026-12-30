@@ -30,6 +30,9 @@ import {
 } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { normalizeTime } from '../../utils/time';
+import { assertTypeChangeable } from './running-supply';
+import { resolveBusinessType } from './business-type';
+import { parseBankAccount } from './bank-account';
 import { parseTaxRate } from './tax';
 import { CompanyCreationAttributes } from './model';
 import {
@@ -56,7 +59,7 @@ const randomCode = (): string => {
 
 // company_code digenerate server (bukan input client): acak 4 karakter A-Z/0-9,
 // diulang kalau kebetulan sudah dipakai company lain
-const generateCompanyCode = async (t: Transaction): Promise<string> => {
+export const generateCompanyCode = async (t: Transaction): Promise<string> => {
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
     const code = randomCode();
     const existing = await findCompanyByCode(code, t);
@@ -75,7 +78,8 @@ export const createCompanyService = async (
   const company_code = await generateCompanyCode(t);
 
   const tax_rate = parseTaxRate(input.tax_rate ?? 0);
-  return createCompany({ ...input, tax_rate, owner_id, company_code } as CompanyCreationAttributes, t);
+  const business_type_id = await resolveBusinessType(input.business_type_id, t);
+  return createCompany({ ...input, tax_rate, business_type_id, owner_id, company_code, company_type: 'branch' } as CompanyCreationAttributes, t);
 };
 
 export const getAllCompaniesService = async (
@@ -254,6 +258,8 @@ export const createCabangService = async (
       open_time: normalizeTime(input.open_time, 'open_time'),
       close_time: normalizeTime(input.close_time, 'close_time'),
       tax_rate: parseTaxRate(input.tax_rate ?? 0),
+      business_type_id: await resolveBusinessType(input.business_type_id, t),
+      ...parseBankAccount(input),
       user_id: requester.user_id,
       owner_id,
       header_id: pusat.id,
@@ -421,6 +427,9 @@ export const updateCabangService = async (
     ]);
   }
 
+  const business_type_id = input.business_type_id === undefined ? target.business_type_id : await resolveBusinessType(input.business_type_id, t);
+  await assertTypeChangeable(target, business_type_id, t);
+
   // field diambil eksplisit supaya company_cabang/header_id/owner_id
   // tidak bisa ikut tertimpa lewat body request
   await updateCompany(
@@ -432,6 +441,8 @@ export const updateCabangService = async (
       ...(input.open_time !== undefined && { open_time: normalizeTime(input.open_time, 'open_time') }),
       ...(input.close_time !== undefined && { close_time: normalizeTime(input.close_time, 'close_time') }),
       ...(input.tax_rate !== undefined && { tax_rate: parseTaxRate(input.tax_rate) }),
+      business_type_id,
+      ...parseBankAccount(input),
       updated_by: requester.email,
     },
     t

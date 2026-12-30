@@ -73,9 +73,30 @@ luma-backend-projek/
 │       ├── products/                   # Produk + foto + relasi promo
 │       ├── inventory/                  # Stok masuk (belanja)
 │       ├── inventory-items/            # Penghubung inventory dan produk + takarannya
+│       ├── productions/                # Produksi: bahan dari Inventory menjadi stok produk
+│       ├── material-uses/              # Bahan yang terpakai per produksi, transaksi, dan DO
 │       ├── promos/                     # Promo + produk yang dikenai promo
 │       ├── customer-menu/              # Menu cabang untuk pelanggan dari QR code (tanpa login, tanpa tabel sendiri)
 │       ├── customer-orders/            # Pesanan pelanggan dari menu QR dan invoice-nya (tanpa login); disimpan di transactions
+│       ├── shops/                      # Toko online partai satu usaha (tanpa login, tanpa tabel sendiri)
+│       ├── suppliers/                  # Supplier (pemasok), disimpan di tabel companies
+│       ├── return-orders/              # Return penjualan: usulan, persetujuan customer, dokumen resmi, barang pengganti atau uang kembali
+│       ├── purchase-orders/            # Purchase Order (PO) ke supplier: terima barang ke stok, bayar, PDF
+│       ├── bonus-shares/              # Bonus dan potongan dari PO yang dibagikan ke SO, atau disimpan untuk customer
+│       ├── purchase-returns/           # Return ke supplier dari PO, memakai tabel return_orders
+│       ├── trade-promos/               # Promo & bonus partai (menu Debit & Credit Note): Surat Promo, persetujuan supplier, potongan di SO, laporan
+│       ├── trade-promo-usages/         # SO yang memakai promo dan yang bisa diklaim
+│       ├── supplier-agreements/        # Kesepakatan harga dan biaya dengan supplier, disetujui lewat link
+│       ├── agreements/                 # Daftar gabungan promo, bonus, harga, dan biaya (tanpa tabel sendiri)
+│       ├── credit-notes/               # Potongan untuk customer (harga kemahalan, potongan menyusul, biaya): persetujuan, saldo, transfer
+│       ├── debit-notes/                # Tagihan ke supplier (promo, bonus, salah harga, biaya): persetujuan, penggantian, lunas. Aturan per tipe di sources/
+│       ├── debit-note-items/           # Barang di debit note salah harga, dan pembetulan harga beli stoknya
+│       ├── debit-note-payments/        # Penggantian yang dikirim supplier: transfer, potong tagihan, atau barang
+│       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
+│       ├── payment-terms/              # Cara bayar Lunas, DP, Tempo yang dipakai SO dan PO, dan pengingat jatuh temponya
+│       ├── customer-credits/           # Batas hutang customer dan penahanan DO kalau ada tagihan telat
+│       ├── debts/                      # Menu Hutang Piutang (tanpa tabel sendiri)
+│       ├── sales-order-items/          # Produk di setiap SO
 │       ├── whatsapp/                  # Nomor WhatsApp usaha dan struk PDF otomatis (tanpa tabel; sambungannya di container whatsapp)
 │       ├── naming-series/              # Generator nomor dokumen / SKU
 │       ├── feedbacks/                  # Bantuan & Masukan: laporan bug/saran dari pengguna
@@ -329,7 +350,7 @@ File hasil upload dapat diakses di `{BASE_URL}/files/<nama-file>`.
 
 ### Flex Params — `/api/flex-params`
 
-Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
+Master data serbaguna, dibedakan lewat `type_param`: `CATEGORY_OWNER`, `MENU_APP_LUMA`, `ROLE_OWNER`, `PAYMENT_METHODS`, `UNIT`, `TRANSACTION_SOURCE`, `VA_BANK`, `EWALLET`, `BUSINESS_TYPE`. Baris tanpa `owner_id` milik Luma dan dipakai semua usaha; menambah atau mengubahnya lewat migration.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -382,7 +403,9 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 | DELETE | `/:id` | Bearer, Owner | Hapus (soft delete) |
 
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
-- `low_stock` = produk aktif dengan stok 10 atau kurang: `count` semuanya, `items` lima yang paling sedikit
+- `low_stock` = produk aktif dengan stok 10 atau kurang (tanpa yang `made_to_order`): `count` semuanya, `items` lima yang paling sedikit
+- `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `Layanan & Penjualan` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Cabang `Supply Chain` tidak menerima penjualan Kasir dan menu QR-nya kosong; data produknya tidak berubah, jadi kembali seperti semula saat jenisnya diganti
+- Jenis usaha tidak bisa diganti ke yang tanpa menu Supply Chain selama masih ada SO, PO, atau Return yang berjalan (409)
 
 ### Dashboard — `/api/dashboard`
 | Method | URL | Auth | Keterangan |
@@ -392,11 +415,16 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 | GET | `/products` | Bearer, menu Cabang | Produk terjual + pagination, `search`, `category`, `sort` (rank, sold, revenue, growth), `order` |
 | GET | `/products/:id` | Bearer, menu Cabang | Penjualan satu produk sepanjang periode dan per jam |
 | GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
+| GET | `/supply` | Bearer, menu Cabang | Tab Supply Chain: `tasks` (yang perlu ditindak), `payables`, `purchases`, `debit_notes`, `cash` (tagihan per jatuh tempo), dan `sales` (piutang, SO per tahap, penjualan SO lunas, customer terbesar) |
 
 - `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
 - Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk pajak; laba dan angka produk sebelum pajak. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
+- DP dan pelunasan Sales Order baru dihitung penjualan saat lunas. `unpaid_goods` = barang yang sudah keluar tetapi belum dibayar (keadaan sekarang), `forfeited_deposits` = DP hangus di periode itu
 - Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
+- `/supply` adalah keadaan per hari ini, sama dengan menu Hutang Piutang, Sales Order, dan Purchase Order. Hanya `sales.totals` dan `sales.top_customers` yang mengikuti `period`, dan angkanya sudah termasuk di `/`, jadi jangan dijumlahkan lagi. `sales` null kalau tidak ada cabang Supply Chain atau Keduanya di cakupannya
+- `cash[].key`: `late`, `week` (hari ini sampai 7 hari lagi), `next_week` (8 sampai 14 hari), `later`, `none` (barangnya belum diterima semua, jadi belum ada tanggal). `incoming` = piutang, `outgoing` = hutang
+- `tasks[].kind`: `late_receivable`, `late_payable`, `late_purchase` (PO lewat tanggal dibutuhkan), `stock_short` (SO lunas yang stoknya kurang, sesudah dihitung yang sedang diproduksi), `due_payable`, `check_transfer`, `check_receipt` (foto surat jalan dari customer), `new_order`, `missing_proof` (DO di jalan sejak sebelum hari ini), `check_debit_note`. Yang paling mendesak di atas, dan yang menunya tidak dimiliki peminta tidak ikut
 - `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
@@ -456,15 +484,19 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/` | Buat transaksi `{ company_id, payment_method: "TUNAI" \| "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone, cash_received, shift_id, total, items: [{ product_id, quantity }] }`. Balasannya `transaction`, untuk QRIS juga `qris` (`qr_url`, `expires_at`), dan untuk VA juga `va` (`bank`, `va_number`, `biller_code`, `expires_at`), untuk E-WALLET juga `ewallet` (`provider`, `pay_url`, `qr_url`, `expires_at`) |
 | GET | `/` | List + ringkasan. `search`, `payment_method`, `source`, `start_date` & `end_date` (maksimal 90 hari), `filter`, `sort` |
 | GET | `/:id` | Detail |
+| GET | `/:id/materials` | Bahan yang terpakai `[{ name, unit, quantity, remaining }]`, `remaining` = sisanya sekarang di Inventory. Butuh menu `Inventory` juga |
 | POST | `/:id/check-payment` | Cocokkan QRIS, VA, atau e-wallet yang belum lunas dengan Midtrans |
 | POST | `/:id/receipt` | Kirim struk PDF ke WhatsApp pembeli dari nomor usahanya `{ phone }`. Hanya transaksi lunas; 409 kalau WhatsApp usaha belum terhubung, 429 kalau lebih dari 20 struk per menit. Nomornya tidak disimpan |
 | POST | `/:id/midtrans-callback` | Dipanggil Midtrans (tanpa login) tiap status pembayaran berubah. Isinya tidak dipercaya: statusnya dibaca ulang dari Midtrans |
 | POST | `/:id/cancel-payment` | Tutup QR, nomor VA, atau tagihan e-wallet yang belum dibayar. Balasannya bisa `paid` kalau pelanggan sudah telanjur membayar |
-| POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason }`. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir` |
+| GET | `/customer-orders` | Pesanan dari menu QR. `order_state=open` (lunas dan belum dikirim, urut jam lunas dari yang paling lama) atau `done` (sudah dikirim atau di-refund, terbaru dulu), `company_id`, `search`. Butuh menu `Order Customer` |
+| POST | `/:id/delivery` | Tandai pesanan menu QR sudah dikirim `{ delivered: true }`, atau kembalikan ke antrean dengan `false`. Mengisi `delivered_at`. Butuh menu `Order Customer` |
+| POST | `/:id/refund` | Batalkan transaksi yang sudah lunas `{ reason, is_made, is_sellable }`. `is_made` wajib kalau ada item `made_to_order`: `false` = belum dibuat, jadi bahannya kembali. Butuh menu `Riwayat Transaksi`, tidak cukup menu `Kasir`. `is_sellable: false` = barangnya tidak bisa dijual lagi, jadi stoknya tidak kembali (`refund_restocked`) |
 
 - Pajak = `tax_rate` cabangnya (persen, default 0), diatur Owner lewat `PUT /api/cabangs/:id`. Tarifnya disalin ke transaksi, jadi struk lama tidak berubah
 - `cash_received` khusus TUNAI dan boleh kosong; kalau diisi harus bulat dan tidak kurang dari `total`. Kembalian = `cash_received` - `total`
-- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis
+- `refund` mengubah status menjadi `refunded`, mengembalikan stok produk, mencatat `refunded_by`, `refunded_at`, dan alasannya di `status_note`, lalu mengirim notifikasi. Uangnya dikembalikan kasir sendiri; pembayaran Midtrans tidak ditarik otomatis. Untuk Sales Order hanya pembayaran ganda atau yang SO-nya sudah batal; selain itu 409, karena uang SO dikembalikan lewat Return
+- Ringkasan di `GET /`: `total_sales` = nilai transaksi lunas (termasuk yang batal lewat Return, `return_order_id`), `total_returned` = uang yang dikembalikan lewat Return pada rentang tanggal itu. `total_returned` 0 kalau daftarnya disaring menurut metode, asal, pencarian, atau isian lain, karena return tidak punya isian itu
 - Harga, promo, pajak, dan stok dihitung server. `total` hanya untuk memastikan kasir melihat angka yang sama (beda → 409)
 - Tunai langsung `paid`. QRIS, VA, dan e-wallet `pending` sejak dibuat, lalu `paid` atau `cancelled` mengikuti Midtrans. Midtrans memanggil callback di alamat publik backend (`PUBLIC_BASE_URL`, `OAUTH_REDIRECT_BASE_URL`, atau `BASE_URL`; harus HTTPS), dikirim bersama tiap permintaan pembayaran jadi tidak perlu diatur di dashboard Midtrans. Sebagai cadangan, worker mengecek yang masih `pending` tiap menit (sampai 2 hari), jadi tetap selesai walaupun layar Kasir ditutup
 - Stok produk berkurang bersamaan dengan status `paid`. Stok bahan (inventories) belum disentuh
@@ -495,16 +527,28 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/copy` | Bearer | Salin produk ke cabang lain, berjalan di latar belakang |
 | GET | `/` | Bearer | List + pagination/filter/sort/search |
 | GET | `/:id` | Bearer | Detail |
+| GET | `/auto-costs?company_id=` | Bearer, menu Produk | Produk yang belum dipilih cara hitung modalnya dan sudah bisa dihitung dari bahan: `cost_price` (sekarang) dan `new_cost` |
+| POST | `/auto-costs` | Bearer, menu Produk | Modal produk ini mulai dihitung dari bahan `{ company_id, product_ids }` |
 | GET | `/:id/sales-analytics` | Bearer, menu Produk | Penjualan 30 hari terakhir dibanding 30 hari sebelumnya |
 | PUT | `/:id` | Bearer | Update (multipart) |
 | DELETE | `/:id` | Bearer | Hapus (soft delete) |
 
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
 - `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
+- `bulk_price` (harga partai), `min_order`, dan `lead_time_days` (lama pengerjaan, hari) untuk pesanan usaha lain; boleh kosong, dan yang tidak dikirim saat update tidak berubah. Produk tanpa `sell_price` hanya dijual partai: tidak ada di menu QR, ditolak di Kasir, dan tidak masuk stok menipis
+- `pack_unit` dan `pack_size` = satuan besarnya (karton isi 24), dan `pack_price` = harga partai per satuan besar. Stok, takaran, Kasir, dan `min_order` tetap per `unit`. `bulk_price` kosong dengan `pack_price` terisi = dijual per satuan besar saja. `pack_unit` yang dikosongkan ikut menghapus isi dan harganya
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
 - `sales-analytics` hanya menghitung transaksi Lunas, uangnya sebelum pajak. `average_per_weekday` = rata-rata terjual per hari dari Senin sampai Minggu. `*_growth_percent` null bila 30 hari sebelumnya kosong, `category_rank` null bila belum terjual
+
+- Harga modal (`cost_price`) diketik sendiri, atau dihitung dari bahan kalau `auto_cost` = `true` (yang dikirim di `cost_price` diabaikan). `auto_cost` `null` = belum pernah dipilih, jadi ditawarkan di `GET /auto-costs`. `extra_cost` = biaya lain per 1 produk
+  - Dibuat saat dipesan: harga bahan yang akan dipakai berikutnya x takarannya + `extra_cost`. `transaction_items.cost_price` memakai bahan yang benar-benar terambil
+  - Diproduksi dulu: biaya bahan dibagi hasil yang jadi + `extra_cost`, lalu dirata-rata dengan stok lama. Harga bahan yang berubah sesudahnya tidak mengubahnya
+  - Ada bahan tanpa harga: modal terakhir tetap dipakai, dan nama bahannya ada di `unpriced_materials` (`null` = belum punya bahan)
+  - Penjualan yang sudah tercatat tidak berubah, kecuali Sales Order: modalnya disesuaikan saat barangnya dikirim lewat DO
+- Mengubah `stock` produk yang punya bahan wajib menyertakan `stock_reason`; hasil produksi dicatat di `/api/productions`
+- `made_to_order` baru bisa dinyalakan sesudah stoknya habis dan produksinya selesai. Produk di SO yang berjalan tidak bisa dihapus, hanya dinonaktifkan (409)
 
 ### Inventory — `/api/inventories`
 | Method | URL | Auth | Keterangan |
@@ -512,20 +556,23 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 | POST | `/batches` | Bearer | Catat stok masuk (belanja) + produk yang memakainya |
 | GET | `/batches` | Bearer | List + pagination/filter/sort/search |
 | GET | `/batches/:id` | Bearer | Detail |
+| GET | `/batches/similar-orders` | Bearer | PO 60 hari terakhir di `company_id` yang memuat barang bernama `name` (boleh berulang), untuk peringatan sebelum belanja yang sama dicatat dua kali. Sama dengan `/api/purchases/similar-orders` |
 | PUT | `/batches/:id` | Bearer | Ubah nama, jumlah, catatan, atau produk & takarannya |
 | DELETE | `/batches/:id` | Bearer | Hapus (soft delete) |
 
 ```json
 {
-  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100,
+  "company_id": "<cabang>", "name": "Beras", "unit_id": "<kg>", "stock": 100, "total_cost": 1400000,
   "items": [{ "product_id": "<nasi goreng>", "quantity": 150, "unit_id": "<gram>" }]
 }
 ```
 
 - Satu belanja = satu baris `inventories`. Belanja lagi dengan `name` yang sama jadi baris baru, tidak ditambahkan ke yang lama
+- `total_cost` = total di nota (rupiah), boleh kosong. Disimpan sebagai `unit_cost`, harga per 1 satuan stok, untuk menghitung modal produk; tidak masuk Pengeluaran. Barang dari PO memakai harga PO-nya (bonus ikut membagi) dan tidak bisa diubah
 - `queue_position` = urutan pemakaian barang bernama sama di cabang yang sama, yang masuk duluan dipakai duluan: `1` sedang dipakai, `2` dst menunggu, `null` habis
 - `items` wajib minimal 1 dan setiap produk hanya boleh sekali per stok masuk. Disimpan di `inventory_items` dan bersifat **sync penuh**: produk di luar daftar baru dilepas (soft delete, `deleted_by` terisi). `quantity` = yang terpakai per 1 produk, satuannya boleh beda dari satuan stok selama sejenis
-- Order belum memotong `remaining_stock`
+- `remaining_stock` berkurang oleh Produksi, dan oleh penjualan atau DO produk `made_to_order`; yang terlama dibeli dipakai dulu. Pemakaiannya tercatat di `material_uses`
+- `po_no` terisi = stok masuk dari barang PO yang datang: nama dan jumlahnya tidak bisa diubah, dan tidak bisa dihapus (409)
 
 ### Promos — `/api/promos`
 | Method | URL | Auth | Keterangan |
@@ -562,9 +609,12 @@ Aturan:
 |--------|-----|------|-----------|
 | GET | `/:company_id` | Tanpa login | Nama, alamat, jam buka, produk aktif, dan `payment_methods` satu cabang. Dibuka dari QR code di menu Cabang |
 
+- `promo` = `{ name, discount_type, discount_value, end_date, start_time, end_time }` untuk label di menu; `null` kalau promonya tidak membuat produknya lebih murah
 - `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
 - Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
 
+- `shop_id` = toko partai usaha ini (`/shops/:id`), kalau jenis usaha cabangnya `Supply Chain` atau `Keduanya`
+- `sells_direct` = `false` untuk cabang `Supply Chain`: tidak ada menu eceran, jadi halamannya langsung membuka toko partai
 - `payment_methods` = metode aktif yang lewat Midtrans (`QRIS`, `E-WALLET`, `VA`). Kosong kalau Midtrans belum terhubung; tunai dibayar lewat Kasir
 
 ### Pesanan pelanggan — `/api/customer-orders`
@@ -578,6 +628,398 @@ Aturan:
 - Id-nya acak dan menjadi link bukti pesanan. Nomor HP disamarkan, dan transaksi Kasir tidak bisa dibuka dari sini
 - Maksimal 5 pesanan per menit per nomor HP dan 60 per cabang (429)
 - Begitu lunas, struk PDF (`transactions/receipt.ts`) dikirim ke WhatsApp pelanggan kalau nomor usahanya terhubung. Hasilnya di `transactions.invoice_sent_at` dan `invoice_error`
+
+### Toko online — `/api/shops`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | Tanpa login | Nama usaha, cabang berjenis `Supply Chain` atau `Keduanya`, dan produk aktif yang punya `bulk_price` di cabang itu. `id` = company Pusat |
+| POST | `/:id/promos` | Tanpa login | Menghitung promo untuk isi keranjang `{ items: [{ product_id, quantity, packs, pack_size }] }`, satu baris per cabang: `name`, `benefit`, `discount`, `free`, `missing` (kurang berapa lagi), `is_limited` (sisa limitnya kurang), `has_others`. Tidak menyimpan apa pun |
+
+- 404 kalau tidak ada cabang yang menerima pesanan partai
+- `products[].promo` = label promo Sales Order (`trade-promos`) yang berlaku untuk semua customer dan limitnya masih ada. Promo untuk customer tertentu tidak ditampilkan; admin memasangnya lewat Sales Order. Nama supplier tidak pernah dikirim
+- `branches[].sells_direct` = cabang itu juga punya menu eceran di `/customer-menus/:company_id`
+- Harga modal, jumlah stok, dan data pemilik tidak pernah dikirim
+
+### Pesanan pembeli — `/api/buyer-orders`
+Untuk semua akun yang login. Pembeli baru mendaftar lewat `/users/register` dengan `role: "Pembeli"` (tanpa `username`), disimpan di `users` dengan `type_user` `pembeli` dan tidak punya akses menu.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| POST | `/` | Bearer | Pesan `{ shop_id, buyer_name, contact_name, contact_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`. Menjadi satu SO per cabang |
+| GET | `/` | Bearer | Pesanan milik akun ini, `status` |
+| GET | `/suppliers` | Bearer | Usaha yang pernah dipesan akun ini |
+| GET | `/:id` | Bearer | Satu pesanan milik akun ini |
+
+- `quantity` = satuan lepas dan `packs` = satuan besar (`pack_size` = isi yang dilihat pemesan, 409 kalau sudah berubah). Keduanya boleh diisi sekaligus dan menjadi dua baris SO. Semua `quantity` dan `price` di balasan SO, DO, PO, dan Return tetap per satuan kecil; `pack_unit` dan `pack_size` menandai baris yang dibeli per satuan besar
+- Harga dan minimal order dibaca dari server; 409 kalau `total` berbeda atau jumlahnya kurang dari `min_order`
+- Promonya dipasang otomatis: satu promo per SO, yang paling hemat, dan `total` sudah dikurangi potongannya. Limitnya terpakai sejak pesanan dikirim dan kembali kalau ditolak; supplier baru melihatnya sesudah pesanan diterima
+- Maksimal 5 kali pesan per menit per akun (429)
+
+### Supplier — `/api/suppliers`
+Butuh menu `Supplier`; membaca juga boleh dengan menu `Purchase Order`. Karyawan hanya melihat supplier cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar urut nama. `company_id`, `search` (nama, penanggung jawab, nomor WhatsApp, email, alamat), `active` (`true`/`false`), `page`, `limit` |
+| GET | `/:id` | Bearer | Satu supplier |
+| POST | `/` | Bearer | `{ company_id, name, contact_name, phone, email, address, bank_name, bank_account_no, bank_account_name, active }`. Semua wajib kecuali `company_id`, `email`, dan `active` |
+| PUT | `/:id` | Bearer | Isian yang berubah. Cabangnya tidak bisa diganti |
+| DELETE | `/:id` | Bearer | Hapus (soft delete) |
+
+- Disimpan di `companies` dengan `company_type` `supplier`; `header_id` = cabang yang membeli darinya. Model `Company` hanya membaca cabang (`defaultScope`), supplier lewat `Company.scope('supplier')`. SQL langsung ke `companies` wajib menyaring `company_type`
+- Nama tidak boleh sama dalam satu cabang
+- Nama bank (supplier dan cabang) disimpan dengan huruf kapital
+- `active: false` = tidak dipakai lagi; datanya tetap ada dan bisa diaktifkan lagi
+
+### Sales Order — `/api/sales-orders`
+Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar SO. `status` = `waiting`, `confirmed`, `checking` (bukti transfer perlu dicek), `paid` (yang harus siap duluan di atas), `sent`, `rejected`, `cancelled`, atau `history` (tiga yang terakhir), `company_id`, `search` |
+| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
+| GET | `/bonus-shares?company_id=&customer_phone=` | Bearer | Bonus dan potongan PO yang disimpan untuk customer itu dan menunggu SO. Dipakai lewat `bonus_share_ids` di `POST /` |
+| GET | `/:id` | Bearer | Detail SO. `bill` = tagihan, sisa, yang ditagih sekarang (`due_now`), dan jadwalnya; `hold` = tagihan telat yang menahan DO-nya. Boleh dengan menu `Hutang Piutang` |
+| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas, dan `bonus_share_ids` kalau jatah customer dipasang di pesanan ini |
+| PUT | `/:id/payment-terms` | Bearer | Ganti cara bayar selama belum ada uang yang masuk. Customer harus menyetujuinya lagi |
+| POST | `/:id/allow-shipping` | Owner | Tetap kirim walau customer punya tagihan telat `{ reason }` |
+| PUT | `/:id/due-date` | Owner | Beri Waktu `{ due_date, reason }`: hanya bisa mundur, riwayatnya di `due_history`, dan customer dikabari. Boleh dengan menu `Hutang Piutang` |
+| POST | `/:id/write-off` | Owner | Tidak Bisa Ditagih `{ reason }`: bukan penjualan, dan batas hutang customer menjadi 0. Boleh dengan menu `Hutang Piutang` |
+| POST | `/:id/reject` | Bearer | Tolak `{ reason }` |
+| POST | `/:id/transfer/accept` | Bearer | Bukti transfer sesuai `{ amount }`: uang yang benar-benar masuk, bawaannya yang sedang ditagih (DP atau sisanya). Kurang = tercatat di `transfers` dan sisanya ditagih; cukup untuk seluruh tagihan = SO lunas; lebih = SO lunas dan kelebihannya di `refund_due`. 409 kalau tidak ada bukti yang menunggu |
+| POST | `/:id/transfer/reject` | Bearer | Bukti tidak sesuai `{ reason }`: customer dikabari dan bisa mengirim bukti baru |
+| POST | `/:id/transfer/refund` | Bearer | Kelebihan transfer sudah dikembalikan ke customer (multipart, bukti di field `proof`, maks 5MB) |
+| POST | `/:id/cancel` | Bearer | Batalkan yang belum lunas dan belum ada barang yang keluar `{ reason, cancelled_by }`. `cancelled_by` `customer`/`seller` wajib kalau DP sudah masuk: DP hangus (`deposit_forfeited`) hanya kalau customer yang batal dan syaratnya begitu. Pembayaran Midtrans yang terbuka ditutup dulu. Kalau sudah ada transfer yang dicatat, bukti uang kembali wajib di field `proof` (multipart). 409 kalau ada bukti transfer yang belum dicek |
+| POST | `/:id/invoice` | Bearer | Kirim ulang invoice PDF ke WhatsApp customer |
+| POST | `/:id/deliveries` | Bearer | Buat Delivery Order `{ items: [{ item_id, quantity }], recipient_name, sender_name, address, courier, driver_phone, vehicle_no, shipping_paid_by, shipping_cost }`. `courier` (mis. Grab) diisi kalau lewat jasa angkut: `sender_name` = nama driver, dan surat jalan beserta link unggah foto dikirim ke WhatsApp customer. `shipping_paid_by` `company`/`customer`. Kalau `courier` diisi, semua data driver dan `shipping_paid_by` wajib, `shipping_cost` wajib untuk `company`, dan semuanya terkunci; ada perubahan berarti batalkan dan buat baru. Hanya SO `paid`; `item_id` = id di `items` SO; 409 kalau melebihi sisa yang belum dikirim atau stoknya kurang |
+| GET | `/:id/invoice` | Bearer | Invoice PDF sesuai keadaan SO sekarang (belum dibayar atau lunas) |
+| GET | `/:id/deliveries/:deliveryId/note` | Bearer | Surat jalan PDF, tanpa harga. Setelah diterima menjadi versi bercap DITERIMA, dengan jumlah yang benar-benar diterima |
+| POST | `/:id/deliveries/:deliveryId/receipt` | Bearer | Foto surat jalan yang sudah ditandatangani (multipart, field `photo`; JPG/PNG/WEBP/PDF, maks 10MB). DO menjadi `received`. `items` (teks JSON `[{ item_id, received, returned }]`) dan `reason` diisi kalau yang diterima kurang; tanpa itu semuanya diterima. `returned` = kembali ke gudang dan masih baik, jadi masuk stok lagi |
+| POST | `/:id/deliveries/:deliveryId/note/send` | Bearer | Kirim ulang surat jalan dan link-nya ke WhatsApp customer. DO tim sendiri hanya setelah diterima |
+| POST | `/:id/deliveries/:deliveryId/receipt/accept` | Bearer | Foto dari customer sesuai: DO `checking` menjadi `received`. `{ items, reason }` seperti di atas |
+| POST | `/:id/deliveries/:deliveryId/receipt/reject` | Bearer | Foto tidak sesuai `{ reason }`: kembali ke `shipping`, customer dikabari lewat WhatsApp |
+| POST | `/:id/deliveries/:deliveryId/original` | Bearer | Tandai kertas surat jalan asli sudah/belum kembali `{ returned }`. Tidak menahan DO |
+| POST | `/:id/deliveries/:deliveryId/cancel` | Bearer | Batalkan DO yang masih `shipping` `{ reason }` (wajib), ditambah `is_made` kalau ada barang `made_to_order` (seperti refund transaksi). DO yang terbit tidak bisa diubah atau dihapus; yang batal tetap tersimpan beserta `cancelled_by` dan `cancel_reason`, dan jumlahnya kembali menjadi sisa SO. `items` (`[{ item_id, returned }]`) diisi kalau ada barang yang tidak kembali; bawaannya semua kembali ke stok |
+
+- Alurnya `waiting` → `confirmed` → `paid` → `sent`; berhenti di `rejected` atau `cancelled`
+- Cara bayar: `payment_term` `full` (bawaan), `deposit`, atau `tempo`. `deposit` butuh `deposit_amount` (rupiah), `deposit_refundable` (DP kembali kalau customer batal), dan `balance_due`: sisanya `before_shipping` atau `after_delivery`. `tempo` dan `after_delivery` butuh `tempo_days`, dihitung sejak semua barang diterima (`due_date`)
+- `paid` = boleh dikerjakan (`started_at`), sedangkan lunas = `paid_at` terisi. Tempo berjalan sesudah customer setuju; DP sesudah DP-nya cukup. DO boleh sebelum lunas hanya untuk `after_delivery`
+- DP dan pelunasan belum menjadi penjualan. Saat lunas dibuat satu transaksi penuh di tanggal itu; yang lewat Midtrans tercatat sebagai transaksi `partial`, yang tidak tampil di Riwayat
+- `after_delivery` memakai batas hutang customer, dikenali dari nomor WhatsApp-nya. DO ditahan selama customer itu punya tagihan lain yang lewat jatuh tempo
+- Worker `payment-reminder` (mulai 09.00 WIB) mengirim invoice ke customer 3 hari sebelum jatuh tempo, di harinya, sehari sesudahnya, lalu tiap 7 hari. Berhenti selama ada bukti transfer yang belum dicek
+- SO menjadi `sent` otomatis setelah semua barangnya ada di DO `received`. Satu SO boleh beberapa DO (kirim bertahap); `deliveries` ikut di detail dan daftar SO
+- Yang diterima kurang (`deliveries[].items[].received_quantity`) kembali menjadi sisa kirim, dan return hanya sebanyak yang benar-benar diterima
+- SO yang dibayar di Midtrans Sandbox (`is_test`) tidak memotong stok, tidak dihitung di `items[].outstanding`, dan ongkirnya tidak masuk Pengeluaran
+- SO boleh dibuat walau stoknya belum ada. Stok (`items[].stock`) baru diperiksa dan dipotong saat DO terbit, juga untuk DO pengganti, dan kembali saat DO batal. `deliveries[].items[].stock_before` = stok sebelum dipotong, kosong untuk DO lama
+- Stok tidak dikunci untuk SO lunas, jadi Kasir tetap boleh menjualnya. `items[].outstanding` = jumlah produk itu yang belum dikirim di semua SO lunas, dan `items[].in_production` = yang sedang diproduksi; stok kurang kalau `outstanding` melebihi `stock`
+- `do_no` lewat naming-series (`DO/2026/N2TW/0000001`)
+- Tidak ada endpoint untuk menandai lunas sendiri: hanya dari Midtrans, atau dari bukti transfer yang dikirim customer
+- Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Pembayarannya tidak memotong stok, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`
+- Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
+- `bonus_share_ids` di `POST /` dan `/:id/confirm` memasukkan jatah customer ke SO baru: barangnya jadi baris Rp 0 (`is_bonus`), uangnya ke `discount_amount`. `total` yang dikirim form adalah sebelum potongan itu; `total` yang tersimpan sudah sesudahnya. `bonus_shares` (asal PO-nya) hanya untuk penjual, tidak pernah tampil ke customer
+- DO pengganti dari return (`return_order_id`) ikut di `deliveries`, tetapi di luar hitungan sisa kirim dan status SO
+- `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
+
+### Delivery Order (DO & POD) — `/api/delivery-orders`
+
+Daftar DO semua Sales Order. Butuh menu `Sales Order`, dan karyawan hanya melihat cabangnya. Membuat, menyelesaikan, dan membatalkan DO tetap lewat `/sales-orders/:id/deliveries`.
+
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/` | Bearer | `status`: `running` (bawaan; `shipping` dan `checking`, yang paling lama di atas), `checking` (foto customer belum dicek), `received`, atau `cancelled`. `search` nomor DO, nomor SO, nama usaha, atau penerima; `company_id`; `page`, `limit`. Tiap baris membawa `sales_order` (nomor, pembeli, cabang, barang) |
+
+### Hutang Piutang — `/api/debts`
+Tagihan yang belum lunas. Butuh menu `Hutang Piutang`, dan karyawan hanya melihat cabangnya. Menagih, memberi waktu, dan menutup tagihan memakai endpoint `/sales-orders`; membayar supplier memakai `/purchase-orders`.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/receivables` | Bearer | Piutang: SO DP dan Tempo yang sudah berjalan. Balasannya `{ summary: { total, overdue }, rows, pagination }`; `rows[].days_past` positif = telat, kosong = barangnya belum diterima semua. `company_id`, `search` |
+| GET | `/payables` | Bearer | Hutang: semua PO yang belum lunas dan tidak batal, bentuknya sama ditambah `debit_note` (`state` = `checking` atau `unanswered`, `count`, `amount`) kalau ada debit note yang masih bisa memotongnya |
+| GET | `/payables/:id` | Bearer | Sebelum membayar: PO-nya (`order`), `deductions` (return dan debit note yang sudah memotong), dan `debit_notes` yang masih terbuka. Boleh dengan menu `Purchase Order` |
+| GET | `/customers` | Bearer | Customer dengan batas hutang dan yang terpakai. `search` (nama atau nomor) |
+| GET | `/customers/:phone` | Bearer | Satu customer: batas, terpakai, tagihannya, dan riwayatnya (`history`) |
+| GET | `/customers/:phone/credit` | Bearer | Batas dan sisanya, untuk form Sales Order. Boleh dengan menu `Sales Order` |
+| PUT | `/customers/:phone/credit` | Owner | Atur batas `{ customer_name, credit_limit, tempo_days }`. `credit_limit` 0 = tidak boleh berhutang |
+
+### Return — `/api/return-orders`
+Dua jenis (`kind`): `damaged` = barang rusak dari DO yang sudah diterima, `unfulfilled` = barang SO lunas yang tidak bisa dikirim. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Tabelnya sama dengan return ke supplier, dibedakan oleh `type` (`sales`/`purchase`); endpoint ini hanya tipe `sales`.
+
+Status: `proposed` (menunggu persetujuan customer) → `open` (resmi, terkunci) → `done`. Customer bisa minta diubah (`revising`), lalu penjual mengusulkan lagi. `cancelled` dari mana saja sebelum `done`.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar return, terbaru dulu. `status`, `company_id`, `search` (nomor return, DO, SO, atau nama customer) |
+| GET | `/deliveries` | Bearer | DO yang masih bisa di-return, dengan sisa tiap barangnya (`items[].rest`). `company_id`, `search` |
+| GET | `/orders` | Bearer | SO lunas yang barangnya belum semua dikirim (`items[].rest`). `company_id`, `search`, `order_id` |
+| POST | `/` | Bearer | Buat usulan (multipart): `kind`, `items` (teks JSON `[{ item_id, quantity }]`), `reason`. `damaged`: `delivery_order_id`, foto di field `photo` (maks 10MB), `resolution` `replacement`/`refund`, dan `refund_amount` (kosong = seharga barangnya). `unfulfilled`: `sales_order_id`, selalu uang kembali seharga barangnya |
+| GET | `/:id` | Bearer | Detail return, riwayat usulannya (`history`), dan DO penggantinya (`replacements`) |
+| GET | `/:id/goods` | Bearer | Barang untuk form ubah jumlah selama belum resmi, dengan paling banyaknya (`rest`) |
+| PUT | `/:id` | Bearer | Usulkan jumlah baru `{ items, refund_amount }` selama belum resmi; harus disetujui lagi |
+| POST | `/:id/approval` | Bearer | Catat persetujuan customer di luar link (multipart): `name`, `account` (rekening, kalau uang kembali), dan buktinya di field `proof` (wajib) |
+| POST | `/:id/send` | Bearer | Kirim ulang dokumen dan link-nya ke WhatsApp |
+| GET | `/:id/pdf` | Bearer | Dokumennya sesuai status sekarang: usulan, resmi, atau batal |
+| POST | `/:id/replacement` | Bearer | Buat DO barang pengganti. Isiannya seperti `POST /sales-orders/:id/deliveries` tanpa `items`: jumlahnya sebanyak yang belum diterima customer. Balasannya `{ delivery_id, return_order }` |
+| POST | `/:id/refund` | Bearer | Simpan bukti transfer (multipart, field `proof`) sebesar uang yang disetujui. Return menjadi `done` |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` (wajib). 409 kalau DO penggantinya belum dibatalkan |
+
+- SO yang belum lunas: uang return memotong sisa tagihannya dulu (`offset_amount`), dan hanya selebihnya yang ditransfer. Tanpa uang yang ditransfer, return langsung `done` saat resmi, dan rekening tidak diminta
+- Jumlah di return `unfulfilled` langsung ditahan dari DO sejak diusulkan, dan dilepas kalau batal
+- Uang `unfulfilled` selesai: kalau semua barang SO dikembalikan, SO dan transaksinya batal; kalau sisanya sudah diterima semua, SO selesai; selain itu sisanya tetap jalan
+- `replacement`: DO penggantinya diurus lewat endpoint DO di `/sales-orders` (boleh dengan menu `Return`), dan return menjadi `done` saat DO itu `received`
+- `refund`: uangnya ditransfer sendiri oleh usaha. Dashboard, total cabang, dan penjualan per produk berkurang di tanggal uangnya kembali (`counted_at`), atau di tanggal lunasnya kalau SO-nya belum lunas saat itu; jumlah terjual dan jumlah transaksi tidak berubah. SO yang dibayar lewat Midtrans Sandbox (`is_test`) tidak mengurangi laporan
+- `return_no` lewat naming-series (`RT/2026/N2TW/0000001`)
+
+### Persetujuan Return — `/api/return-documents`
+Tanpa login, dibuka customer atau supplier dari link di WhatsApp (halaman `/persetujuan/:id`). `:id` = id return.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | - | Isi return dan nomor usulannya (`version`), tanpa nomor WhatsApp dan alamat |
+| GET | `/:id/pdf` | - | Dokumennya |
+| POST | `/:id/approve` | - | Setuju `{ name, account, version }`; `account` hanya kalau `needs_account`. 409 kalau usulannya sudah diganti |
+| POST | `/:id/change-request` | - | Minta diubah `{ name, note, version }` |
+
+### Produksi — `/api/productions`
+Mengolah bahan Inventory menjadi stok produk. Butuh menu `Produksi`, dan karyawan hanya melihat produksi cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar produksi, yang berjalan di atas. `status` = `running`, `done`, `cancelled`; `company_id`, `search` (nomor, produk, atau yang mengerjakan) |
+| GET | `/materials?product_id=&quantity=` | Bearer | Hitungan bahan sebelum mulai: `max` (paling banyak yang bisa dibuat) dan `materials` (`needed`, `stock`, `short`) |
+| POST | `/` | Bearer | Mulai `{ product_id, quantity, worker_name }`. Bahannya langsung terpotong; 409 kalau kurang |
+| GET | `/:id` | Bearer | Detail beserta bahan yang dipakai dan `product_stock` |
+| POST | `/:id/finish` | Bearer | Selesai `{ result_quantity, failure_note }`. Hanya hasil yang jadi yang masuk stok; `failure_note` wajib kalau kurang dari rencana |
+| POST | `/:id/cancel` | Bearer | Batalkan yang masih `running` `{ reason }` (wajib). Bahannya kembali |
+
+- Produk `made_to_order` tidak diproduksi: `stock`-nya di `/api/products` adalah jumlah yang bisa dibuat dari bahannya, dan `missing_materials` menyebut bahan yang habis
+- `GET /api/products/:id/materials` (menu Produk): bahan untuk satu produk (`needed`, `stock`, `cost`), `max` (yang bisa dibuat sekarang), `material_cost`, `next_material_cost` (sesudah stok lama habis), `rising_materials` (bahan yang belanja terakhirnya lebih mahal), dan `is_produced`
+- Produksi yang selesai membawa `material_cost`, `unit_cost` (modal per hasil yang jadi), serta `stock_before` dan `cost_before` (stok lama yang ikut dirata-rata). `null` kalau ada bahan tanpa harga
+- Produk nonaktif tidak muncul di Kasir, menu QR, toko partai, dan Sales Order baru. SO yang sudah ada tetap bisa diproduksi dan dikirim
+- Stok masuk yang dipakai produksi berjalan tidak bisa dihapus
+- `production_no` lewat naming-series (`PRD/2026/N2TW/0000001`)
+
+### Purchase Order — `/api/purchase-orders`
+Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melihat PO cabangnya. Tidak terhubung dengan Sales Order; keduanya hanya bertemu lewat stok Inventory.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar PO. `stage` = `running` (barang belum lengkap, belum dibayar, atau uangnya masih dicek supplier) atau `history`; `status` = `ordered`, `partial`, `received`, `cancelled`; `company_id`, `search` (nomor PO, supplier, atau barang) |
+| GET | `/materials?company_id=` | Bearer | Bahan yang pernah masuk Inventory atau pernah dipesan di cabang itu: nama, satuan, dan harga PO terakhir. `search`, maksimal 50 |
+| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, pack_unit, pack_size, unit_id, products }] }`, ditambah cara bayar seperti di Sales Order (tanpa `deposit_refundable`). Kalau `pack_unit` dan `pack_size` (karton isi 48) diisi, `quantity` dan `price` per satuan besar; yang tersimpan tetap per satuan stoknya. `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
+| GET | `/:id` | Bearer | Detail: `items[].received`, `payable`, `receipts`, dan `expenses` (catatannya di Pengeluaran) |
+| GET | `/:id/note` | Bearer | PO dalam PDF |
+| POST | `/:id/note/send` | Bearer | Kirim ulang PDF ke WhatsApp supplier |
+| POST | `/:id/receipts` | Bearer | Barang datang (multipart): `items` (teks JSON `[{ item_id, quantity, rejected, reject_reason, extra }]`), `received_by`, dan foto surat jalan supplier di field `photo` (maks 10MB). `quantity` = semua yang datang. Yang `rejected` butuh alasan dan foto `reject_photo`, tidak masuk stok, dan tetap ditunggu. Yang baik tetapi melebihi pesanan butuh `extra`: `bonus` (masuk stok, tidak ditagih) atau `return` |
+| POST | `/:id/payment` | Bearer | Bayar sesuai jadwalnya: penuh, DP, atau sisanya (`due_now`) (multipart): `paid_date`, `amount` (yang tampil di form; 409 kalau tagihannya sudah berubah), dan bukti transfer di field `proof` (maks 5MB). Tercatat di Pengeluaran, dan bukti pembayarannya dikirim ke WhatsApp supplier untuk dicek |
+| GET | `/:id/payments/:paymentId/document` | Bearer | Bukti pembayaran dalam PDF, berisi foto buktinya |
+| POST | `/:id/payments/:paymentId/send` | Bearer | Kirim bukti lagi ke WhatsApp supplier (multipart), boleh dengan `proof` yang baru. Jawaban "belum diterima" dikosongkan supaya supplier mengecek ulang |
+| POST | `/:id/payments/:paymentId/cancel` | Bearer | Transfer gagal atau salah rekening `{ reason }`, hanya sesudah supplier menjawab belum diterima, atau kalau konfirmasinya otomatis. PO kembali belum lunas dan Pengeluarannya dibalik |
+| POST | `/:id/shares` | Bearer | Bagikan bonus dan potongan `{ items: [{ item_id, quantity }], amount }` ke satu SO (`sales_order_id`), atau simpan untuk SO customer berikutnya (`customer_name`, `customer_phone`). Butuh menu `Sales Order` juga |
+| GET | `/:id/bonus-report` | Bearer | Laporan Bonus dalam PDF, sama dengan yang dilihat supplier |
+| POST | `/:id/shares/:shareId/cancel` | Bearer | Tarik lagi, selama barangnya belum masuk surat jalan dan SO-nya belum lunas. Butuh menu `Sales Order` juga |
+| POST | `/:id/close` | Bearer | Sisa barang tidak dikirim `{ reason }`, hanya untuk `partial`. PO yang sudah dibayar wajib menyertakan `proof` uang yang kembali |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum ada barang yang datang. `proof` seperti di `/close` |
+
+- PO yang terbit tidak bisa diubah atau dihapus. Data supplier, alamat, nama barang, dan harganya disalin saat terbit
+- PO resmi (`approved_at`) sesudah supplier menekan Saya Setuju di link-nya. Barang tetap bisa diterima dan dibayar tanpanya. `change_request` = yang supplier minta diubah; karena PO terkunci, batalkan lalu buat yang baru
+- `remaining` = hutang yang tersisa sesudah pembayaran dan return (`credit_amount`), `paid_at` baru terisi saat lunas. Owner diingatkan lewat tombol lonceng dan WhatsApp 3 hari sebelum jatuh tempo dan di harinya
+- Status barang dan pembayaran terpisah: boleh dibayar sebelum atau sesudah barang datang. Kalau sisanya ditutup sebelum dibayar, yang ditagih (`payable`) hanya barang yang datang
+- `payments[].state`: `waiting` (supplier belum menjawab), `received`, `denied` (belum diterima, alasannya di `denied_note`), `cancelled`. Jawaban supplier tidak menahan penerimaan barang
+- Supplier yang tidak menjawab 3 hari sejak bukti pertama kali terkirim (`auto_confirm_at`) dianggap sudah menerima (`is_auto_confirmed`), dan diingatkan sekali di hari ke-2. Kirim ulang tidak mengulang hitungannya, dan sesudah menjawab belum diterima tidak ada penutupan otomatis
+- Tiap kedatangan menjadi stok masuk baru di Inventory. Jumlah maksimal 2 angka di belakang koma, dan subtotal dibulatkan ke rupiah
+- Uang yang kembali dari supplier menjadi Pengeluaran bernilai negatif di tanggal diterimanya. Baris Pengeluaran dari PO (`purchase_order_id`) tidak bisa dihapus
+- Bonus dari supplier = baris `items` dengan `is_bonus: true` tanpa harga; potongannya = `discount_amount` (rupiah), dan `total` sudah dikurangi itu. Modal bahannya dibagi rata dengan bonus senama yang datang bersamaan
+- `bonus` di detail = yang datang, sudah dibagikan, dan sisanya. Barang bisa dibagikan sesudah datang, potongan sesudah ada barang yang datang, dan yang tidak dibagikan tetap milik sendiri. SO yang batal atau ditolak mengembalikan jatahnya
+- Supplier melihat pembagiannya di link PO (`bonus_report`): nomor SO, nama customer, dan jumlahnya, tanpa harga jual, nomor WhatsApp, dan alamat. Yang belum masuk SO tidak dilaporkan. Setiap Senin 09.00 WIB PDF-nya dikirim ke supplier kalau ada pembagian baru
+- Potongan hanya untuk SO yang belum lunas, lebih kecil dari sisa tagihannya, dan tanpa bukti transfer yang menunggu dicek. Barang bonus boleh menyusul selama SO belum selesai dikirim
+- `po_no` lewat naming-series (`PO/2026/N2TW/0000001`). Supplier nonaktif tidak bisa dipesan, dan supplier yang sudah punya PO tidak bisa dihapus
+
+### PO untuk Supplier — `/api/supplier-orders`
+Tanpa login, dibuka dari link di WhatsApp (`/pesanan-supplier/:id` di frontend).
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Isi PO dan jawabannya. Tanpa catatan pembayaran |
+| GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| GET | `/:id/bonus-report` | Laporan Bonus dalam PDF |
+| POST | `/:id/approve` | Setuju `{ name }`. PO menjadi resmi, PDF resminya dikirim ke supplier, dan pembeli mendapat notifikasi |
+| POST | `/:id/change-request` | Minta diubah `{ name, change }`. Pembeli mendapat notifikasi; supplier masih bisa setuju sesudahnya |
+
+### Bukti Bayar untuk Supplier — `/api/supplier-payments`
+Tanpa login, dibuka dari link di WhatsApp (`/bukti-bayar/:id` di frontend). `:id` = id pembayaran.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Jumlah, rekening tujuan, tanggal transfer, sisa tagihan, return dan debit note yang memotongnya (`deductions`), dan foto buktinya |
+| GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| POST | `/:id/received` | Uang sudah diterima `{ name }`. Dokumennya menjadi resmi dan dikirim ke supplier, dan pembeli mendapat notifikasi |
+| POST | `/:id/not-received` | Uang belum diterima `{ name, note }`. Pembeli mendapat notifikasi; supplier masih bisa menekan sudah diterima sesudahnya |
+
+### Promo & Bonus partai — `/api/trade-promos`
+Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat promo cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar promo. `stage` = `running`, `waiting`, `history`; `company_id`, `search` (nomor, nama, atau supplier) |
+| POST | `/` | Bearer | Terbitkan `{ company_id, name, funded_by, supplier_id, form, value, product_ids, min_quantity, buy_quantity, free_quantity, free_product_id, free_goods, budget, starts_on, ends_on, claim_until, customers, as_draft }`. `funded_by` = `supplier` atau `self`; `form` = `percent`, `amount` (rupiah per satuan), atau `goods` (setiap beli `buy_quantity` gratis `free_quantity`, `value` = pengganti uang per barang gratis). `budget` dalam rupiah, atau jumlah barang untuk `goods`; kosong = tanpa batas |
+| GET | `/materials` | Bearer | Bahan di Inventory cabang `company_id` untuk dijadikan barang gratis, `search`: `[{ name, unit, stock }]` |
+| GET | `/:id` | Bearer | Detail beserta `usages`, SO yang memakainya. `usages[].claim.state` = `ready`, `claimed`, `undelivered`, `returning`, `empty`, `cancelled` |
+| PUT | `/:id` | Bearer | Ubah, hanya sebelum resmi. Supplier menyetujui lagi |
+| GET | `/:id/letter`, `/:id/report` | Bearer | Surat Promo dan laporan pemakaian dalam PDF |
+| POST | `/:id/send` | Bearer | Kirim ulang Surat Promo ke WhatsApp supplier |
+| POST | `/:id/allow` | Bearer | Owner mengizinkan promo `self` buatan karyawan |
+| POST | `/:id/stop` | Bearer | Hentikan yang resmi, atau batalkan yang belum `{ reason }` |
+
+- `funded_by: supplier` baru bisa dipakai (`active`) sesudah supplier setuju lewat link-nya. `self` langsung aktif kalau Owner yang membuat
+- Barang gratis yang bukan produk memakai `free_goods`, bukan `free_product_id`: `{ source: material, name }` dari Inventory (stoknya terpotong saat DO terbit dan bertambah saat supplier mengganti barang), atau `{ source: other, name, unit }` yang stoknya tidak dicatat. Baris SO-nya `product_id` kosong
+- `POST /api/sales-orders/promos` `{ company_id, customer_phone, items }` membalas promo yang cocok dengan isi form, potongannya, dan sisa limitnya. `POST /api/sales-orders` menerima `trade_promo_id`, dan `over_limit: self` (hanya Owner) kalau selisih di atas limit ditanggung sendiri
+- Satu SO satu promo. `price` di SO sudah sesudah potongan dan `normal_price` sebelumnya; barang gratis menjadi baris sendiri (`is_bonus`) seharga 0. Limit terpakai saat SO terbit dan kembali kalau SO batal. SO dari toko online belum bisa memakai promo
+
+### Promo untuk Supplier — `/api/supplier-promos`
+Tanpa login, dibuka dari link di WhatsApp (`/promo-supplier/:id` di frontend). Harga jual, nomor WhatsApp, dan alamat customer tidak pernah ikut.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Isi promo dan pemakaiannya |
+| GET | `/:id/letter`, `/:id/report` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| POST | `/:id/approve` | Setuju `{ name, version }`. 409 kalau isinya sudah diubah sejak dibuka |
+| POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
+| POST | `/:id/stop` | Hentikan `{ name, note }`. Pesanan yang sudah memakainya tetap bisa diklaim |
+
+### Kesepakatan Supplier — `/api/agreements` dan `/api/supplier-agreements`
+Harga (`price`) dan biaya (`cost`) yang disepakati dengan supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/api/agreements` | Bearer | Daftar gabungan promo, bonus, harga, dan biaya. `type`, `stage` (`waiting`, `running`, `history`), `company_id`, `search`. `claimable` = yang sudah bisa ditagih |
+| POST | `/api/supplier-agreements` | Bearer | Buat (multipart kalau ada bukti di field `proof`, maks 5MB) `{ company_id, supplier_id, kind, starts_on, ends_on, as_draft }`, dengan `prices` `[{ name, price, unit_id, pack_unit, pack_size }]` untuk `price`, atau `name` dan `max_amount` (per PO, kosong = semua) untuk `cost` |
+| GET | `/api/supplier-agreements/materials` | Bearer | Nama barang yang pernah dibeli atau ada di stok |
+| GET, PUT | `/api/supplier-agreements/:id` | Bearer | Detail, dan ubah sebelum disetujui |
+| GET | `/api/supplier-agreements/:id/pdf` | Bearer | Suratnya dalam PDF |
+| POST | `/api/supplier-agreements/:id/send`, `/:id/stop` | Bearer | Kirim ulang ke WhatsApp supplier, atau hentikan `{ reason }` |
+| GET | `/api/purchase-orders/agreed-prices` | Bearer | Harga sepakat yang berlaku hari ini untuk satu supplier, `company_id`, `supplier_id`. `price` per satuan terkecil |
+
+Supplier membukanya tanpa login di `/api/public-supplier-agreements/:id` (`/kesepakatan-supplier/:id` di frontend): `GET`, `GET /pdf`, `POST /approve` `{ name, version }`, `POST /change-request` `{ name, note, version }`.
+
+### Debit Note — `/api/debit-notes`
+Tagihan ke supplier dengan `type` `promo`, `bonus`, `price` (harga di PO lebih mahal dari yang benar), atau `cost` (biaya yang ditanggung supplier). Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat klaim cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar. `stage` = `waiting`, `checking` (penggantiannya menunggu dicek), `open`, `paid`, `cancelled`; `type`, `company_id`, `search` |
+| POST | `/` | Bearer | Buat (multipart kalau ada bukti di field `proof`). Promo dan bonus: `{ trade_promo_id, usage_ids }`. Harga: `{ type: price, purchase_order_id, items: [{ item_id, price }], description }`. Biaya: `{ type: cost, purchase_order_id, expense_id, supplier_agreement_id, description }`. Jumlahnya dihitung server |
+| GET | `/price-choices` | Bearer | PO yang harganya lebih mahal dari kesepakatan, atau yang cocok dengan `search` / `order_id` |
+| GET | `/cost-choices` | Bearer | PO dan Pengeluaran yang bisa ditagih, `company_id`, `supplier_agreement_id` |
+| GET | `/:id` | Bearer | Detail beserta `usages`, `payments`, `remaining`, dan `returned_orders` (SO yang di-return sesudah diklaim) |
+| PUT | `/:id` | Bearer | Ganti isinya sebelum disetujui; yang dikeluarkan bisa ditagih lagi |
+| GET | `/:id/pdf` | Bearer | Debit note dalam PDF |
+| GET | `/:id/proofs/:usageId` | Bearer | Bukti satu SO untuk supplier, tanpa harga jual |
+| POST | `/:id/send` | Bearer | Kirim ulang ke WhatsApp supplier |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum disetujui |
+| POST | `/:id/payments/:paymentId/accept` | Bearer | Setujui penggantian (multipart): `amount` untuk transfer, `quantity` dan foto `photo` (maks 10MB) untuk barang |
+| POST | `/:id/payments/:paymentId/reject` | Bearer | Tidak sesuai `{ reason }`; supplier dikabari untuk mengirim lagi |
+
+- `proposed` → `open` (supplier setuju, belum lunas) → `paid`. Lunas tidak pernah terjadi sendiri: hutang, Pengeluaran, dan stok baru berubah saat penggantiannya disetujui
+- Transfer menjadi Pengeluaran bernilai negatif (`debit_note_id`), potong tagihan mengurangi hutang satu PO, dan barang menambah stok. Yang diterima boleh sebagian; sisanya diganti lagi dengan cara apa pun
+- Harga: yang dihitung hanya barang diterima, dikurangi return uang kembali dan yang sudah ditagih. Harga di luar kesepakatan wajib berbukti dan berpenjelasan. Saat lunas, harga beli stoknya dibetulkan; penjualan yang sudah tercatat tidak berubah
+- Biaya: satu Pengeluaran hanya untuk satu debit note, dan batas di kesepakatan dihitung per PO. Harga dan biaya tidak bisa diganti barang
+- Barang pengganti untuk produk `made_to_order` masuk ke bahannya, dan hanya bisa kalau bahannya satu macam
+- Worker `trade-promo` (mulai 09.00 WIB) mengingatkan batas klaim (14, 7, 1 hari), klaim yang belum diganti dan yang belum dicek, dan mengirim laporan pemakaian ke supplier tiap Senin
+
+### Debit Note untuk Supplier — `/api/supplier-debit-notes`
+Tanpa login, dibuka dari link di WhatsApp (`/klaim-supplier/:id` di frontend).
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Klaim, bukti pemakaian, dan `options` (rekening, PO yang bisa dipotong, boleh ganti barang atau tidak) selama menunggu penggantian |
+| GET | `/:id/pdf`, `/:id/proofs/:usageId` | Debit note dan bukti tiap SO dalam PDF |
+| POST | `/:id/approve` | Setuju `{ name, version }`. Penggantiannya ditunggu 14 hari (`pay_by`) |
+| POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
+| POST | `/:id/payments` | Kirim penggantian (multipart): `name`, `method` (`transfer`, `offset`, `goods`), `sent_on`, `amount` atau `quantity` (kosong = seluruh sisanya), `purchase_order_id` untuk `offset`, dan bukti di field `proof` (maks 5MB, boleh kosong untuk `goods`). Hanya PO yang barangnya sudah selesai diterima yang bisa dipotong |
+
+### Credit Note — `/api/credit-notes`
+Potongan untuk customer yang invoice-nya sudah disetujui, dengan `type` `price` (harga di invoice kemahalan), `discount` (potongan menyusul), atau `cost` (biaya yang ditalangi customer). Hanya uang: stok tidak berubah. Butuh menu `Debit & Credit Note`; karyawan hanya melihat cabangnya, dan credit note buatannya menunggu izin Owner (`review`) sebelum terkirim.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar. `stage` = `waiting` (menunggu Owner atau customer), `balance`, `transfer`, `done`, `cancelled`; `type`, `company_id`, `search` |
+| POST | `/` | Bearer | Buat. Harga: `{ type: price, sales_order_id, items: [{ item_id, price }], description }`, price = harga benar per satuan di SO. Lainnya: `{ type, sales_order_id, amount, description }`. `excess_use` (`balance` atau `transfer`) wajib kalau potongannya lebih besar dari sisa tagihan |
+| GET | `/order-choices` | Bearer | SO yang bisa diberi credit note: sudah disetujui customer (Lunas, atau DP/Tempo yang syaratnya disetujui), tidak batal, beserta `remaining` dan `room` (nilai SO dikurangi credit note lain) |
+| GET | `/balances` | Bearer | Saldo customer `company_id` dan `customer_phone`, untuk Buat SO dan Terima Pesanan (menu `Sales Order` cukup) |
+| GET | `/:id` | Bearer | Detail beserta `uses` (SO yang memakai saldonya) dan `rest_balance` |
+| PUT | `/:id` | Bearer | Ganti isinya sebelum disetujui customer |
+| POST | `/:id/allow` | Owner | Izinkan credit note buatan karyawan, lalu terkirim ke customer |
+| POST | `/:id/transfer` | Bearer | Bukti transfer ke rekening yang diisi customer (multipart `proof`, maks 5MB); Luma tidak mengirim uang |
+| GET | `/:id/pdf` | Bearer | Credit note dalam PDF |
+| POST | `/:id/send` | Bearer | Kirim ulang ke WhatsApp customer |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum disetujui customer |
+
+- `review` → `proposed` → (`revising`) → disetujui: bagian yang muat memotong sisa tagihan SO (`sales_orders.credit_amount`, sama dengan return), lalu sisanya `balance` (saldo) atau `transfer` → `done`. Jumlah semua credit note satu SO tidak boleh melebihi nilai SO-nya
+- Saldo berlaku di cabang yang menerbitkannya, dikenali dari nomor WhatsApp. `credit_note_ids` di `POST /sales-orders` dan `POST /sales-orders/:id/confirm` memotongnya sesudah promo dan potongan dari PO (`balance_amount`). Saldo yang menutup semuanya membuat SO langsung lunas Rp 0; SO yang batal mengembalikan saldonya
+- `sales_orders.note_amount` membuat uang return memakai harga sesudah dipotong, jadi tidak kembali dua kali. Laporan penjualan berkurang sebesar bagian yang memotong tagihan atau ditransfer; bagian saldo baru mengurangi penjualan saat dipakai
+- `GET /api/supplier-agreements/price-overlap?company_id&supplier_id&names=a,b`: barang yang sudah punya harga sepakat dengan supplier itu, untuk peringatan saat membuat promo atau klaim
+
+### Credit Note untuk Customer — `/api/customer-credit-notes`
+Tanpa login, dibuka dari link di WhatsApp (`/credit-note/:id` di frontend). Yang masih menunggu izin Owner tidak bisa dibuka.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Rincian, tagihan sebelum dan sesudah dipotong (`bill`), dan `needs_account` kalau ada uang yang ditransfer |
+| GET | `/:id/pdf` | Credit note dalam PDF |
+| POST | `/:id/approve` | Setuju `{ name, version, account }`; `account` wajib kalau `needs_account` |
+| POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
+
+### Return ke Supplier — `/api/purchase-returns`
+Barang rusak dari PO yang sudah datang. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Status, persetujuan (oleh supplier), `PUT /:id`, `/:id/approval`, `/:id/send`, dan `/:id/pdf` sama dengan return penjualan.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar return, terbaru dulu. `status`, `company_id`, `search` (nomor return, PO, atau supplier) |
+| GET | `/orders` | Bearer | PO yang barangnya masih bisa dikembalikan (`items[].rest`). `company_id`, `search` |
+| POST | `/` | Bearer | Buat usulan (multipart, foto barang rusak di field `photo`, maks 10MB): `purchase_order_id`, `items`, `reason`, `resolution` `replacement`/`refund`, `refund_amount` (kosong = seharga barangnya) |
+| GET | `/:id` | Bearer | Detail return beserta barang pengganti yang sudah datang (`receipts`) |
+| POST | `/:id/replacement` | Bearer | Barang pengganti datang, isiannya seperti `/purchase-orders/:id/receipts`. Boleh bertahap; return `done` saat semuanya datang |
+| POST | `/:id/refund` | Bearer | Uang dari supplier sebesar yang disetujui, dengan bukti transfer (`proof`). Mengurangi Pengeluaran |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum penggantinya datang |
+
+- Stok berkurang saat supplier menyetujui, bukan saat usulan dibuat; kalau return resmi dibatalkan, stoknya kembali
+- `refund` hanya untuk PO yang sudah dibayar. Return ke supplier tidak mengubah laporan penjualan
+
+### Surat Jalan untuk Customer — `/api/delivery-notes`
+
+Tanpa login, dibuka dari link di WhatsApp. Tidak memuat alamat, ongkir, atau foto.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Isi surat jalan, driver, dan status DO |
+| GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| POST | `/:id/receipt` | Customer mengunggah foto surat jalan bertanda tangan (multipart, field `photo`, maks 10MB). Hanya DO jasa angkut yang `shipping`; DO menjadi `checking` |
+
+Ongkir yang ditanggung penjual (`shipping_paid_by` = `company`) dicatat ke Pengeluaran satu kali, saat DO menjadi `received`.
+
+### Cek Keaslian Dokumen — `/api/document-checks`
+
+Tanpa login, dibuka dari QR di invoice, surat jalan, PO, bukti bayar PO, dan return (`/cek/:kind/:code` di frontend).
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `po`, `rt`, `bb` (bukti bayar PO), `pr` (Surat Promo), `dn` (debit note), `ks` (kesepakatan harga atau biaya); `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; nomor rekening disamarkan; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
+
+Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolom `check_code`, fungsi `check...` di modulnya, lalu satu baris di `document-checks/service.ts`.
+
+### Tagihan Sales Order — `/api/sales-invoices`
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/:id` | Tanpa login | Isi tagihan, statusnya, pengirimannya (nomor DO dan jumlah), cara bayar yang bisa dipilih (`options`), dan pembayaran yang sedang berjalan. `id` = id SO |
+| GET | `/:id/pdf` | Tanpa login | Invoice PDF yang sama dengan yang dikirim ke WhatsApp |
+| POST | `/:id/approve` | Tanpa login | Menyetujui syarat DP atau Tempo `{ name, terms_key }`. `terms_key` = `terms.key` yang tampil; 409 kalau syaratnya baru diganti |
+| POST | `/:id/change-request` | Tanpa login | Minta syarat diubah `{ change }`; penjual mendapat notifikasi |
+| POST | `/:id/pay` | Tanpa login | Bayar yang sedang ditagih (`due_now`) `{ payment_method: "QRIS" \| "VA" \| "E-WALLET", bank, ewallet, phone }`. Pembayaran sebelumnya yang masih terbuka ditutup |
+| POST | `/:id/transfer-proof` | Tanpa login | Bukti transfer ke rekening cabang (multipart, field `proof`; JPG/PNG/WEBP/PDF, maks 5MB) |
+
+- Id-nya acak dan menjadi link di invoice. Alamat, catatan, file bukti, dan nomor HP utuh tidak dikirim
+- `options` hanya berisi yang bisa menerima jumlah itu (mis. QRIS maksimal Rp10 juta), dan `transfer` hanya ada kalau rekening cabangnya diisi (`bank_name`, `bank_account_no`, `bank_account_name` di `/cabangs`)
+- Nomor VA berlaku 24 jam. Maksimal 5 percobaan per menit per tagihan (429)
 
 ### WhatsApp usaha — `/api/whatsapp`
 Nomor pengirim invoice, yaitu nomor HP Owner di Profil. **Hanya role `Owner`**.

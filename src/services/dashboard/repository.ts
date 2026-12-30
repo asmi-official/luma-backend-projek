@@ -1,5 +1,9 @@
 import { QueryTypes, Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { RECEIVABLE, REMAINING, TRANSFERRED } from '../customer-credits/bill-sql';
+import { deliveredSql } from '../delivery-orders/repository';
+import { returnRefundItems, returnRefunds } from '../return-orders/refund-sql';
+import { isSold } from '../transactions/sold-sql';
 import type { DashboardPeriod } from './period';
 
 type Scope = { company_ids: string[]; period: DashboardPeriod };
@@ -8,15 +12,28 @@ type Scope = { company_ids: string[]; period: DashboardPeriod };
 // dilonggarkan sehari supaya index per cabang terpakai tanpa melewatkan pembayaran yang lunasnya lewat tengah malam
 const salesBetween = (start: string, end: string) => `
   SELECT id, total, COALESCE(paid_at, created_at) AS sold_at FROM transactions
-  WHERE company_id IN (:company_ids) AND status = 'paid' AND NOT is_test
+  WHERE company_id IN (:company_ids) AND ${isSold()} AND NOT is_test
     AND created_at >= CAST(${start} AS timestamptz) - INTERVAL '1 day'
     AND COALESCE(paid_at, created_at) >= ${start} AND COALESCE(paid_at, created_at) < ${end}`;
 
+const COMPANIES = 'IN (:company_ids)';
 const CURRENT_SALES = salesBetween(':start', ':end');
-const BOTH_SALES = `
-  SELECT *, true AS is_current FROM (${CURRENT_SALES}) c
+const PREVIOUS_SALES = salesBetween(':previous_start', ':previous_end');
+
+/** Penjualan dikurangi uang return; baris return tidak punya id, jadi tidak terhitung sebagai transaksi */
+const withRefunds = (sales: string, start: string, end: string) => `
+  SELECT id, total, sold_at FROM (${sales}) sold
   UNION ALL
-  SELECT *, false FROM (${salesBetween(':previous_start', ':previous_end')}) p`;
+  SELECT NULL, -refund_amount, counted_at FROM (${returnRefunds(COMPANIES, start, end)}) refunds`;
+const NET_SALES = withRefunds(CURRENT_SALES, ':start', ':end');
+
+/** Penjualan per produk, dengan baris return yang jumlahnya 0. Barang rusak tidak bisa dijual lagi, jadi labanya berkurang sebesar uangnya */
+const productLines = (sales: string, start: string, end: string) => `
+  SELECT i.product_id, i.quantity, i.quantity * i.price AS revenue, (i.price - i.cost_price) * i.quantity AS profit, s.sold_at
+  FROM (${sales}) s JOIN transaction_items i ON i.transaction_id = s.id
+  UNION ALL
+  SELECT product_id, 0, -refund_amount, -refund_amount, counted_at FROM (${returnRefundItems(COMPANIES, start, end)}) refunds`;
+const CURRENT_LINES = productLines(CURRENT_SALES, ':start', ':end');
 
 const replacementsOf = ({ company_ids, period }: Scope) => ({
   company_ids,
@@ -31,7 +48,11 @@ type Compared<T> = { current: T; previous: T };
 /** `sales` termasuk PPN */
 export const findSalesTotals = async (scope: Scope, t: Transaction): Promise<Compared<{ sales: number; transactions: number }>> => {
   const rows = await sequelize.query<{ is_current: boolean; sales: string; transactions: string }>(
-    `SELECT is_current, SUM(total) AS sales, COUNT(*) AS transactions FROM (${BOTH_SALES}) s GROUP BY 1`,
+    `SELECT is_current, SUM(total) AS sales, COUNT(id) AS transactions FROM (
+       SELECT *, true AS is_current FROM (${NET_SALES}) c
+       UNION ALL
+       SELECT *, false FROM (${withRefunds(PREVIOUS_SALES, ':previous_start', ':previous_end')}) p
+     ) s GROUP BY 1`,
     { replacements: replacementsOf(scope), type: QueryTypes.SELECT, transaction: t }
   );
   const totalsOf = (is_current: boolean) => {
@@ -63,7 +84,7 @@ const TIME_COLUMNS = `to_char(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')
 /** Penjualan per tanggal dan per jam dalam satu query; yang kosong tidak punya baris */
 export const findSalesByTime = async (scope: Scope, t: Transaction): Promise<TimeRow[]> => {
   const rows = await sequelize.query<Parameters<typeof toTimeRow>[0]>(
-    `WITH sales AS (${CURRENT_SALES}) SELECT ${TIME_COLUMNS}, SUM(total) AS revenue, COUNT(*) AS count FROM sales ${TIME_GROUPS}`,
+    `WITH sales AS (${NET_SALES}) SELECT ${TIME_COLUMNS}, SUM(total) AS revenue, COUNT(id) AS count FROM sales ${TIME_GROUPS}`,
     { replacements: replacementsOf(scope), type: QueryTypes.SELECT, transaction: t }
   );
   return rows.map(toTimeRow);
@@ -71,9 +92,8 @@ export const findSalesByTime = async (scope: Scope, t: Transaction): Promise<Tim
 
 export const findProductSalesByTime = async (scope: Scope, product_id: string, t: Transaction): Promise<TimeRow[]> => {
   const rows = await sequelize.query<Parameters<typeof toTimeRow>[0]>(
-    `WITH sales AS (${CURRENT_SALES})
-     SELECT ${TIME_COLUMNS}, SUM(i.price * i.quantity) AS revenue, SUM(i.quantity) AS count
-     FROM sales s JOIN transaction_items i ON i.transaction_id = s.id AND i.product_id = :product_id ${TIME_GROUPS}`,
+    `WITH lines AS (${CURRENT_LINES})
+     SELECT ${TIME_COLUMNS}, SUM(revenue) AS revenue, SUM(quantity) AS count FROM lines WHERE product_id = :product_id ${TIME_GROUPS}`,
     { replacements: { ...replacementsOf(scope), product_id }, type: QueryTypes.SELECT, transaction: t }
   );
   return rows.map(toTimeRow);
@@ -94,15 +114,19 @@ export interface ProductSales {
 }
 
 const PRODUCT_SALES = `
-  sales AS (${BOTH_SALES}), per_product AS (
-    SELECT i.product_id,
-      COALESCE(SUM(i.quantity) FILTER (WHERE s.is_current), 0) AS sold,
-      COALESCE(SUM(i.quantity) FILTER (WHERE NOT s.is_current), 0) AS previous_sold,
-      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE s.is_current), 0) AS revenue,
-      COALESCE(SUM(i.quantity * i.price) FILTER (WHERE NOT s.is_current), 0) AS previous_revenue,
-      COALESCE(SUM((i.price - i.cost_price) * i.quantity) FILTER (WHERE s.is_current), 0) AS profit,
-      COALESCE(SUM((i.price - i.cost_price) * i.quantity) FILTER (WHERE NOT s.is_current), 0) AS previous_profit
-    FROM sales s JOIN transaction_items i ON i.transaction_id = s.id GROUP BY 1
+  lines AS (
+    SELECT *, true AS is_current FROM (${CURRENT_LINES}) c
+    UNION ALL
+    SELECT *, false FROM (${productLines(PREVIOUS_SALES, ':previous_start', ':previous_end')}) p
+  ), per_product AS (
+    SELECT product_id,
+      COALESCE(SUM(quantity) FILTER (WHERE is_current), 0) AS sold,
+      COALESCE(SUM(quantity) FILTER (WHERE NOT is_current), 0) AS previous_sold,
+      COALESCE(SUM(revenue) FILTER (WHERE is_current), 0) AS revenue,
+      COALESCE(SUM(revenue) FILTER (WHERE NOT is_current), 0) AS previous_revenue,
+      COALESCE(SUM(profit) FILTER (WHERE is_current), 0) AS profit,
+      COALESCE(SUM(profit) FILTER (WHERE NOT is_current), 0) AS previous_profit
+    FROM lines GROUP BY 1
   ), ranked AS (
     SELECT p.id, p.name, p.category, p.sell_price, s.sold, s.previous_sold, s.revenue, s.previous_revenue,
       ROW_NUMBER() OVER (ORDER BY s.revenue DESC, s.sold DESC, p.id) AS rank
@@ -251,4 +275,27 @@ export const findTopProductPair = async (scope: Scope, t: Transaction): Promise<
     product_transactions: Number(row.product_transactions),
     normal_price: Number(row.normal_price),
   };
+};
+
+/** Uang yang belum menjadi penjualan: barang yang keluar sebelum lunas (sekarang), dan DP yang hangus di periode ini */
+export const findUnpaidFigures = async ({ company_ids, period }: Scope, t: Transaction) => {
+  const [row] = await sequelize.query<{ unpaid: string; orders: string; forfeited: string }>(
+    `WITH bills AS (
+       SELECT ${REMAINING} AS remaining, ${TRANSFERRED} AS transferred, (
+         SELECT COALESCE(SUM(${deliveredSql('di')} * i.price), 0) FROM delivery_orders d
+         JOIN delivery_order_items di ON di.delivery_order_id = d.id
+         JOIN sales_order_items i ON i.id = di.sales_order_item_id
+         WHERE d.sales_order_id = o.id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
+       ) * o.total / NULLIF(o.total + o.discount_amount, 0) AS shipped
+       FROM sales_orders o WHERE o.company_id IN (:company_ids) AND ${RECEIVABLE}
+     ), goods AS (SELECT LEAST(remaining, ROUND(shipped) - transferred) AS amount FROM bills)
+     SELECT COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS unpaid, COUNT(*) FILTER (WHERE amount > 0) AS orders, (
+       SELECT COALESCE(SUM(deposit_forfeited), 0) FROM sales_orders
+       WHERE company_id IN (:company_ids) AND NOT is_test AND deposit_forfeited IS NOT NULL
+         AND COALESCE(cancelled_at, written_off_at) >= :start AND COALESCE(cancelled_at, written_off_at) < :end
+     ) AS forfeited
+     FROM goods`,
+    { replacements: { company_ids, start: period.start, end: period.end }, type: QueryTypes.SELECT, transaction: t }
+  );
+  return { unpaid_goods: { amount: Number(row!.unpaid), orders: Number(row!.orders) }, forfeited_deposits: Number(row!.forfeited) };
 };

@@ -127,7 +127,6 @@ PurchaseItem.init(
       defaultValue: 0,
       validate: {
         notNull: { msg: 'Harga satuan wajib diisi' },
-        min: { args: [0], msg: 'Harga satuan tidak boleh negatif' },
       },
     },
     // dihitung server dari quantity x unit_price, bukan dikirim client
@@ -135,9 +134,6 @@ PurchaseItem.init(
       type: DataTypes.DECIMAL(14, 2),
       allowNull: false,
       defaultValue: 0,
-      validate: {
-        min: { args: [0], msg: 'Subtotal tidak boleh negatif' },
-      },
     },
     // diikutkan dari header supaya laporan per cabang tidak perlu join
     company_id: {

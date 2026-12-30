@@ -70,6 +70,27 @@ const copyPhotos = async (copies: ProductCopy[], requester: CopyActor, onProgres
   return { photoOf, replacedIds };
 };
 
+const isSoldInBulk = ({ bulk_price, pack_price }: Pick<Product, 'bulk_price' | 'pack_price'>): boolean => Boolean(bulk_price || pack_price);
+
+/** Harga partai dan satuan besarnya satu paket: harga karton tidak berarti tanpa isinya */
+const copyBulk = ({ source, target }: ProductCopy) => {
+  const { bulk_price, pack_unit, pack_size, pack_price } = target && !isSoldInBulk(source) ? target : source;
+  return { bulk_price, pack_unit, pack_size, pack_price };
+};
+
+/** Yang kosong di asalnya tidak mengosongkan produk tujuan, karena jenis usaha kedua cabang bisa berbeda */
+const copySelling = (copy: ProductCopy) => {
+  const { source: product, target } = copy;
+  return {
+    // modal yang dihitung dari bahan cabangnya sendiri tidak ditimpa
+    cost_price: target?.auto_cost ? target.cost_price : product.cost_price,
+    sell_price: Number(product.sell_price) > 0 ? product.sell_price : target?.sell_price ?? 0,
+    ...copyBulk(copy),
+    min_order: product.min_order ?? target?.min_order ?? null,
+    lead_time_days: product.lead_time_days ?? target?.lead_time_days ?? null,
+  };
+};
+
 /** Jumlah produk per nama kategori, urut abjad */
 const countByCategory = (products: Product[]): { name: string; products: number }[] => {
   const counts = new Map<string, number>();
@@ -117,10 +138,10 @@ const copyProducts = (input: CopyProductsInput, requester: CopyActor): CopyWork 
   const { photoOf, replacedIds } = await copyPhotos(copies, requester, onProgress, t);
 
   const sharedFields = (copy: ProductCopy) => {
-    const { unit, cost_price, sell_price, description } = copy.source;
+    const { unit, description } = copy.source;
     const category = categoryOf(copy.source.category_id, copy.branch)!;
     return {
-      id: copy.id, name: copy.name, category: category.value_param, unit, cost_price, sell_price, description, ...photoOf(copy),
+      id: copy.id, name: copy.name, category: category.value_param, unit, description, ...copySelling(copy), ...photoOf(copy),
       category_id: category.id, source_product_id: sourceIdOf(copy, identify), updated_by: requester.email,
     };
   };
@@ -128,7 +149,7 @@ const copyProducts = (input: CopyProductsInput, requester: CopyActor): CopyWork 
   const updatedRows = copies.filter((copy) => copy.target).map(sharedFields);
   await saveInBatches(updatedRows, (rows) => bulkUpdateCopiedProducts(rows, input.update_price === true, t), onProgress);
   const createdRows = created.map((copy) => ({
-    ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock,
+    ...sharedFields(copy), sku: skus.get(copy.id)!, active: copy.source.active, stock: copy.source.stock, made_to_order: copy.source.made_to_order,
     owner_id, company_id: copy.branch.id, user_id: requester.user_id, created_by: requester.email,
   }));
   await saveInBatches(createdRows, (rows) => bulkCreateProducts(rows, t), onProgress);
