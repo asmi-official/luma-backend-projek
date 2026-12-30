@@ -691,6 +691,14 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - DO pengganti dari return (`return_order_id`) ikut di `deliveries`, tetapi di luar hitungan sisa kirim dan status SO
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
 
+### Delivery Order (DO & POD) — `/api/delivery-orders`
+
+Daftar DO semua Sales Order. Butuh menu `Sales Order`, dan karyawan hanya melihat cabangnya. Membuat, menyelesaikan, dan membatalkan DO tetap lewat `/sales-orders/:id/deliveries`.
+
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/` | Bearer | `status`: `running` (bawaan; `shipping` dan `checking`, yang paling lama di atas), `checking` (foto customer belum dicek), `received`, atau `cancelled`. `search` nomor DO, nomor SO, nama usaha, atau penerima; `company_id`; `page`, `limit`. Tiap baris membawa `sales_order` (nomor, pembeli, cabang, barang) |
+
 ### Hutang Piutang — `/api/debts`
 Tagihan yang belum lunas. Butuh menu `Hutang Piutang`, dan karyawan hanya melihat cabangnya. Menagih, memberi waktu, dan menutup tagihan memakai endpoint `/sales-orders`; membayar supplier memakai `/purchase-orders`.
 

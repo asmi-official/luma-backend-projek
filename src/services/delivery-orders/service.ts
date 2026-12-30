@@ -3,7 +3,7 @@ import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
-import { resolveCompanyCode } from '../access/service';
+import { branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { assertShippable } from '../customer-credits/hold';
 import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
@@ -14,11 +14,19 @@ import { OWNER_ROLE } from '../users/model';
 import { parseReturned, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type OrderWithItems } from './lock';
 import type DeliveryOrder from './model';
-import { createDeliveryOrder, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
+import { createDeliveryOrder, findAllDeliveryOrders, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
 import { restockReturned, returnDeliveryMaterials, takeDeliveryStock } from './stock';
-import type { CreateDeliveryOrderInput, DeliveryOutcomeInput } from './types';
-import { parseDeliveryOrder, type parseShipping } from './validation';
+import type { CreateDeliveryOrderInput, DeliveryListQuery, DeliveryOutcomeInput } from './types';
+import { parseDeliveryOrder, parseDeliveryStage, type parseShipping } from './validation';
 import { buildDeliveryNote, sendDeliveryNote } from './whatsapp';
+
+export const getDeliveryOrdersService = async (requester: JwtPayload, { status, company_id, search }: DeliveryListQuery, page: number, limit: number) => {
+  const stage = parseDeliveryStage(status);
+  return sequelize.transaction(async (t) => {
+    const scope = await branchScope(requester, await resolveOwnerId(requester, t), company_id, t);
+    return findAllDeliveryOrders(scope, stage, search?.trim(), page, limit, t);
+  });
+};
 
 /** Yang sedang atau sudah dikembalikan uangnya lewat Return tidak boleh ikut terkirim */
 const assertWithinRest = async (order: OrderWithItems, deliveries: DeliveryOrder[], quantities: Map<string, number>, t: Transaction): Promise<void> => {

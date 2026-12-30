@@ -1172,9 +1172,19 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const rebutan = await Promise.all([buatDo(40), buatDo(40)]);
     assert.deepEqual(rebutan.map((res) => res.status).sort(), [201, 409]);
     const salah = rebutan.find((res) => res.status === 201)!.body.data.delivery_id;
+    // DO & POD: dua-duanya menunggu POD, yang paling lama di atas
+    const daftarDo = async (query: string) => (await owner('GET', `/delivery-orders?${query}`)).body;
+    const idDo = async (query: string) => (await daftarDo(query)).data.map((row: any) => row.id);
+    const [barisDo] = (await daftarDo('')).data;
+    assert.deepEqual([barisDo.sales_order.so_no, barisDo.sales_order.items[0].product_name, barisDo.items[0].quantity, barisDo.sales_order.company.id], [so.so_no, 'Parfum', 60, so.company_id]);
+    assert.deepEqual(await idDo('status=running'), [pertama, salah]);
+    assert.deepEqual([await idDo(`search=${so.so_no}`), await idDo('search=tidak-ada'), await idDo('search=%25')], [[pertama, salah], [], []]);
+    assert.equal((await daftarDo('limit=1')).meta.total, 2);
+    assert.equal((await owner('GET', '/delivery-orders?status=xx')).status, 400);
     assert.equal((await owner('POST', `${deliveries}/${salah}/cancel`)).status, 400);
     const dibatalkan = (await owner('POST', `${deliveries}/${salah}/cancel`, { reason: 'Salah alamat' })).body.data.deliveries.find((row: any) => row.id === salah);
     assert.deepEqual([dibatalkan.status, dibatalkan.cancel_reason], ['cancelled', 'Salah alamat']);
+    assert.deepEqual([await idDo(''), await idDo('status=cancelled')], [[pertama], [salah]]);
     assert.equal(await stok(parfum), 45, 'DO yang batal mengembalikan stoknya');
     assert.ok(dibatalkan.issued_by && dibatalkan.cancelled_by === dibatalkan.issued_by);
     assert.equal((await unggahFoto(salah, FOTO)).status, 409);
@@ -1222,6 +1232,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([await fotoCustomer(pertama, FOTO), await fotoCustomer(crypto.randomUUID(), FOTO), await fotoCustomer(sisa, Buffer.from('<script>'))], [409, 404, 400]);
     assert.deepEqual((await Promise.all([1, 2].map(() => fotoCustomer(sisa, FOTO)))).sort(), [201, 409]);
     assert.ok((await owner('GET', '/notifications')).body.data.some((row: any) => row.type === 'DELIVERY_RECEIPT' && row.reference_id === so.id));
+    assert.deepEqual([await idDo('status=checking'), await idDo(''), await idDo('status=received')], [[sisa], [sisa], [pertama]]);
     assert.equal((await owner('POST', `${doJasa}/cancel`, { reason: 'x' })).status, 409);
     assert.equal((await owner('POST', `${doJasa}/receipt/reject`, { reason: ' ' })).status, 400);
     assert.equal((await owner('POST', `${doJasa}/receipt/reject`, { reason: 'Tanda tangan belum ada' })).status, 200);
@@ -1423,11 +1434,15 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const staf = (await karyawan(await role('Gudang', ['Return']), pusat)).call;
     assert.equal((await staf('GET', '/return-orders?status=done')).body.meta.total, 2);
     assert.equal((await staf('GET', '/sales-orders')).status, 403);
+    assert.equal((await staf('GET', '/delivery-orders')).status, 403);
     assert.equal((await staf('POST', `/sales-orders/${so.id}/deliveries`, { items: rusak(1), ...tujuan })).status, 403);
     assert.equal((await staf('POST', `/sales-orders/${so.id}/deliveries/${doGanti}/cancel`, { reason: 'x' })).status, 409);
     const lain = (await karyawan(await role('Cabang B', ['Return']), await cabang('B'))).call;
     assert.deepEqual([(await lain('GET', '/return-orders')).body.meta.total, (await lain('GET', `/return-orders/${uang.id}`)).status], [0, 404]);
     const tanpaMenu = (await karyawan(await role('Admin SO', ['Sales Order']), pusat)).call;
+    const adminLain = (await karyawan(await role('Admin SO B', ['Sales Order']), await cabang('C'))).call;
+    assert.ok((await tanpaMenu('GET', '/delivery-orders?status=received')).body.meta.total > 0);
+    assert.deepEqual([(await adminLain('GET', '/delivery-orders?status=received')).body.meta.total, (await adminLain('GET', `/delivery-orders?company_id=${pusat}`)).status], [0, 404]);
     assert.equal((await tanpaMenu('GET', '/return-orders')).status, 403);
   });
 
