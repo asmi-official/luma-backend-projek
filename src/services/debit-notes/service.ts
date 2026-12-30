@@ -56,10 +56,10 @@ export const assertNoteStatus = ({ status }: DebitNote, ...allowed: DebitNoteSta
 
 const toView = (note: DebitNote) => {
   const { check_code: _code, last_reminded_on: _reminded, promo, ...row } = note.toJSON() as DebitNote;
-  const { id, promo_no, name, form, approved_at, approved_by, free_product } = promo;
+  const { id, promo_no, name, form, approved_at, approved_by, products, free_product } = promo;
   return {
     ...row,
-    promo: { id, promo_no, name, form, approved_at, approved_by, free_product },
+    promo: { id, promo_no, name, form, approved_at, approved_by, products, free_product },
     version: versionOf(note),
     change_request: pendingChange(note),
     paid_amount: paidAmount(note),
