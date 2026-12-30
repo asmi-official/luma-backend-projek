@@ -17,7 +17,7 @@ const includeRelations = [
     model: ReturnOrderItem,
     as: 'items',
     attributes: ['id', 'purchase_order_item_id', 'quantity'],
-    include: [{ model: PurchaseOrderItem, as: 'purchase_order_item', attributes: ['id', 'name', 'unit', 'price'] }],
+    include: [{ model: PurchaseOrderItem, as: 'purchase_order_item', attributes: ['id', 'name', 'unit', 'pack_unit', 'pack_size', 'price'] }],
     separate: true,
   },
   receiptInclude,
@@ -83,7 +83,7 @@ export const findReturnableOrders = async (scope: WhereOptions, keyword: string 
     await PurchaseOrder.findAll({
       where,
       attributes: ['id', 'po_no', 'supplier_name', 'supplier_contact', 'paid_at', 'created_at'],
-      include: [{ model: PurchaseOrderItem, as: 'items', attributes: ['id', 'purchase_order_id', 'name', 'unit', 'price'], separate: true, order: [['name', 'ASC']] }],
+      include: [{ model: PurchaseOrderItem, as: 'items', attributes: ['id', 'purchase_order_id', 'name', 'unit', 'pack_unit', 'pack_size', 'price'], separate: true, order: [['name', 'ASC']] }],
       order: NEWEST,
       limit,
       offset: (page - 1) * limit,

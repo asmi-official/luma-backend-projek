@@ -1,3 +1,5 @@
+import type { Pack } from '../../utils/pack';
+
 /** Huruf pertama nomor dokumennya (bb = bukti bayar PO, yang memakai nomor PO-nya), dipakai di alamat QR: /cek/<jenis>/<check_code> */
 export type DocumentKind = 'so' | 'do' | 'po' | 'rt' | 'bb';
 
@@ -15,7 +17,8 @@ export interface DocumentCheck {
   status: string;
   issuer: string;
   facts: { label: string; value: string }[];
-  items: { name: string; quantity: number; unit: string; price?: number }[];
+  /** quantity dan price per `unit`; dibeli per satuan besar kalau pack_unit terisi */
+  items: ({ name: string; quantity: number; unit: string; price?: number } & Pack)[];
   total?: { label: string; amount: number };
   /** Kejadian yang sudah tercatat, berurutan */
   events: { label: string; at: Date }[];

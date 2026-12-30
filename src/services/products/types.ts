@@ -1,7 +1,11 @@
 /** Untuk cabang yang memasok usaha lain (Supply Chain atau Keduanya). Semuanya boleh kosong */
 export interface SupplyInput {
   bulk_price?: number | string | null;
-  min_order?: number | string | null;
+  /** Satuan besar: nama dan isinya dikirim bersama, kosongkan keduanya untuk menghapusnya */
+  pack_unit?: string | null;
+  pack_size?: number | string | null;
+  pack_price?: number | string | null;   // harga partai per satuan besar
+  min_order?: number | string | null;    // dalam satuan kecil
   lead_time_days?: number | string | null;
 }
 

@@ -4,7 +4,8 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
-import { formatQuantity, roundQuantity } from '../../utils/quantity';
+import { formatPacked } from '../../utils/pack';
+import { roundQuantity } from '../../utils/quantity';
 import { signerName } from '../delivery-orders/lock';
 import { receiveStock } from '../inventory/stock';
 import { lockOwnPurchaseOrder, readOwnPurchaseOrder, saveOrderFile } from './lock';
@@ -41,7 +42,7 @@ const stockArrival = async (order: PurchaseOrder, { lines, notes }: Arrival, req
     return quantity > 0 ? [{ item, quantity, unit_cost: roundQuantity((item.price * line!.quantity) / quantity) }] : [];
   });
   const batchIds = await receiveStock(
-    kept.map(({ item: { name, unit_id, products }, ...arrived }) => ({ name, unit_id, products, ...arrived })),
+    kept.map(({ item: { name, unit_id, products, pack_unit, pack_size }, ...arrived }) => ({ name, unit_id, products, pack_unit, pack_size, ...arrived })),
     { company_id, owner_id, user_id: requester.user_id, email: requester.email, notes },
     t
   );
@@ -72,12 +73,12 @@ export const saveArrival = async (order: PurchaseOrder, arrival: Arrival, reques
 };
 
 /** Yang baik mengisi sisa pesanan lebih dulu; kelebihannya bonus atau dikembalikan, karena membeli lebih berarti PO baru */
-const splitArrival = ({ name, unit }: PurchaseOrderItem, rest: number, { arrived, rejected, reject_reason, extra }: ArrivedItem): ArrivalLine => {
+const splitArrival = (item: PurchaseOrderItem, rest: number, { arrived, rejected, reject_reason, extra }: ArrivedItem): ArrivalLine => {
   const good = roundQuantity(arrived - rejected);
   const quantity = Math.min(good, rest);
   const over = roundQuantity(good - quantity);
   if (over > 0 && !extra) {
-    throw new ConflictError(`${name} tinggal ${formatQuantity(rest)} ${unit} yang belum datang. Pilih kelebihannya dikembalikan atau bonus dari supplier`);
+    throw new ConflictError(`${item.name} tinggal ${formatPacked(rest, item.unit, item)} yang belum datang. Pilih kelebihannya dikembalikan atau bonus dari supplier`);
   }
   return { quantity, rejected_quantity: rejected, reject_reason, bonus_quantity: extra === 'bonus' ? over : 0, excess_quantity: extra === 'return' ? over : 0 };
 };

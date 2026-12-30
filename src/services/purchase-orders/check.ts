@@ -25,7 +25,7 @@ export const checkPurchaseOrder = async (check_code: string): Promise<DocumentCh
       ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
       { label: 'Rekening', value: maskAccount(`${order.bank_name} ${order.bank_account_no}`) },
     ],
-    items: order.items.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price })),
+    items: order.items.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({ name, quantity, unit, pack_unit, pack_size, price })),
     total: { label: 'Total', amount: order.total },
     events: [
       { label: 'Disetujui pembeli', at: order.created_at },

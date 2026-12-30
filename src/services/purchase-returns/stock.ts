@@ -8,9 +8,9 @@ import type ReturnOrder from '../return-orders/model';
 /** Barang PO yang dikembalikan, dengan stok masuknya dari semua kedatangan barang itu */
 const readGoods = ({ items }: ReturnOrder, order: PurchaseOrder) =>
   items.map(({ purchase_order_item_id, quantity }) => {
-    const { name, unit, unit_id, products, price } = order.items.find(({ id }) => id === purchase_order_item_id)!;
+    const { name, unit, unit_id, products, price, pack_unit, pack_size } = order.items.find(({ id }) => id === purchase_order_item_id)!;
     const received = order.receipts.flatMap((receipt) => receipt.items).filter((row) => row.purchase_order_item_id === purchase_order_item_id);
-    return { name, unit, unit_id, products, quantity, unit_cost: price, inventory_ids: received.flatMap(({ inventory_id }) => inventory_id ?? []) };
+    return { name, unit, unit_id, products, quantity, unit_cost: price, pack_unit, pack_size, inventory_ids: received.flatMap(({ inventory_id }) => inventory_id ?? []) };
   });
 
 /** Barangnya kembali ke supplier. PO-nya sudah dikunci pemanggil */

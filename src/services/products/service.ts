@@ -103,7 +103,7 @@ export const createProductService = async (
       sell_price: Number(input.sell_price ?? 0),
       made_to_order: toBoolean(input.made_to_order),
       stock: toBoolean(input.made_to_order) ? 0 : Number(input.stock ?? 0),
-      ...parseSupply(input),
+      ...parseSupply(input, { unit: input.unit }),
       description: input.description ?? null,
       active: input.active !== undefined ? toBoolean(input.active) : true,
       photo_id: photo.id,
@@ -224,7 +224,7 @@ export const updateProductService = async (
       made_to_order,
       // yang dibuat saat dipesan mengirim jumlah hitungan, bukan stoknya
       ...(!made_to_order && (await readStockCorrection(product, input, requester.email, t))),
-      ...parseSupply(input),
+      ...parseSupply(input, product),
       ...(input.active !== undefined && { active: toBoolean(input.active) }),
       photo_id: photo.id,
       photo_url: photo.url,

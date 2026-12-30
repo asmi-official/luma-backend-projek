@@ -46,7 +46,7 @@ export const getSupplierOrderService = async (id: string) => {
     branch: { name: order.company.company_name },
     supplier: { name: order.supplier_name, contact: order.supplier_contact },
     bank: { name: order.bank_name, account_no: order.bank_account_no, account_name: order.bank_account_name },
-    items: order.items.map(({ id: item_id, name, unit, quantity, price }) => ({ id: item_id, name, unit, quantity, price })),
+    items: order.items.map(({ id: item_id, name, unit, pack_unit, pack_size, quantity, price }) => ({ id: item_id, name, unit, pack_unit, pack_size, quantity, price })),
   };
 };
 

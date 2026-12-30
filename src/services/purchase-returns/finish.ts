@@ -2,7 +2,8 @@ import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
-import { formatQuantity, roundQuantity } from '../../utils/quantity';
+import { formatPacked } from '../../utils/pack';
+import { roundQuantity } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { signerName } from '../delivery-orders/lock';
 import { saveOrderFile } from '../purchase-orders/lock';
@@ -32,11 +33,11 @@ export const receiveReplacementService = async (id: string, input: ReceiveGoodsI
     if (current.resolution !== 'replacement') throw new ConflictError('Return ini diselesaikan dengan uang kembali');
 
     const arrived = current.receipts.flatMap(({ items }) => items);
-    const rests = current.items.map(({ purchase_order_item_id, quantity, purchase_order_item: { name, unit } }) => {
+    const rests = current.items.map(({ purchase_order_item_id, quantity, purchase_order_item: item }) => {
       const before = arrived.filter((row) => row.purchase_order_item_id === purchase_order_item_id).reduce((sum, row) => sum + row.quantity, 0);
       const rest = roundQuantity(quantity - before);
       const amount = amounts.get(purchase_order_item_id!) ?? 0;
-      if (amount > rest) throw new ConflictError(`${name} pengganti tinggal ${formatQuantity(rest)} ${unit} yang belum datang`);
+      if (amount > rest) throw new ConflictError(`${item.name} pengganti tinggal ${formatPacked(rest, item.unit, item)} yang belum datang`);
       return roundQuantity(rest - amount);
     });
     if ([...amounts.keys()].some((item_id) => !current.items.some((item) => item.purchase_order_item_id === item_id))) {

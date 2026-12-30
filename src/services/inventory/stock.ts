@@ -7,7 +7,7 @@ import { syncProductCosts } from '../products/costing';
 import { adjustBatches, bulkCreateBatches, findBatchProductIds, lockBatches } from './repository';
 import type { BatchItemInput } from './types';
 
-type StockRow = { name: string; unit_id: string; quantity: number; unit_cost: number; products: BatchItemInput[] };
+type StockRow = { name: string; unit_id: string; quantity: number; unit_cost: number; pack_unit: string | null; pack_size: number | null; products: BatchItemInput[] };
 type StockContext = { company_id: string; owner_id: string; user_id: string; email: string; notes: string };
 
 /**
@@ -21,7 +21,7 @@ export const receiveStock = async (rows: StockRow[], { company_id, owner_id, use
 
   const batches = rows.map((row) => ({ id: randomUUID(), ...row }));
   await bulkCreateBatches(
-    batches.map(({ id, name, unit_id, quantity, unit_cost }) => ({ id, name, unit_id, stock: quantity, remaining_stock: quantity, unit_cost, notes, company_id, user_id, ...author })),
+    batches.map(({ id, name, unit_id, quantity, unit_cost, pack_unit, pack_size }) => ({ id, name, unit_id, pack_unit, pack_size, stock: quantity, remaining_stock: quantity, unit_cost, notes, company_id, user_id, ...author })),
     batches.flatMap(({ id, products }) =>
       products
         .filter(({ product_id }) => live.has(product_id))

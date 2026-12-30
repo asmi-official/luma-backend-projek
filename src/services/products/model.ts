@@ -18,6 +18,10 @@ export interface ProductAttributes {
   stock: number;
   made_to_order: boolean;           // dibuat saat dipesan: yang terpotong bahannya, `stock` tidak dipakai
   bulk_price?: string | number | null;   // harga partai untuk pesanan usaha lain (DECIMAL → string)
+  /** Satuan besar, misalnya karton isi 24. Stok dan min_order tetap dalam `unit` */
+  pack_unit?: string | null;
+  pack_size?: number | null;
+  pack_price?: string | number | null;   // harga partai per satuan besar; bulk_price kosong = dijual per satuan besar saja
   min_order?: number | null;
   lead_time_days?: number | null;
   description?: string | null;
@@ -53,6 +57,9 @@ export interface ProductCreationAttributes
     | 'auto_cost'
     | 'extra_cost'
     | 'bulk_price'
+    | 'pack_unit'
+    | 'pack_size'
+    | 'pack_price'
     | 'min_order'
     | 'lead_time_days'
     | 'description'
@@ -88,6 +95,9 @@ class Product extends Model<ProductAttributes, ProductCreationAttributes> implem
   /** Hanya untuk yang modalnya otomatis. Diisi di costing.ts, tidak disimpan */
   declare unpriced_materials?: string[] | null;
   declare bulk_price: string | null;
+  declare pack_unit: string | null;
+  declare pack_size: number | null;
+  declare pack_price: string | null;
   declare min_order: number | null;
   declare lead_time_days: number | null;
   declare description: string | null;
@@ -202,6 +212,9 @@ Product.init(
       allowNull: true,
       defaultValue: null,
     },
+    pack_unit: { type: DataTypes.STRING(50), allowNull: true },
+    pack_size: { type: DataTypes.INTEGER, allowNull: true },
+    pack_price: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
     min_order: {
       type: DataTypes.INTEGER,
       allowNull: true,

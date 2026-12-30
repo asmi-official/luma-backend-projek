@@ -1,4 +1,5 @@
 import { invalid } from '../../utils/app-error';
+import { toUnitPrice } from '../../utils/pack';
 import { assertUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { parseTerms } from '../payment-terms/terms';
@@ -39,6 +40,24 @@ const parseDate = (value: unknown, field: string, label: string): string => {
   return date;
 };
 
+/** Tanpa keduanya, barangnya dibeli per satuan stoknya */
+const parsePack = (item: PurchaseOrderItemInput | undefined, i: number) => {
+  const pack_unit = parseText(item?.pack_unit, `items[${i}].pack_unit`, 'Satuan besar', 50);
+  if (!pack_unit) return null;
+  const pack_size = parseAmount(item?.pack_size ?? null, `items[${i}].pack_size`);
+  if (pack_size <= 1) throw invalid(`items[${i}].pack_size`, `Isi 1 ${pack_unit} harus lebih dari 1`);
+  return { pack_unit, pack_size };
+};
+
+/** Dicatat dalam satuan stoknya, supaya barang datang, return, dan harga modal tidak perlu tahu cara membelinya */
+const toStockUnit = (bought: { quantity: number; price: number }, pack: ReturnType<typeof parsePack>, path: string) => {
+  if (!pack) return { ...bought, pack_unit: null, pack_size: null };
+  if (!Number.isInteger(bought.quantity)) throw invalid(`${path}.quantity`, `Jumlah ${pack.pack_unit} harus bilangan bulat`);
+  const quantity = round2(bought.quantity * pack.pack_size);
+  if (quantity > MAX_QUANTITY) throw invalid(`${path}.quantity`, 'Jumlahnya terlalu banyak');
+  return { quantity, price: toUnitPrice(bought.price, pack.pack_size), ...pack };
+};
+
 const parseItem = (item: PurchaseOrderItemInput | undefined, i: number) => {
   const quantity = parseAmount(item?.quantity, `items[${i}].quantity`);
   if (quantity === 0) throw invalid(`items[${i}].quantity`, 'Jumlah harus lebih dari 0');
@@ -46,8 +65,7 @@ const parseItem = (item: PurchaseOrderItemInput | undefined, i: number) => {
   if (lineTotal({ quantity, price }) < 1) throw invalid(`items[${i}].price`, 'Subtotal minimal Rp1');
   return {
     name: requireText(item?.name, `items[${i}].name`, 'Nama bahan', 255),
-    quantity,
-    price,
+    ...toStockUnit({ quantity, price }, parsePack(item, i), `items[${i}]`),
     unit_id: item?.unit_id ? assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan') : null,
     products: item?.products,
   };

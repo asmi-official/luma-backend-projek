@@ -4,7 +4,8 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
-import { formatQuantity, roundQuantity } from '../../utils/quantity';
+import { formatPacked } from '../../utils/pack';
+import { roundQuantity } from '../../utils/quantity';
 import { resolveCompanyCode } from '../access/service';
 import Company from '../company/model';
 import { signerName } from '../delivery-orders/lock';
@@ -33,12 +34,12 @@ const pickReturnedItems = async (order: PurchaseOrder, amounts: Map<string, numb
     const item = order.items.find((row) => row.id === id);
     if (!item) throw invalid('items', 'Ada barang yang tidak ada di PO ini');
     const rest = roundQuantity((available.get(id) ?? 0) + (own.get(id) ?? 0));
-    if (quantity > rest) throw new ConflictError(`${item.name} dari PO ini tinggal ${formatQuantity(rest)} ${item.unit} yang bisa dikembalikan`);
+    if (quantity > rest) throw new ConflictError(`${item.name} dari PO ini tinggal ${formatPacked(rest, item.unit, item)} yang bisa dikembalikan`);
     return { item, quantity };
   });
 };
 
-const toGoods = (items: ReturnedItem[]) => items.map(({ item: { name, unit }, quantity }) => ({ name, unit, quantity }));
+const toGoods = (items: ReturnedItem[]) => items.map(({ item: { name, unit, pack_unit, pack_size }, quantity }) => ({ name, unit, pack_unit, pack_size, quantity }));
 
 const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string) =>
   items.map(({ item, quantity }) => ({ return_order_id, purchase_order_item_id: item.id, quantity, owner_id }));
@@ -102,10 +103,10 @@ export const getRevisableGoodsService = (id: string, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
     const { order, own } = await lockProposal(id, requester, t);
     const available = await findReturnableAmounts([order.id], t);
-    return order.items.flatMap(({ id: item_id, name, unit, price }) => {
+    return order.items.flatMap(({ id: item_id, name, unit, pack_unit, pack_size, price }) => {
       const quantity = own.get(item_id) ?? 0;
       const rest = roundQuantity((available.get(item_id) ?? 0) + quantity);
-      return rest > 0 ? [{ item_id, name, unit, price: Number(price), rest, quantity }] : [];
+      return rest > 0 ? [{ item_id, name, unit, pack_unit, pack_size, price: Number(price), rest, quantity }] : [];
     });
   });
 

@@ -1,5 +1,6 @@
-import { DataTypes, Model, Optional } from 'sequelize';
+import { DataTypes, Model, Optional, type OrderItem } from 'sequelize';
 import sequelize from '../../databases';
+import { readPrice } from '../../utils/pack';
 
 // nama, satuan, harga, dan lama pengerjaan disalin saat dipesan, jadi SO tidak ikut berubah saat produknya diedit
 export interface SalesOrderItemAttributes {
@@ -8,11 +9,17 @@ export interface SalesOrderItemAttributes {
   product_id: string;
   product_name: string;
   unit: string;
+  /** Terisi kalau dibeli per satuan besar. quantity dan price tetap per `unit` */
+  pack_unit?: string | null;
+  pack_size?: number | null;
   quantity: number;
   price: string | number;
   lead_time_days: number | null;
   owner_id: string;
 }
+
+/** Satu produk bisa dua baris; yang per satuan besar di atas satuan lepasnya */
+export const SALES_ORDER_ITEM_ORDER: OrderItem[] = [['product_name', 'ASC'], ['pack_size', 'ASC'], ['id', 'ASC']];
 
 export type SalesOrderItemCreationAttributes = Optional<SalesOrderItemAttributes, 'id'>;
 
@@ -22,6 +29,8 @@ class SalesOrderItem extends Model<SalesOrderItemAttributes, SalesOrderItemCreat
   declare product_id: string;
   declare product_name: string;
   declare unit: string;
+  declare pack_unit: string | null;
+  declare pack_size: number | null;
   declare quantity: number;
   declare price: string;
   declare lead_time_days: number | null;
@@ -35,8 +44,16 @@ SalesOrderItem.init(
     product_id: { type: DataTypes.UUID, allowNull: false },
     product_name: { type: DataTypes.STRING(255), allowNull: false },
     unit: { type: DataTypes.STRING(100), allowNull: false },
+    pack_unit: { type: DataTypes.STRING(50), allowNull: true },
+    pack_size: { type: DataTypes.INTEGER, allowNull: true },
     quantity: { type: DataTypes.INTEGER, allowNull: false },
-    price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    price: {
+      type: DataTypes.DECIMAL,
+      allowNull: false,
+      get() {
+        return readPrice(this.getDataValue('price'));
+      },
+    },
     lead_time_days: { type: DataTypes.INTEGER, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },

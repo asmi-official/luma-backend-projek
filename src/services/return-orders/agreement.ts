@@ -1,11 +1,11 @@
 import { ConflictError } from '../../utils/app-error';
-import { formatQuantity } from '../../utils/quantity';
+import { formatPacked, type Pack } from '../../utils/pack';
 import type ReturnOrder from './model';
 import type { ReturnHistoryEntry, ReturnOrderAttributes, ReturnOrderStatus } from './model';
 
-type Goods = { name: string; quantity: number; unit: string }[];
+type Goods = ({ name: string; quantity: number; unit: string } & Pack)[];
 
-export const describeGoods = (goods: Goods): string => goods.map(({ name, quantity, unit }) => `${name} ${formatQuantity(quantity)} ${unit}`).join(', ');
+export const describeGoods = (goods: Goods): string => goods.map(({ name, quantity, unit, ...pack }) => `${name} ${formatPacked(quantity, unit, pack)}`).join(', ');
 
 export const otherParty = ({ type }: Pick<ReturnOrder, 'type'>): 'customer' | 'supplier' => (type === 'sales' ? 'customer' : 'supplier');
 

@@ -67,7 +67,7 @@ export const parseRefundReason = (value: unknown): string => {
 };
 
 /** Jumlah tiap produk, per id produk */
-export const parseItems = (items: CreateTransactionInput['items'], max_quantity = MAX_QUANTITY): Map<string, number> => {
+export const parseItems = (items: CreateTransactionInput['items']): Map<string, number> => {
   if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Produk wajib diisi minimal 1');
   if (items.length > MAX_ITEMS) throw invalid('items', `Maksimal ${MAX_ITEMS} produk per transaksi`);
 
@@ -75,7 +75,7 @@ export const parseItems = (items: CreateTransactionInput['items'], max_quantity 
   items.forEach((item, i) => {
     const id = assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk').toLowerCase();
     if (quantities.has(id)) throw invalid(`items[${i}].product_id`, 'Produk yang sama tidak boleh dua kali');
-    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > max_quantity) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > MAX_QUANTITY) {
       throw invalid(`items[${i}].quantity`, 'Jumlah harus bilangan bulat lebih dari 0');
     }
     quantities.set(id, item.quantity);

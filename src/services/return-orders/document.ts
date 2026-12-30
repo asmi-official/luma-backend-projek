@@ -26,12 +26,10 @@ export const describeReturn = (row: ReturnForDocument) => {
       : { role: 'Supplier', name: purchase!.supplier_name, contact: purchase!.supplier_contact, phone: purchase!.supplier_phone, address: purchase!.supplier_address },
     source_no: sale?.so_no ?? purchase!.po_no,
     delivery_no: delivery_order?.do_no ?? null,
-    items: row.items.map(({ quantity, sales_order_item, purchase_order_item }) => ({
-      name: sales_order_item?.product_name ?? purchase_order_item.name,
-      unit: (sales_order_item ?? purchase_order_item).unit,
-      quantity,
-      price: Number((sales_order_item ?? purchase_order_item).price),
-    })),
+    items: row.items.map(({ quantity, sales_order_item, purchase_order_item }) => {
+      const { unit, pack_unit, pack_size, price } = sales_order_item ?? purchase_order_item;
+      return { name: sales_order_item?.product_name ?? purchase_order_item.name, unit, pack_unit, pack_size, quantity, price: Number(price) };
+    }),
     amount: row.refund_amount === null ? null : Number(row.refund_amount),
     proposed: lastProposal(row) ?? { by: row.issued_by, at: row.created_at.toISOString(), rest: undefined },
   };

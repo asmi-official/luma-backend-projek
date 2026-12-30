@@ -17,7 +17,7 @@ import type { CreateReturnOrderInput, ReviseReturnInput } from './types';
 import { parseProposal, parseRefundAmount, parseReturnedQuantities } from './validation';
 import { sendReturnDocument } from './whatsapp';
 
-const toGoods = (items: ReturnedItem[]) => items.map(({ item: { product_name, unit }, quantity }) => ({ name: product_name, unit, quantity }));
+const toGoods = (items: ReturnedItem[]) => items.map(({ item: { product_name, unit, pack_unit, pack_size }, quantity }) => ({ name: product_name, unit, pack_unit, pack_size, quantity }));
 
 const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string) =>
   items.map(({ item, quantity }) => ({ return_order_id, sales_order_item_id: item.id, quantity, owner_id }));

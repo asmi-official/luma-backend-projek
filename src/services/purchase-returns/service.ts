@@ -35,7 +35,7 @@ export const getReturnableOrdersService = async (requester: JwtPayload, { compan
         supplier_contact,
         is_paid: paid_at !== null,
         remaining: remaining.get(id) ?? 0,
-        items: items.map(({ id: item_id, name, unit, price }) => ({ item_id, name, unit, price, rest: rest.get(item_id) ?? 0 })),
+        items: items.map(({ id: item_id, name, unit, pack_unit, pack_size, price }) => ({ item_id, name, unit, pack_unit, pack_size, price, rest: rest.get(item_id) ?? 0 })),
       })),
     };
   });

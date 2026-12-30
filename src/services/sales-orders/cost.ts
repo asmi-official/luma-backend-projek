@@ -4,10 +4,11 @@ import sequelize from '../../databases';
 /**
  * Harga modal per produk satu SO: yang sudah dikirim memakai modal saat DO-nya terbit, sisanya modal sekarang. DO batal
  * dan DO pengganti return tidak ikut, karena bukan barang yang dijual. Modal yang diketik sendiri tetap yang sekarang.
+ * Karton dan botol lepas dari produk yang sama adalah dua baris SO dengan satu modal.
  */
 const ORDER_COSTS = `
   SELECT i.product_id, p.auto_cost,
-    round((COALESCE(sent.cost, 0) + GREATEST(0, i.quantity - COALESCE(sent.quantity, 0)) * p.cost_price) / GREATEST(i.quantity, COALESCE(sent.quantity, 0)), 2) AS cost
+    round(SUM(COALESCE(sent.cost, 0) + GREATEST(0, i.quantity - COALESCE(sent.quantity, 0)) * p.cost_price) / SUM(GREATEST(i.quantity, COALESCE(sent.quantity, 0))), 2) AS cost
   FROM sales_order_items i
   JOIN products p ON p.id = i.product_id
   LEFT JOIN LATERAL (
@@ -15,7 +16,8 @@ const ORDER_COSTS = `
     FROM delivery_order_items di JOIN delivery_orders d ON d.id = di.delivery_order_id
     WHERE di.sales_order_item_id = i.id AND d.status <> 'cancelled' AND d.return_order_id IS NULL AND di.unit_cost IS NOT NULL
   ) sent ON true
-  WHERE i.sales_order_id = :sales_order_id`;
+  WHERE i.sales_order_id = :sales_order_id
+  GROUP BY i.product_id, p.auto_cost`;
 
 export const findOrderCosts = async (sales_order_id: string, t: Transaction): Promise<Map<string, number>> => {
   const rows = await sequelize.query<{ product_id: string; cost: string }>(ORDER_COSTS, { replacements: { sales_order_id }, type: QueryTypes.SELECT, transaction: t });

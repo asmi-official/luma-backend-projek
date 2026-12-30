@@ -28,6 +28,7 @@ const PRODUCT_FILTERABLE_KEYS = [
   'stock',
   'made_to_order',
   'bulk_price',
+  'pack_price',
   'min_order',
   'lead_time_days',
   'description',

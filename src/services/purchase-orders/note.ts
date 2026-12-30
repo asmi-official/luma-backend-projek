@@ -37,7 +37,7 @@ export const renderPurchaseOrder = (order: PurchaseOrder): Promise<Buffer> => {
     status: describe(order),
     company: { name: company.company_name, address: company.address, phone: company.phone },
     parties: buildParties(order),
-    items: order.items.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price })),
+    items: order.items.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({ name, quantity, unit, pack_unit, pack_size, price })),
     total: { label: 'Total', amount: order.total },
     facts: [
       ...(order.payment_term === 'full' ? [] : termSchedule(order).map((row) => ({ label: row.label, value: describeInstallment({ ...row, paid_at: null }) }))),

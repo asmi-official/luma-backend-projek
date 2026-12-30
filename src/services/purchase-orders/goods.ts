@@ -14,7 +14,7 @@ export const sumReceived = ({ receipts }: Pick<PurchaseOrder, 'receipts'>, { wit
 /** Barang yang sudah datang dengan harga PO-nya */
 export const receivedLines = (order: PurchaseOrder) => {
   const received = sumReceived(order);
-  return order.items.flatMap(({ id, name, unit, price }) => (received.get(id) ? [{ name, unit, price, quantity: received.get(id)! }] : []));
+  return order.items.flatMap(({ id, name, unit, pack_unit, pack_size, price }) => (received.get(id) ? [{ name, unit, pack_unit, pack_size, price, quantity: received.get(id)! }] : []));
 };
 
 /** Sesudah sisanya diputuskan tidak dikirim, yang dibayar hanya barang yang datang */

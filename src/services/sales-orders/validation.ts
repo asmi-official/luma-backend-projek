@@ -1,12 +1,13 @@
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { parseTerms, type PaymentTermsInput } from '../payment-terms/terms';
-import { parseItems, parsePhone } from '../transactions/validation';
+import { parsePhone } from '../transactions/validation';
 import { SALES_ORDER_STATUSES } from './model';
-import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderStage } from './types';
+import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, OrderItemInput, SalesOrderStage } from './types';
 
 // pesanan partai bisa jauh lebih banyak daripada satu transaksi Kasir
 const MAX_QUANTITY = 10_000_000;
+const MAX_ITEMS = 200;
 
 export const parseText = (value: unknown, field: string, label: string, max: number): string | null => {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -20,9 +21,36 @@ export const requireText = (value: unknown, field: string, label: string, max: n
   return text;
 };
 
+export type OrderedAmount = { packs: number; pack_size: number; loose: number };
+
+const parseCount = (value: unknown, field: string): number => {
+  if (value === undefined || value === null) return 0;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_QUANTITY) throw invalid(field, 'Jumlah harus bilangan bulat');
+  return value;
+};
+
+/** Jumlah tiap produk, per id produk: satuan besar dan satuan lepasnya */
+export const parseOrderItems = (items: OrderItemInput[] | undefined): Map<string, OrderedAmount> => {
+  if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Produk wajib diisi minimal 1');
+  if (items.length > MAX_ITEMS) throw invalid('items', `Maksimal ${MAX_ITEMS} produk per pesanan`);
+  const amounts = new Map<string, OrderedAmount>();
+  items.forEach((item, i) => {
+    const id = assertUuid(item?.product_id, `items[${i}].product_id`, 'Produk').toLowerCase();
+    if (amounts.has(id)) throw invalid(`items[${i}].product_id`, 'Produk yang sama tidak boleh dua kali');
+    const loose = parseCount(item.quantity, `items[${i}].quantity`);
+    const packs = parseCount(item.packs, `items[${i}].packs`);
+    const pack_size = parseCount(item.pack_size, `items[${i}].pack_size`);
+    if (loose + packs === 0) throw invalid(`items[${i}].quantity`, 'Jumlah harus bilangan bulat lebih dari 0');
+    if (packs > 0 && pack_size === 0) throw invalid(`items[${i}].pack_size`, 'Isi satuan besarnya wajib dikirim');
+    if (packs * pack_size + loose > MAX_QUANTITY) throw invalid(`items[${i}].quantity`, 'Jumlahnya terlalu banyak');
+    amounts.set(id, { packs, pack_size, loose });
+  });
+  return amounts;
+};
+
 export const parseSalesOrder = (input: CreateSalesOrderInput = {}) => ({
   shop_id: assertUuid(input.shop_id, 'shop_id', 'Toko'),
-  quantities: parseItems(input.items, MAX_QUANTITY),
+  amounts: parseOrderItems(input.items),
   buyer: {
     buyer_name: requireText(input.buyer_name, 'buyer_name', 'Nama usaha', 150),
     contact_name: requireText(input.contact_name, 'contact_name', 'Nama penerima', 100),
@@ -37,7 +65,7 @@ export const parseSalesOrder = (input: CreateSalesOrderInput = {}) => ({
 export const parseAdminSalesOrder = (input: CreateAdminSalesOrderInput = {}) => {
   const name = requireText(input.customer_name, 'customer_name', 'Nama customer', 100);
   return {
-    quantities: parseItems(input.items, MAX_QUANTITY),
+    amounts: parseOrderItems(input.items),
     buyer: {
       buyer_name: name,
       contact_name: name,

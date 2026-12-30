@@ -37,7 +37,9 @@ export const getShopService = (id: string) =>
         description: product.description,
         photo_url: product.photo_url,
         unit: product.unit,
-        price: Number(product.bulk_price),
+        // salah satunya null: hanya dijual per satuan besar, atau hanya per satuan kecil
+        price: product.bulk_price ? Number(product.bulk_price) : null,
+        pack: product.pack_unit && product.pack_price ? { unit: product.pack_unit, size: product.pack_size!, price: Number(product.pack_price) } : null,
         min_order: product.min_order ?? 1,
         lead_time_days: product.lead_time_days,
       })),

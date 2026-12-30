@@ -9,6 +9,9 @@ export interface InventoryAttributes {
   unit_id: string;         // satuan stock & remaining_stock, menunjuk flex_params UNIT
   stock: number;           // jumlah yang dibeli
   remaining_stock: number; // sisa dari stock
+  /** Satuan besar saat dibeli, misalnya karton isi 48. stock tetap dalam unit_id */
+  pack_unit?: string | null;
+  pack_size?: number | null;
   unit_cost: number | null;  // harga beli per 1 satuan stoknya, null = belum diisi
   notes?: string | null;
   user_id: string;
@@ -37,6 +40,8 @@ class Inventory
   declare unit_id: string;
   declare remaining_stock: number;
   declare stock: number;
+  declare pack_unit: string | null;
+  declare pack_size: number | null;
   declare unit_cost: number | null;
   declare notes: string | null;
   declare user_id: string;
@@ -118,6 +123,16 @@ Inventory.init(
         notNull: { msg: 'Jumlah stok wajib diisi' },
         isDecimal: { msg: 'Jumlah stok harus berupa angka' },
         min: { args: [0], msg: 'Jumlah stok tidak boleh negatif' },
+      },
+    },
+    pack_unit: { type: DataTypes.STRING(50), allowNull: true },
+    pack_size: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: true,
+      // DECIMAL dibaca dari postgres sebagai string
+      get() {
+        const value = this.getDataValue('pack_size');
+        return value ? Number(value) : null;
       },
     },
     unit_cost: {

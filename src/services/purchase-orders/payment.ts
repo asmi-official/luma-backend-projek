@@ -3,6 +3,7 @@ import sequelize from '../../databases';
 import { ConflictError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { wibDate } from '../../utils/time';
+import { toBoughtUnit } from '../../utils/pack';
 import { signerName } from '../delivery-orders/lock';
 import { depositOf } from '../payment-terms/terms';
 import type { PurchasePaymentKind } from '../purchase-payments/model';
@@ -35,7 +36,11 @@ const kindOf = (order: PurchaseOrder): PurchasePaymentKind => {
 const expenseLines = (order: PurchaseOrder, amount: number, label: string) => {
   const lines = billedLines(order);
   if (amount !== sumLines(lines)) return [{ name: `${label} ${order.po_no}`, quantity: 1, unit: 'kali', price: amount, subtotal: amount }];
-  return lines.map(({ name, quantity, unit, price }) => ({ name, quantity, unit, price, subtotal: lineTotal({ quantity, price }) }));
+  return lines.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({
+    name,
+    ...toBoughtUnit({ quantity, unit, pack_unit, pack_size, price }),
+    subtotal: lineTotal({ quantity, price }),
+  }));
 };
 
 /** Sesuai jadwalnya: penuh, DP, atau sisanya, sebelum atau sesudah barangnya datang. Tercatat di Pengeluaran, dan buktinya dikirim ke supplier untuk dicek */
