@@ -10,11 +10,12 @@ router.use(authenticate);
 router.get('/customers/:phone/credit', requireMenu({ write: ['Sales Order', 'Hutang Piutang'] }), getCustomerCredit);
 // form promo memilih customer yang boleh memakainya dari sini
 router.get('/customers', requireMenu({ read: ['Hutang Piutang', 'Debit & Credit Note'], write: ['Hutang Piutang'] }), getCustomers);
+// PO dibayar dari menu Purchase Order juga, dengan rincian yang sama
+router.get('/payables/:id', requireMenu({ write: ['Purchase Order', 'Hutang Piutang'] }), getPayable);
 
 router.use(requireMenu({ write: ['Hutang Piutang'] }));
 router.get('/receivables', getReceivables);
 router.get('/payables', getPayables);
-router.get('/payables/:id', getPayable);
 router.get('/customers/:phone', getCustomer);
 router.put('/customers/:phone/credit', saveCustomerCredit);
 

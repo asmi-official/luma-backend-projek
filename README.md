@@ -723,7 +723,7 @@ Tagihan yang belum lunas. Butuh menu `Hutang Piutang`, dan karyawan hanya meliha
 |--------|-----|------|-----------|
 | GET | `/receivables` | Bearer | Piutang: SO DP dan Tempo yang sudah berjalan. Balasannya `{ summary: { total, overdue }, rows, pagination }`; `rows[].days_past` positif = telat, kosong = barangnya belum diterima semua. `company_id`, `search` |
 | GET | `/payables` | Bearer | Hutang: semua PO yang belum lunas dan tidak batal, bentuknya sama ditambah `debit_note` (`state` = `checking` atau `unanswered`, `count`, `amount`) kalau ada debit note yang masih bisa memotongnya |
-| GET | `/payables/:id` | Bearer | Sebelum membayar: PO-nya (`order`), `deductions` (return dan debit note yang sudah memotong), dan `debit_notes` yang masih terbuka |
+| GET | `/payables/:id` | Bearer | Sebelum membayar: PO-nya (`order`), `deductions` (return dan debit note yang sudah memotong), dan `debit_notes` yang masih terbuka. Boleh dengan menu `Purchase Order` |
 | GET | `/customers` | Bearer | Customer dengan batas hutang dan yang terpakai. `search` (nama atau nomor) |
 | GET | `/customers/:phone` | Bearer | Satu customer: batas, terpakai, tagihannya, dan riwayatnya (`history`) |
 | GET | `/customers/:phone/credit` | Bearer | Batas dan sisanya, untuk form Sales Order. Boleh dengan menu `Sales Order` |
