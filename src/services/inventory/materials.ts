@@ -84,15 +84,23 @@ export const planMaterials = (batches: MaterialBatch[], quantity: number): Produ
   return { max: countMakeable(batches), materials, cost: sumCosts(materials.map(({ cost }) => cost)) };
 };
 
+/** Biaya tiap bahan per 1 produk kalau memakai belanja terakhirnya */
+const latestCosts = (batches: MaterialBatch[]): { name: string; cost: number | null }[] =>
+  groupByMaterial(batches).map((group) => {
+    const { name, per_product, unit_cost } = group[group.length - 1]!;
+    return { name, cost: unit_cost === null ? null : per_product * unit_cost };
+  });
+
 /** Biaya bahan per 1 produk kalau semuanya memakai belanja terakhir */
 export const latestCost = (batches: MaterialBatch[]): number | null => {
-  const cost = sumCosts(
-    groupByMaterial(batches).map((group) => {
-      const { per_product, unit_cost } = group[group.length - 1]!;
-      return unit_cost === null ? null : per_product * unit_cost;
-    })
-  );
+  const cost = sumCosts(latestCosts(batches).map(({ cost: material_cost }) => material_cost));
   return cost === null ? null : roundMoney(cost);
+};
+
+/** Bahan yang belanja terakhirnya lebih mahal daripada yang sedang dipakai */
+export const risingMaterials = (batches: MaterialBatch[]): string[] => {
+  const latest = new Map(latestCosts(batches).map(({ name, cost }) => [name, cost]));
+  return planMaterials(batches, 1).materials.flatMap(({ name, cost }) => (cost !== null && roundMoney(latest.get(name) ?? 0) > roundMoney(cost) ? [name] : []));
 };
 
 /** Bahan yang belum punya harga untuk produk berikutnya */

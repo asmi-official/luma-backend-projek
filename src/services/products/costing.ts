@@ -1,5 +1,5 @@
 import type { Transaction } from 'sequelize';
-import { latestCost, planMaterials, unpricedMaterials, type ProductPlan } from '../inventory/materials';
+import { latestCost, planMaterials, risingMaterials, unpricedMaterials, type ProductPlan } from '../inventory/materials';
 import { findProductBatches, type MaterialBatch } from '../inventory/repository';
 import { roundMoney } from '../../utils/quantity';
 import type Product from './model';
@@ -85,6 +85,7 @@ export const readCostDetail = async (batches: MaterialBatch[], product_id: strin
   return {
     material_cost: materials.length === 0 || cost === null ? null : roundMoney(cost),
     next_material_cost: materials.length === 0 ? null : latestCost(batches),
+    rising_materials: risingMaterials(batches),
     is_produced: (await findLastProductionCosts([product_id], t)).has(product_id),
   };
 };

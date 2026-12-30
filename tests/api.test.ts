@@ -2633,7 +2633,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([await sisa(biji), await sisa(susu)], [1, 2]);
     const resep = await owner('GET', `/products/${kopi}/materials`);
     assert.deepEqual(resep.body.data, {
-      max: 20, material_cost: null, next_material_cost: null, is_produced: false,
+      max: 20, material_cost: null, next_material_cost: null, rising_materials: [], is_produced: false,
       materials: [{ name: 'Biji Kopi', unit: 'kg', needed: 0.02, stock: 1, cost: null }, { name: 'Susu', unit: 'liter', needed: 0.1, stock: 2, cost: null }],
     });
     assert.equal((await kasir('GET', `/products/${kopi}/materials`)).status, 403);
@@ -2702,7 +2702,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // belanja berikutnya lebih mahal: modal baru naik sesudah yang lama habis, dan yang terjual lintas belanja dirata-rata
     const baru = await belanja('biji kopi', 1, 'kg', [{ product_id: kopi, quantity: 20, unit: 'gram' }], 170000);
     const resep = (await owner('GET', `/products/${kopi}/materials`)).body.data;
-    assert.deepEqual([resep.material_cost, resep.next_material_cost, resep.is_produced], [4400, 5400, false]);
+    assert.deepEqual([resep.material_cost, resep.next_material_cost, resep.rising_materials, resep.is_produced], [4400, 5400, ['biji kopi'], false]);
     assert.equal(await modal(kopi), 5000);
     // sisa 4 dari belanja lama, 4 dari yang baru
     assert.equal(await jual(8, 176000), 5500);
