@@ -44,13 +44,21 @@ const describeLabel = ({ form, value, products, buy_quantity, free_quantity }: T
   return `Beli ${formatQuantity(buy_quantity!)} gratis ${formatQuantity(free_quantity!)}`;
 };
 
+/** "Tinggal 20 botol gratis". null = tanpa batas, jadi tidak ada yang perlu dikejar */
+export const describeLeft = ({ form, value, products, free_product }: TradePromo, rest: number | null): string | null => {
+  if (rest === null) return null;
+  if (form === 'goods') return `Tinggal ${formatQuantity(Math.floor(rest))} ${free_product!.unit} gratis`;
+  if (form === 'percent') return `Sisa potongan ${rupiah(rest)}`;
+  return `Tinggal untuk ${formatQuantity(Math.max(1, Math.floor(rest / value)))} ${products[0]!.unit}`;
+};
+
 const needed = ({ form, min_quantity, buy_quantity }: TradePromo): number => (form === 'goods' ? Math.max(min_quantity, buy_quantity!) : min_quantity);
 
 /** Label per produk. Yang syaratnya paling ringan ditampilkan kalau satu produk punya beberapa promo */
 export const labelProducts = (promos: ShopPromo[]) => {
-  const labels = new Map<string, { name: string; label: string; benefit: string; min_quantity: number; ends_on: string }>();
-  for (const { promo } of [...promos].sort((a, b) => needed(a.promo) - needed(b.promo))) {
-    const label = { name: promo.name, label: describeLabel(promo), benefit: describeBenefit(promo), min_quantity: needed(promo), ends_on: promo.ends_on };
+  const labels = new Map<string, { name: string; label: string; benefit: string; min_quantity: number; ends_on: string; left: string | null }>();
+  for (const { promo, rest } of [...promos].sort((a, b) => needed(a.promo) - needed(b.promo))) {
+    const label = { name: promo.name, label: describeLabel(promo), benefit: describeBenefit(promo), min_quantity: needed(promo), ends_on: promo.ends_on, left: describeLeft(promo, rest) };
     for (const { id } of promo.products) if (!labels.has(id)) labels.set(id, label);
   }
   return labels;
