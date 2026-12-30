@@ -424,7 +424,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
 - `/supply` adalah keadaan per hari ini, sama dengan menu Hutang Piutang, Sales Order, dan Purchase Order. Hanya `sales.totals` dan `sales.top_customers` yang mengikuti `period`, dan angkanya sudah termasuk di `/`, jadi jangan dijumlahkan lagi. `sales` null kalau tidak ada cabang Supply Chain atau Keduanya di cakupannya
 - `cash[].key`: `late`, `week` (hari ini sampai 7 hari lagi), `next_week` (8 sampai 14 hari), `later`, `none` (barangnya belum diterima semua, jadi belum ada tanggal). `incoming` = piutang, `outgoing` = hutang
-- `tasks[].kind`: `late_receivable`, `late_payable`, `late_purchase` (PO lewat tanggal dibutuhkan), `stock_short` (SO lunas yang stoknya kurang, sesudah dihitung yang sedang diproduksi), `due_payable`, `check_transfer`, `check_receipt` (foto surat jalan dari customer), `new_order`, `missing_proof` (DO di jalan sejak sebelum hari ini), `check_debit_note`. Yang paling mendesak di atas, dan yang menunya tidak dimiliki peminta tidak ikut
+- `tasks[].kind`: `late_receivable`, `late_payable`, `late_purchase` (PO lewat tanggal dibutuhkan), `stock_short` (SO lunas yang stoknya kurang, sesudah dihitung yang sedang diproduksi), `due_payable`, `check_transfer`, `check_receipt` (foto surat jalan dari customer), `new_order`, `missing_proof` (DO di jalan sejak sebelum hari ini), `check_debit_note` (hanya cabang Supply Chain atau Keduanya). Yang paling mendesak di atas, dan yang menunya tidak dimiliki peminta tidak ikut
 - `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
@@ -856,7 +856,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/bukti-bayar/:id` di frontend). `:id
 | POST | `/:id/not-received` | Uang belum diterima `{ name, note }`. Pembeli mendapat notifikasi; supplier masih bisa menekan sudah diterima sesudahnya |
 
 ### Promo & Bonus partai — `/api/trade-promos`
-Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat promo cabangnya.
+Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat promo cabangnya. Yang baru hanya bisa dibuat di cabang Supply Chain atau Keduanya (409 di cabang Layanan & Penjualan); yang sudah ada tetap bisa dibaca dan diselesaikan.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -887,7 +887,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/promo-supplier/:id` di frontend). H
 | POST | `/:id/stop` | Hentikan `{ name, note }`. Pesanan yang sudah memakainya tetap bisa diklaim |
 
 ### Kesepakatan Supplier — `/api/agreements` dan `/api/supplier-agreements`
-Harga (`price`) dan biaya (`cost`) yang disepakati dengan supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat cabangnya.
+Harga (`price`) dan biaya (`cost`) yang disepakati dengan supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat cabangnya. Yang baru hanya bisa dibuat di cabang Supply Chain atau Keduanya (409 di cabang Layanan & Penjualan); yang sudah ada tetap bisa dibaca dan diselesaikan.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -902,7 +902,7 @@ Harga (`price`) dan biaya (`cost`) yang disepakati dengan supplier. Butuh menu `
 Supplier membukanya tanpa login di `/api/public-supplier-agreements/:id` (`/kesepakatan-supplier/:id` di frontend): `GET`, `GET /pdf`, `POST /approve` `{ name, version }`, `POST /change-request` `{ name, note, version }`.
 
 ### Debit Note — `/api/debit-notes`
-Tagihan ke supplier dengan `type` `promo`, `bonus`, `price` (harga di PO lebih mahal dari yang benar), atau `cost` (biaya yang ditanggung supplier). Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat klaim cabangnya.
+Tagihan ke supplier dengan `type` `promo`, `bonus`, `price` (harga di PO lebih mahal dari yang benar), atau `cost` (biaya yang ditanggung supplier). Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat klaim cabangnya. Yang baru hanya bisa dibuat di cabang Supply Chain atau Keduanya (409 di cabang Layanan & Penjualan); yang sudah ada tetap bisa dibaca dan diselesaikan.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -938,7 +938,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/klaim-supplier/:id` di frontend).
 | POST | `/:id/payments` | Kirim penggantian (multipart): `name`, `method` (`transfer`, `offset`, `goods`), `sent_on`, `amount` atau `quantity` (kosong = seluruh sisanya), `purchase_order_id` untuk `offset`, dan bukti di field `proof` (maks 5MB, boleh kosong untuk `goods`). Hanya PO yang barangnya sudah selesai diterima yang bisa dipotong |
 
 ### Credit Note — `/api/credit-notes`
-Potongan untuk customer yang invoice-nya sudah disetujui, dengan `type` `price` (harga di invoice kemahalan), `discount` (potongan menyusul), atau `cost` (biaya yang ditalangi customer). Hanya uang: stok tidak berubah. Butuh menu `Debit & Credit Note`; karyawan hanya melihat cabangnya, dan credit note buatannya menunggu izin Owner (`review`) sebelum terkirim.
+Potongan untuk customer yang invoice-nya sudah disetujui, dengan `type` `price` (harga di invoice kemahalan), `discount` (potongan menyusul), atau `cost` (biaya yang ditalangi customer). Hanya uang: stok tidak berubah. Butuh menu `Debit & Credit Note`; karyawan hanya melihat cabangnya, dan credit note buatannya menunggu izin Owner (`review`) sebelum terkirim. Yang baru hanya bisa dibuat di cabang Supply Chain atau Keduanya (409 di cabang Layanan & Penjualan); yang sudah ada tetap bisa dibaca dan diselesaikan.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|

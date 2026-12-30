@@ -6,6 +6,7 @@ import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
+import { assertSupplyBranch } from '../company/business-type';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumber } from '../naming-series/service';
 import { parseReason } from '../sales-orders/validation';
@@ -116,6 +117,7 @@ export const createDebitNoteService = async (input: DebitNoteInput = {}, file: F
   await sequelize.transaction(async (t) => {
     const prepared = await source.prepare(context, t);
     const { party, claimed, summary, save } = prepared;
+    await assertSupplyBranch(party.company_id, t);
     const company_code = await resolveCompanyCode({ user_id: party.owner_id, role: OWNER_ROLE }, t);
     const issued_by = await signerName(requester, t);
     await createDebitNote(

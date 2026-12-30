@@ -6,6 +6,7 @@ import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
+import { assertSupplyBranch } from '../company/business-type';
 import { signerName } from '../delivery-orders/lock';
 import { findKnownMaterials } from '../inventory/repository';
 import { findUnits } from '../inventory/service';
@@ -97,6 +98,7 @@ export const createAgreementService = async (input: SupplierAgreementInput = {},
   const status = await sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
     const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
+    await assertSupplyBranch(company_id, t);
     const fields = await buildFields(parsed, { id, company_id, history: [], proof_url: null }, input, file, requester, t);
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const { type, prefix } = SERIES[parsed.kind];
