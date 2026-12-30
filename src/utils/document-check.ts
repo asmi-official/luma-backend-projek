@@ -26,3 +26,15 @@ export const supplierPaymentUrl = (id: string): string | null => {
   const base = frontendUrl();
   return base && `${base}/bukti-bayar/${id}`;
 };
+
+/** Halaman supplier untuk menyetujui promo dan melihat pemakaiannya */
+export const supplierPromoUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/promo-supplier/${id}`;
+};
+
+/** Halaman supplier untuk menyetujui klaim dan mengirim penggantiannya */
+export const supplierClaimUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/klaim-supplier/${id}`;
+};

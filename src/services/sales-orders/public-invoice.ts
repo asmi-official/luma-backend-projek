@@ -85,7 +85,7 @@ export const getSalesInvoiceService = async (id: string) => {
     customer_po_no: order.customer_po_no,
     customer: { name: order.buyer_name, phone: maskPhone(order.contact_phone) },
     branch: { id: order.company_id, name: branch?.company_name ?? '-', address: branch?.address ?? null },
-    items: order.items.map(({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, lead_time_days }) => ({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, lead_time_days })),
+    items: order.items.map(({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, normal_price, is_bonus, lead_time_days }) => ({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, normal_price, is_bonus, lead_time_days })),
     total: order.total,
     ...summarizeBill(order),
     credit_amount: order.credit_amount,

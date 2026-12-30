@@ -14,6 +14,10 @@ export interface SalesOrderItemAttributes {
   pack_size?: number | null;
   quantity: number;
   price: string | number;
+  /** Harga sebelum potongan promo; kosong kalau barisnya tidak dipotong */
+  normal_price?: string | number | null;
+  /** Barang gratis dari promo, harganya 0 */
+  is_bonus?: boolean;
   lead_time_days: number | null;
   owner_id: string;
 }
@@ -33,6 +37,8 @@ class SalesOrderItem extends Model<SalesOrderItemAttributes, SalesOrderItemCreat
   declare pack_size: number | null;
   declare quantity: number;
   declare price: string;
+  declare normal_price: string | null;
+  declare is_bonus: boolean;
   declare lead_time_days: number | null;
   declare owner_id: string;
 }
@@ -54,6 +60,15 @@ SalesOrderItem.init(
         return readPrice(this.getDataValue('price'));
       },
     },
+    normal_price: {
+      type: DataTypes.DECIMAL,
+      allowNull: true,
+      get() {
+        const value = this.getDataValue('normal_price');
+        return value === null || value === undefined ? null : readPrice(value);
+      },
+    },
+    is_bonus: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     lead_time_days: { type: DataTypes.INTEGER, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },

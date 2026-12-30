@@ -3,8 +3,8 @@ import { ConflictError } from '../../utils/app-error';
 import { findDeliveryOrders } from '../delivery-orders/repository';
 import type { OrderWithItems } from '../delivery-orders/lock';
 import { takeReturnedStock } from '../purchase-returns/stock';
-import { remainingBill as remainingPayable } from '../purchase-orders/bill';
-import { findPurchaseOrder, lockPurchaseOrder, updatePurchaseOrder } from '../purchase-orders/repository';
+import { cutPayable } from '../purchase-orders/credit';
+import { lockPurchaseOrder } from '../purchase-orders/repository';
 import { isTransferToCheck, remainingBill } from '../sales-orders/bill';
 import { settleWhenEnough } from '../sales-orders/instalment';
 import { findSalesOrders, lockSalesOrder, updateSalesOrder } from '../sales-orders/repository';
@@ -49,17 +49,7 @@ const cutSalesBill = async (current: ReturnOrder, offset: number, { at, updated_
   const latest = await read();
   // semua barangnya tidak jadi dikirim: bukan penjualan, dan DP-nya dikembalikan
   const isVoid = isOrderComplete(latest.items, new Map(), await sumUnfulfilled([latest.id], t));
-  if (!isVoid && remainingBill(latest) === 0) await settleWhenEnough(latest, { at }, updated_by, t);
-};
-
-const cutPayable = async ({ purchase_order_id }: ReturnOrder, offset: number, { at, updated_by }: Finish, t: Transaction): Promise<void> => {
-  const order = (await findPurchaseOrder({ id: purchase_order_id }, t))!;
-  const isSettled = remainingPayable(order) <= offset;
-  await updatePurchaseOrder(
-    order.id,
-    { credit_amount: Number(order.credit_amount) + offset, ...(isSettled && { paid_at: at, paid_by: FINISHED_BY, paid_amount: order.paid_amount ?? 0 }), updated_by },
-    t
-  );
+  if (offset > 0 && !isVoid && remainingBill(latest) === 0) await settleWhenEnough(latest, { at }, updated_by, t);
 };
 
 const FINISHED_BY = 'Dipotong dari tagihan';
@@ -69,12 +59,15 @@ export const makeOfficial = async (current: ReturnOrder, approval: Approval, t: 
   if (current.type === 'purchase') await takeReturnedStock(current, approval.updated_by, t);
   const at = new Date();
   const offset = Number(current.offset_amount);
-  const isFinished = offset > 0 && cashOf(current) === 0;
+  // barang bonus tidak punya nilai uang, jadi tidak ada yang ditransfer maupun dipotong
+  const isFinished = current.resolution === 'refund' && cashOf(current) === 0;
   await updateReturnOrder(
     current.id,
     { ...approval, offset_amount: offset, approved_at: at, ...(isFinished ? { status: 'done', finished_at: at, finished_by: FINISHED_BY } : { status: 'open' }) },
     t
   );
-  if (offset === 0) return;
-  await (current.type === 'sales' ? cutSalesBill : cutPayable)(current, offset, { at, updated_by: approval.updated_by }, t);
+  if (offset === 0 && !isFinished) return;
+  const { updated_by } = approval;
+  if (current.type === 'sales') await cutSalesBill(current, offset, { at, updated_by }, t);
+  else await cutPayable(current.purchase_order_id!, { amount: offset, at, by: FINISHED_BY, updated_by }, t);
 };

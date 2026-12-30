@@ -4,6 +4,7 @@ import { rupiah, writeDay } from '../../utils/pdf';
 import { depositOf, describeInstallment, describeTerms, type PaymentTerms } from '../payment-terms/terms';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from './model';
+import { toDeductions, toPricedItems } from './priced-items';
 import { billedTotal, isOpenBill, remainingBill, scheduleOf, transferredAmount } from './bill';
 
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
@@ -12,7 +13,7 @@ type InvoiceOrder = Pick<
   | 'so_no' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
   | 'paid_at' | 'check_code' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | 'deposit_refundable' | 'approved_at' | 'approved_by'
   | keyof PaymentTerms
-> & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'quantity' | 'price'>[] };
+> & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'quantity' | 'price' | 'normal_price'>[] };
 type Payment = { method: string; is_test: boolean } | null;
 
 const buildParties = (order: InvoiceOrder, payment: Payment): OfficialDocument['parties'] => [
@@ -94,7 +95,8 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     status: billStatus(order),
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, payment),
-    items: order.items.map(({ product_name, quantity, unit, pack_unit, pack_size, price }) => ({ name: product_name, quantity, unit, pack_unit, pack_size, price: Number(price) })),
+    items: toPricedItems(order.items),
+    deductions: toDeductions(order.items, Number(order.total)),
     total: { label: 'Total', amount: Number(order.total) },
     facts: buildFacts(order, payUrl),
     signatories: { title: 'Kedua pihak', both: buildSignatories(order, seller.company_name) },

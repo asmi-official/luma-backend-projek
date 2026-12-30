@@ -31,13 +31,18 @@ export type OfficialDocument = {
   /** Kosong = dokumen tanpa barang, misalnya bukti pembayaran. price kosong = tanpa harga, misalnya surat jalan */
   /** quantity dan price per `unit`; ditulis per satuan besar kalau pack_unit terisi */
   items: ({ name: string; quantity: number; unit: string; price?: number } & Pack)[];
+  /** Daftar yang bukan barang, misalnya pemakaian promo. share = lebar kolomnya dalam persen */
+  table?: { columns: { label: string; share: number; align?: 'left' | 'right' }[]; rows: string[][] };
+  /** Baris di atas totalnya, misalnya potongan promo */
+  deductions?: { label: string; amount: number }[];
   total?: { label: string; amount: number };
   facts: { label: string; value: string; link?: string }[];
   /** Bukti yang ikut di dokumennya. Tanpa photo cukup lewat link-nya */
   evidence?: { title: string; note: string; photo: Buffer | null; link: string | null };
   /** Kotak kosong untuk ditulis tangan oleh penerima */
   writing_box?: string;
-  signatories: { title: string; both: [Signatory, Signatory] };
+  /** Tidak ada untuk lampiran, yang isinya hanya bukti dan tidak disetujui siapa pun */
+  signatories?: { title: string; both: [Signatory, Signatory] };
   /** Halaman cek keaslian. Kosong selama dokumennya belum resmi */
   check_url: string | null;
   closing: string;
@@ -102,12 +107,16 @@ const drawTableHeader = (doc: PdfDoc, columns: Column[], top: number): number =>
   return y + 14;
 };
 
-const drawTotal = (doc: PdfDoc, total: OfficialDocument['total'], top: number): number => {
+const drawTotal = (doc: PdfDoc, { total, deductions = [] }: OfficialDocument, top: number): number => {
   if (!total) return top;
   let y = top;
-  if (y + 40 > BOTTOM) {
+  if (y + 40 + deductions.length * 18 > BOTTOM) {
     doc.addPage();
     y = MARGIN;
+  }
+  for (const { label, amount } of deductions) {
+    write(doc, label, y + 2, { width: HALF, color: MUTED });
+    y = write(doc, amount < 0 ? `-${rupiah(-amount)}` : rupiah(amount), y + 2, { x: RIGHT_X, width: HALF, align: 'right' }) + 2;
   }
   write(doc, total.label, y + 5, { width: HALF, size: 10, bold: true });
   const bottom = write(doc, rupiah(total.amount), y + 2, { x: RIGHT_X, width: HALF, align: 'right', bold: true, size: 13 }) + 6;
@@ -122,10 +131,36 @@ const packNotes = ({ quantity, unit, price, pack_unit, pack_size }: OfficialDocu
   return ['', `1 ${pack_unit} isi ${formatQuantity(Number(pack_size))} ${unit}`, price === undefined && quantity >= Number(pack_size) ? `${formatQuantity(quantity)} ${unit}` : ''];
 };
 
-const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number): number => {
+const drawTable = (doc: PdfDoc, { columns, rows }: NonNullable<OfficialDocument['table']>, top: number): number => {
+  const GAP_X = 8;
+  let x = MARGIN;
+  const placed = columns.map(({ label, share, align = 'left' }): Column => {
+    const column = { label, x, width: (INNER * share) / 100 - GAP_X, align };
+    x += (INNER * share) / 100;
+    return align === 'right' ? { ...column, x: column.x + GAP_X } : column;
+  });
+  let y = drawTableHeader(doc, placed, top);
+  for (const row of rows) {
+    if (y + 40 > BOTTOM) {
+      doc.addPage();
+      y = drawTableHeader(doc, placed, MARGIN);
+    }
+    y = Math.max(...placed.map(({ label: _label, ...column }, i) => write(doc, row[i] ?? '', y, column))) + 6;
+    rule(doc, y, SOFT_LINE);
+    y += 9;
+  }
+  return y;
+};
+
+const drawItems = (doc: PdfDoc, document: OfficialDocument, top: number): number => {
+  const { items, total, table } = document;
+  if (table) {
+    const y = drawTable(doc, table, top);
+    return total ? drawTotal(doc, document, y) : y + GAP - 9;
+  }
   if (items.length === 0) {
     rule(doc, top);
-    return drawTotal(doc, total, top + 6);
+    return drawTotal(doc, document, top + 6);
   }
   const columns = items.some(({ price }) => price !== undefined) ? PRICED_COLUMNS : PLAIN_COLUMNS;
   let y = drawTableHeader(doc, columns, top);
@@ -147,7 +182,7 @@ const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number)
     rule(doc, y, SOFT_LINE);
     y += 9;
   });
-  return total ? drawTotal(doc, total, y) : y + GAP - 9;
+  return total ? drawTotal(doc, document, y) : y + GAP - 9;
 };
 
 const FACT_LABEL = 110;
@@ -240,7 +275,7 @@ const drawCheck = (doc: PdfDoc, { check_url, closing, items }: OfficialDocument,
 const drawClosing = (doc: PdfDoc, document: OfficialDocument, top: number) => {
   const { writing_box, signatories, check_url } = document;
   let y = top;
-  if (y + (writing_box ? BOX_HEIGHT + 42 : 0) + SIGNATORY_HEIGHT + (check_url ? QR_SIZE : 30) + 40 > BOTTOM) {
+  if (y + (writing_box ? BOX_HEIGHT + 42 : 0) + (signatories ? SIGNATORY_HEIGHT : 0) + (check_url ? QR_SIZE : 30) + 40 > BOTTOM) {
     doc.addPage();
     y = MARGIN;
   }
@@ -249,11 +284,12 @@ const drawClosing = (doc: PdfDoc, document: OfficialDocument, top: number) => {
     doc.roundedRect(MARGIN, y, INNER, BOX_HEIGHT, 6).lineWidth(0.7).strokeColor(LINE).stroke();
     y += BOX_HEIGHT + GAP;
   }
+  if (!signatories) return drawCheck(doc, document, y);
   y = write(doc, signatories.title, y, { size: 11, bold: true }) + 8;
   doc.roundedRect(MARGIN, y, INNER, SIGNATORY_HEIGHT, 6).lineWidth(0.7).strokeColor(LINE).stroke();
   doc.moveTo(WIDTH / 2, y).lineTo(WIDTH / 2, y + SIGNATORY_HEIGHT).stroke();
   signatories.both.forEach((signatory, index) => drawSignatory(doc, signatory, MARGIN + (index * INNER) / 2, y));
-  drawCheck(doc, document, y + SIGNATORY_HEIGHT + 16);
+  return drawCheck(doc, document, y + SIGNATORY_HEIGHT + 16);
 };
 
 export const writeTime = (date: Date): string =>

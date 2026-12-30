@@ -1,4 +1,5 @@
 import type { PaymentTermsInput } from '../payment-terms/terms';
+import type { OrderPromoInput } from '../trade-promos/types';
 import type { SalesOrderStatus } from './model';
 
 /** history = sudah dikirim, ditolak, atau dibatalkan; checking = bukti transfernya belum dijawab */
@@ -35,7 +36,7 @@ export interface SalesOrderListQuery {
 }
 
 /** SO yang dibuat admin untuk customer yang memesan lewat chat atau telepon */
-export interface CreateAdminSalesOrderInput extends PaymentTermsInput {
+export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderPromoInput {
   /** Wajib untuk DP: true = DP kembali kalau customer batal, false = hangus */
   deposit_refundable?: unknown;
   company_id?: string;

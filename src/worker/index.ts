@@ -6,6 +6,7 @@ import { marketingContentMakerWorker } from './marketing-contents/maker-worker';
 import { notificationWorker } from './notifications/worker';
 import { purchasePaymentWorker } from './purchase-payments/worker';
 import { paymentReminderWorker } from './payment-reminders/worker';
+import { tradePromoWorker } from './trade-promos/worker';
 import { copyJobWorker } from './copy-jobs/worker';
 import { pendingPaymentWorker } from './transactions/worker';
 import { marketingAudienceWorker } from './marketing-audience/worker';
@@ -32,6 +33,7 @@ const workers: WorkerDefinition[] = [
   copyJobWorker,
   purchasePaymentWorker,
   paymentReminderWorker,
+  tradePromoWorker,
 ];
 
 const timers: NodeJS.Timeout[] = [];

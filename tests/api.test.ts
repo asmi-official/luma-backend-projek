@@ -726,7 +726,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kasir.call('POST', '/mcp-connections', { name: 'x' })).status, 403);
 
     const profil = (await kasir.call('GET', '/users/profile')).body.data;
-    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Role Pengguna']);
+    assert.deepEqual(profil.menus.sort(), ['Data Master', 'Event Promo', 'Kasir', 'Kategori', 'Metode Pembayaran', 'Promo & Kesepakatan', 'Role Pengguna']);
     assert.equal((await owner('GET', '/users/profile')).body.data.menus, null);
 
     // data yang dipakai layar Kasir tetap terbaca
@@ -2212,6 +2212,205 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const sebagian = (await tutup(tempo.id)).body.data;
     assert.deepEqual([sebagian.paid_at, sebagian.remaining, sebagian.due_date], [null, 100000, wibDate(majukan(5))]);
     assert.deepEqual((await hutang()).summary.total, 250000);
+  });
+
+  /** Promo partai yang ditanggung supplier, dari Surat Promo sampai klaimnya, dengan jawaban supplier dari link-nya */
+  const setupPromo = async (name: string) => {
+    const usaha = await setupTempo(name);
+    const { owner, pusat, rose } = usaha;
+    const pcs = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'pcs').id;
+    await owner('PUT', `/cabangs/${pusat}`, { address: 'Jl. Pusat 1' });
+    const isianSupplier = { company_id: pusat, name: 'Wangi Abadi', contact_name: 'Ratna', phone: '081355512345', address: 'Jl. Melati 1', bank_name: 'BCA', bank_account_no: '1234567890', bank_account_name: 'Wangi Abadi' };
+    const supplier_id = (await owner('POST', '/suppliers', isianSupplier)).body.data.id;
+    const hariIni = wibDate(new Date());
+    const isian = { company_id: pusat, name: 'Promo Rose', funded_by: 'supplier', supplier_id, form: 'percent', value: 5, product_ids: [rose], min_quantity: 10, budget: 20000, starts_on: hariIni, ends_on: wibDate(majukan(30)), claim_until: wibDate(majukan(60)) };
+    const promo = async (lain: object = {}) => {
+      const res = await owner('POST', '/trade-promos', { ...isian, ...lain });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const link = async (rute: string, body?: object, file?: { field: string }) => {
+      const form = new FormData();
+      if (file) {
+        Object.entries(body ?? {}).forEach(([key, value]) => form.set(key, String(value)));
+        if (file.field) form.set(file.field, new Blob([new Uint8Array(Buffer.from('%PDF-1.4 surat'))], { type: 'application/pdf' }), 'surat.pdf');
+      }
+      const kirim = file ? { method: 'POST', body: form } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+      const res = await fetch(`${URL}/api${rute}`, body ? kirim : undefined);
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const setujuPromo = async (id: string) => {
+      const { version } = (await link(`/supplier-promos/${id}`)).body.data;
+      const res = await link(`/supplier-promos/${id}/approve`, { name: 'Ratna', version });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const pesanPromo = (trade_promo_id: string, quantity: number, total: number, lain: object = {}) =>
+      owner('POST', '/sales-orders', { company_id: pusat, customer_name: 'Toko Harum', customer_phone: usaha.PHONE, items: [{ product_id: rose, quantity }], total, trade_promo_id, ...lain });
+    /** Dibayar lunas lalu semua barangnya diterima */
+    const selesaikan = async (so: any) => {
+      assert.equal((await usaha.transfer(so.id)).status, 200);
+      const items = so.items.map(({ id, quantity }: any) => ({ item_id: id, quantity }));
+      const { delivery_id } = (await owner('POST', `/sales-orders/${so.id}/deliveries`, { items, recipient_name: 'Rina', address: 'Jl. Rahasia 9' })).body.data;
+      const res = await usaha.kirimFile(`/sales-orders/${so.id}/deliveries/${delivery_id}/receipt`, ['photo']);
+      assert.equal(res.body.data.status, 'sent', JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const bacaPromo = async (id: string) => (await owner('GET', `/trade-promos/${id}`)).body.data;
+    return { ...usaha, pcs, supplier_id, hariIni, isian, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo };
+  };
+
+  it('promo supplier: disetujui dulu, dipotong di SO sebatas limitnya, lalu diklaim dengan memotong tagihan', async () => {
+    const { owner, pusat, rose, PHONE, pcs, supplier_id, hariIni, isian, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo, kirimFile, tagihan, cek } = await setupPromo('PromoUang');
+    const salah = async (lain: object) => (await owner('POST', '/trade-promos', { ...isian, ...lain })).body.errors[0].field;
+    assert.equal(await salah({ value: 100 }), 'value');
+    assert.equal(await salah({ ends_on: '2020-01-01' }), 'ends_on');
+    assert.equal(await salah({ claim_until: hariIni }), 'claim_until');
+    assert.equal(await salah({ supplier_id: pusat }), 'supplier_id');
+
+    const surat = await promo();
+    assert.deepEqual([surat.status, surat.used.rest], ['proposed', 20000]);
+    assert.equal((await pesanPromo(surat.id, 20, 190000)).status, 409);
+    const lama = (await link(`/supplier-promos/${surat.id}`)).body.data;
+    assert.equal((await link(`/supplier-promos/${surat.id}/change-request`, { name: 'Ratna', note: 'Cukup 5 persen', version: lama.version })).status, 200);
+    assert.equal((await bacaPromo(surat.id)).change_request.text, 'Cukup 5 persen');
+    assert.equal((await owner('PUT', `/trade-promos/${surat.id}`, isian)).body.data.status, 'proposed');
+    assert.equal((await link(`/supplier-promos/${surat.id}/approve`, { name: 'Ratna', version: lama.version })).status, 409);
+    assert.equal((await setujuPromo(surat.id)).status, 'active');
+    assert.equal((await owner('PUT', `/trade-promos/${surat.id}`, isian)).status, 409);
+    assert.equal((await owner('DELETE', `/suppliers/${supplier_id}`)).status, 409);
+    assert.equal((await cek('pr', 'trade_promos', surat.id)).state, 'official');
+
+    const cocok = async (quantity: number) => (await owner('POST', '/sales-orders/promos', { company_id: pusat, customer_phone: PHONE, items: [{ product_id: rose, quantity }] })).body.data[0];
+    assert.match((await cocok(5)).blocked, /minimal 10/);
+    assert.deepEqual([(await cocok(20)).covered, (await cocok(20)).total], [10000, 190000]);
+
+    const pertama = (await pesanPromo(surat.id, 20, 190000)).body.data;
+    assert.deepEqual([Number(pertama.total), Number(pertama.items[0].price), Number(pertama.items[0].normal_price), pertama.promo.covered_amount], [190000, 9500, 10000, 10000]);
+    const dilihatCustomer = await tagihan(pertama.id);
+    assert.deepEqual([Number(dilihatCustomer.items[0].normal_price), /Wangi Abadi|covered|Promo Rose/.test(JSON.stringify(dilihatCustomer))], [10000, false]);
+
+    // sisa limit 10.000, sedangkan 5% dari 400.000 adalah 20.000
+    const sebatas = (await pesanPromo(surat.id, 40, 390000)).body.data;
+    assert.deepEqual([Number(sebatas.total), (await bacaPromo(surat.id)).used.rest], [390000, 0]);
+    assert.equal((await pesanPromo(surat.id, 10, 95000)).status, 409);
+    assert.equal((await owner('POST', `/sales-orders/${sebatas.id}/cancel`, { reason: 'Tidak jadi' })).status, 200);
+    assert.equal((await bacaPromo(surat.id)).used.rest, 10000);
+    const penuh = (await pesanPromo(surat.id, 40, 380000, { over_limit: 'self' })).body.data;
+    assert.deepEqual([penuh.promo.given_amount, penuh.promo.covered_amount], [20000, 10000]);
+
+    // hanya yang barangnya sudah diterima yang bisa diklaim
+    const sebelum = await bacaPromo(surat.id);
+    const usage = (so: any, data: any) => data.usages.find((row: any) => row.sales_order_id === so.id);
+    assert.equal(usage(pertama, sebelum).claim.state, 'undelivered');
+    assert.equal((await owner('POST', '/debit-notes', { trade_promo_id: surat.id, usage_ids: [usage(pertama, sebelum).id] })).status, 409);
+    await selesaikan(pertama);
+    await selesaikan(penuh);
+    const ids = [usage(pertama, sebelum).id, usage(penuh, sebelum).id];
+    const nota = await owner('POST', '/debit-notes', { trade_promo_id: surat.id, usage_ids: ids });
+    assert.deepEqual([nota.status, nota.body.data.amount, nota.body.data.status], [201, 20000, 'proposed'], JSON.stringify(nota.body));
+    const { id } = nota.body.data;
+    assert.equal((await owner('POST', '/debit-notes', { trade_promo_id: surat.id, usage_ids: ids })).status, 409);
+
+    const rute = `/supplier-debit-notes/${id}`;
+    const klaim = (await link(rute)).body.data;
+    assert.deepEqual([klaim.usages.length, klaim.options, klaim.usages[0].customer], [2, null, 'Toko Harum']);
+    assert.equal(new RegExp(`${PHONE}|Rahasia|9500|380000|190000`).test(JSON.stringify(klaim)), false);
+    const bukti = await fetch(`${URL}/api${rute}/proofs/${klaim.usages[0].id}`);
+    assert.deepEqual([bukti.status, bukti.headers.get('content-type')], [200, 'application/pdf']);
+    assert.equal((await fetch(`${URL}/api${rute}/pdf`)).status, 200);
+    assert.equal((await fetch(`${URL}/api/supplier-promos/${surat.id}/report`)).status, 200);
+
+    const siap = (await link(`${rute}/approve`, { name: 'Ratna', version: klaim.version })).body.data;
+    assert.deepEqual([siap.status, siap.options.bank.account_no, siap.options.goods, siap.options.orders], ['open', '1234567890', false, []]);
+
+    // PO yang belum selesai diterima tidak bisa dipotong, karena masih bisa batal
+    const botol = { name: 'Botol', quantity: 10, price: 5000, unit_id: pcs, products: [{ product_id: rose, quantity: 1, unit_id: pcs }] };
+    const po = (await owner('POST', '/purchase-orders', { company_id: pusat, supplier_id, needed_date: hariIni, items: [botol], payment_term: 'tempo', tempo_days: 10 })).body.data;
+    assert.deepEqual((await link(rute)).body.data.options.orders, []);
+    await kirimFile(`/purchase-orders/${po.id}/receipts`, ['photo'], { items: JSON.stringify([{ item_id: po.items[0].id, quantity: 10 }]), received_by: 'Andi' });
+    const potong = { name: 'Ratna', method: 'offset', purchase_order_id: po.id, sent_on: hariIni };
+    assert.equal((await link(`${rute}/payments`, potong, { field: '' })).body.errors[0].field, 'proof');
+    assert.equal((await link(`${rute}/payments`, { ...potong, amount: 20001 }, { field: 'proof' })).body.errors[0].field, 'amount');
+    const kiriman = (await link(`${rute}/payments`, potong, { field: 'proof' })).body.data;
+    assert.deepEqual([kiriman.status, kiriman.payments[0].status], ['open', 'waiting']);
+    assert.equal((await link(`${rute}/payments`, potong, { field: 'proof' })).status, 409);
+    const hutang = async () => (await owner('GET', `/purchase-orders/${po.id}`)).body.data.remaining;
+    assert.equal(await hutang(), 50000);
+    assert.deepEqual((await owner('GET', '/debit-notes?stage=checking')).body.meta.total, 1);
+
+    const cekKiriman = (langkah: string, body: object) => owner('POST', `/debit-notes/${id}/payments/${langkah}`, body);
+    assert.equal((await cekKiriman(`${kiriman.payments[0].id}/reject`, { reason: 'Suratnya belum ditandatangani' })).body.data.payments[0].status, 'rejected');
+    assert.equal(await hutang(), 50000);
+    const lagi = (await link(`${rute}/payments`, potong, { field: 'proof' })).body.data.payments[1].id;
+    const lunas = (await cekKiriman(`${lagi}/accept`, {})).body.data;
+    assert.deepEqual([lunas.status, lunas.remaining, await hutang()], ['paid', 0, 30000]);
+    assert.equal((await cekKiriman(`${lagi}/accept`, {})).status, 409);
+    assert.equal((await cek('dn', 'debit_notes', id)).status, 'tercatat lunas');
+    const kabar = (await owner('GET', '/notifications?limit=100')).body.data.map((row: any) => row.type);
+    for (const type of ['TRADE_PROMO_APPROVED', 'TRADE_PROMO_CHANGE', 'DEBIT_NOTE_APPROVED', 'DEBIT_NOTE_PAYMENT']) assert.ok(kabar.includes(type), type);
+  });
+
+  it('promo barang gratis: bonus ikut SO dan DO, klaimnya bisa diubah, diganti barang sebagian lalu sisanya transfer', async () => {
+    const { owner, rose, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo, kirimFile, stok, hariIni } = await setupPromo('PromoBarang');
+    const surat = await promo({ form: 'goods', value: 6000, buy_quantity: 10, free_quantity: 1, free_product_id: rose, budget: 100 });
+    await setujuPromo(surat.id);
+    const so = (await pesanPromo(surat.id, 50, 500000)).body.data;
+    assert.deepEqual(so.items.map((row: any) => [row.is_bonus, row.quantity, Number(row.price)]).sort(), [[false, 50, 10000], [true, 5, 0]]);
+    const kecil = (await pesanPromo(surat.id, 20, 200000)).body.data;
+    await selesaikan(so);
+    await selesaikan(kecil);
+    assert.equal(await stok(rose), 1000 - 77);
+
+    const { usages } = await bacaPromo(surat.id);
+    const semua = usages.map((row: any) => row.id);
+    const nota = (await owner('POST', '/debit-notes', { trade_promo_id: surat.id, usage_ids: semua })).body.data;
+    assert.deepEqual([nota.quantity, nota.amount], [7, 42000]);
+    const rute = `/supplier-debit-notes/${nota.id}`;
+    const { version } = (await link(rute)).body.data;
+    assert.equal((await link(`${rute}/change-request`, { name: 'Ratna', note: 'Satu SO dulu', version })).status, 200);
+    const satu = usages.find((row: any) => row.sales_order_id === so.id).id;
+    const diubah = (await owner('PUT', `/debit-notes/${nota.id}`, { usage_ids: [satu] })).body.data;
+    assert.deepEqual([diubah.status, diubah.quantity, diubah.amount], ['proposed', 5, 30000]);
+    // yang dikeluarkan bisa diklaim lagi
+    assert.deepEqual((await bacaPromo(surat.id)).usages.map((row: any) => row.claim.state).sort(), ['claimed', 'ready']);
+
+    const siap = (await link(`${rute}/approve`, { name: 'Ratna', version: (await link(rute)).body.data.version })).body.data;
+    assert.equal(siap.options.goods, true);
+    const kiriman = (await link(`${rute}/payments`, { name: 'Ratna', method: 'goods', sent_on: hariIni }, { field: '' })).body.data;
+    assert.deepEqual([kiriman.payments[0].quantity, await stok(rose)], [5, 923]);
+    const terima = (id: string, isian: Record<string, string>, foto = true) => kirimFile(`/debit-notes/${nota.id}/payments/${id}/accept`, foto ? ['photo'] : [], isian);
+    assert.equal((await terima(kiriman.payments[0].id, { quantity: '3' }, false)).body.errors[0].field, 'photo');
+    assert.equal((await terima(kiriman.payments[0].id, { quantity: '6' })).body.errors[0].field, 'quantity');
+    const sebagian = (await terima(kiriman.payments[0].id, { quantity: '3' })).body.data;
+    assert.deepEqual([sebagian.status, sebagian.remaining, sebagian.remaining_quantity, await stok(rose)], ['open', 12000, 2, 926]);
+
+    // supplier dan pihak usaha diingatkan, masing-masing sekali sehari
+    const jalankan = (hari: number) => runServices(`await require('./dist/services/debit-notes/reminders').sendClaimRemindersService(new Date('${wibDate(majukan(hari))}T10:00:00+07:00'));`);
+    const transfer = (await link(`${rute}/payments`, { name: 'Ratna', method: 'transfer', sent_on: hariIni }, { field: 'proof' })).body.data.payments[1];
+    await jalankan(1);
+    await jalankan(1);
+    const belumDicek = (await owner('GET', '/notifications?limit=100')).body.data.filter((row: any) => row.title === 'Penggantian klaim belum dicek');
+    assert.equal(belumDicek.length, 1);
+    await jalankan(46);
+    assert.equal((await owner('GET', '/notifications?limit=100')).body.data.filter((row: any) => row.type === 'TRADE_PROMO_CLAIM_DUE').length, 1);
+
+    const lunas = (await owner('POST', `/debit-notes/${nota.id}/payments/${transfer.id}/accept`, { amount: 12000 })).body.data;
+    assert.deepEqual([lunas.status, lunas.paid_amount], ['paid', 30000]);
+    const [masuk] = (await owner('GET', '/purchases')).body.data;
+    assert.equal(Number(masuk.total_amount), -12000);
+    assert.equal((await owner('DELETE', `/purchases/${masuk.id}`)).status, 409);
+
+    // promo yang ditanggung sendiri langsung berlaku kalau Owner yang membuat, dan tidak bisa diklaim
+    const sendiri = await promo({ name: 'Diskon Lama', funded_by: 'self', supplier_id: undefined, claim_until: undefined, form: 'amount', value: 500, budget: null });
+    assert.equal(sendiri.status, 'active');
+    const soSendiri = (await pesanPromo(sendiri.id, 10, 95000)).body.data;
+    assert.equal(soSendiri.promo.funded_by, 'self');
+    assert.equal((await owner('POST', '/debit-notes', { trade_promo_id: sendiri.id, usage_ids: [(await bacaPromo(sendiri.id)).usages[0].id] })).status, 409);
+    // supplier boleh menghentikan promonya; yang sudah terpakai tetap bisa diklaim
+    assert.equal((await link(`/supplier-promos/${surat.id}/stop`, { name: 'Ratna', note: 'Stok habis' })).body.data.status, 'stopped');
+    assert.equal((await pesanPromo(surat.id, 10, 100000)).status, 409);
+    assert.equal((await owner('POST', '/debit-notes', { trade_promo_id: surat.id, usage_ids: semua.filter((id: string) => id !== satu) })).status, 201);
   });
 
   it('SO yang dibayar di Midtrans Sandbox tidak menyentuh stok, Pengeluaran, dan hitungan kekurangan', async () => {

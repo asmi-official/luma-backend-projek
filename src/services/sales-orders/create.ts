@@ -11,6 +11,7 @@ import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { notifySalesOrders } from '../notifications/events';
 import { findShop } from '../shops/service';
+import { applyOrderPromo } from '../trade-promos/use';
 import { OWNER_ROLE } from '../users/model';
 import { readOrderLines, sumLines, type OrderLine } from './lines';
 import { bulkCreateSalesOrders } from './repository';
@@ -73,7 +74,7 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
     const branch = await resolveBranch(requester, owner_id, input?.company_id, t);
     if ((await findBulkSellers([branch], t)).length === 0) throw new ConflictError('Cabang ini belum menerima Sales Order. Ubah Jenis Usaha-nya di menu Cabang.');
 
-    const lines = await readOrderLines(amounts, [branch.id], t);
+    const { lines, save } = await applyOrderPromo(input ?? {}, { owner_id, company_id: branch.id, contact_phone: buyer.contact_phone }, await readOrderLines(amounts, [branch.id], t), requester, t);
     assertSameTotal(lines, input?.total);
     const total = Math.round(sumLines(lines));
     const terms = parseOrderTerms(input, total);
@@ -81,6 +82,7 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
     const author = { created_by: requester.email, updated_by: requester.email };
     const base = { ...buyer, ...author, ...terms, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], lines, t);
+    await save(order!.id, t);
     return order!.id;
   });
 };
