@@ -44,8 +44,8 @@ export const renderBonusReport = (order: PurchaseOrder): Promise<Buffer> => {
       rows: rows.map(({ so_no, customer, shared_at, name, unit, quantity, amount }) => [so_no, customer, writeDay(shared_at), name ? `${name}, ${formatQuantity(quantity!)} ${unit}` : `Potongan ${rupiah(amount!)}`]),
     },
     facts: [
-      ...items.map(({ item_id, name, unit, arrived }) => ({ label: `${name} dibagikan`, value: `${formatQuantity(reported(item_id))} dari ${formatQuantity(arrived)} ${unit}` })),
-      ...(discount.amount > 0 ? [{ label: 'Potongan dibagikan', value: `${rupiah(reported(null))} dari ${rupiah(discount.amount)}` }] : []),
+      ...items.map(({ item_id, name, unit, arrived }) => ({ label: 'Dibagikan', value: `${name}, ${formatQuantity(reported(item_id))} dari ${formatQuantity(arrived)} ${unit}` })),
+      ...(discount.amount > 0 ? [{ label: 'Dibagikan', value: `Potongan ${rupiah(reported(null))} dari ${rupiah(discount.amount)}` }] : []),
     ],
     check_url: approved_at ? checkUrl('po', check_code) : null,
     closing: 'Laporan ini hanya untuk diketahui. Tidak ada yang ditagihkan lagi, karena bonusnya sudah diberikan lewat PO.',
