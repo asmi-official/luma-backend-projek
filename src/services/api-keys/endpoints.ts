@@ -65,6 +65,7 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
     'GET /cabangs/today-totals',
     'GET /dashboard',
     'GET /dashboard/products: produk terlaris',
+    'GET /dashboard/supply: piutang, hutang, PO, dan pekerjaan Supply Chain per hari ini',
   ],
   employees: ['GET /karyawan', 'GET /karyawan/:id'],
   marketing: [

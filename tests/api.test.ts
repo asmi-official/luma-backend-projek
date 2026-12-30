@@ -2215,6 +2215,74 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   });
 
   /** Promo partai yang ditanggung supplier, dari Surat Promo sampai klaimnya, dengan jawaban supplier dari link-nya */
+  it('Dashboard Supply Chain: piutang, hutang, PO, dan yang perlu ditindak dari data yang sama dengan menunya', async () => {
+    const { owner, pusat, role, karyawan, produk, partai, pesan, bukti, transfer, tempo, buat, batas, setuju, terimaDo } = await setupTempo('DashSupply');
+    const hariIni = wibDate(new Date());
+    const supply = async (call = owner) => {
+      const res = await call('GET', `/dashboard/supply?company_id=${pusat}&period=today`);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return res.body.data;
+    };
+    const jendela = (data: any) => Object.fromEntries(data.cash.map((row: any) => [row.key, [row.incoming, row.outgoing]]));
+    const kosong = await supply();
+    assert.deepEqual([kosong.tasks, kosong.payables, kosong.sales.receivables, kosong.sales.running], [[], { total: 0, late: 0, due_soon: 0 }, { total: 0, late: 0, due_soon: 0 }, { count: 0, amount: 0 }]);
+    assert.deepEqual(kosong.cash.map((row: any) => row.key), ['late', 'week', 'next_week', 'later', 'none']);
+
+    // SO Tempo: dikerjakan, lalu diterima dan menjadi piutang 14 hari lagi
+    await batas(300000, 14);
+    const so = (await buat(tempo)).body.data;
+    await setuju(so.id);
+    const jalan = await supply();
+    assert.deepEqual([jalan.sales.stages.paid, jalan.sales.running], [1, { count: 1, amount: 100000 }]);
+    await terimaDo(so, 10);
+    const diterima = await supply();
+    assert.deepEqual([diterima.sales.stages.unpaid, diterima.sales.running.count, diterima.sales.receivables.total], [1, 0, 100000]);
+    assert.deepEqual(jendela(diterima).next_week, [100000, 0]);
+
+    // telat 3 hari: paling atas di Perlu Ditindak
+    await query('UPDATE sales_orders SET due_date = CAST(:hari AS date) - 3 WHERE id = :id', { id: so.id, hari: hariIni });
+    const telat = await supply();
+    assert.deepEqual(telat.tasks[0], { kind: 'late_receivable', count: 1, amount: 100000, detail: 'paling lama telat 3 hari' });
+    assert.deepEqual([telat.sales.receivables.late, jendela(telat).late], [100000, [100000, 0]]);
+
+    // bukti transfer menunggu dicek, dan SO lunas yang stoknya kurang
+    const cek = (await buat({})).body.data;
+    await bukti(cek.id);
+    const melati = await partai('Melati', 2);
+    const kurang = await pesan(melati, 5);
+    assert.equal((await transfer(kurang.id)).status, 200);
+    const kerja = await supply();
+    const tugas = (kind: string) => kerja.tasks.find((row: any) => row.kind === kind);
+    assert.deepEqual([tugas('check_transfer').count, tugas('stock_short').count, tugas('stock_short').detail], [1, 1, 'Melati']);
+    assert.deepEqual([kerja.sales.stages.confirmed, kerja.sales.stages.paid], [1, 1]);
+    // penjualan SO lunas di periode ini, sudah termasuk di tab Penjualan
+    assert.deepEqual([kerja.sales.totals.sales.value, kerja.sales.totals.orders, kerja.sales.top_customers], [50000, 1, [{ name: 'Toko Harum', orders: 1, amount: 50000 }]]);
+    assert.equal((await owner('GET', `/dashboard?company_id=${pusat}&period=today`)).body.data.totals.sales.value >= 50000, true);
+
+    // PO lewat tanggal dibutuhkan, dan hutangnya jatuh tempo 2 hari lagi
+    const pcs = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data.find((row: any) => row.value_param === 'pcs').id;
+    assert.equal((await owner('PUT', `/cabangs/${pusat}`, { address: 'Jl. Pusat 1' })).status, 200);
+    const isianSupplier = { company_id: pusat, name: 'CV Kaca', contact_name: 'Rina', phone: '081234567891', address: 'Jl. Melati 1', bank_name: 'BCA', bank_account_no: '1234567890', bank_account_name: 'CV Kaca' };
+    const supplier_id = (await owner('POST', '/suppliers', isianSupplier)).body.data.id;
+    const parfum = await produk('Parfum', 45000, 5);
+    const botol = { name: 'Botol', quantity: 10, price: 3000, unit_id: pcs, products: [{ product_id: parfum, quantity: 1, unit_id: pcs }] };
+    const po = (await owner('POST', '/purchase-orders', { company_id: pusat, supplier_id, needed_date: hariIni, items: [botol] })).body.data;
+    assert.deepEqual(jendela(await supply()).none, [0, 30000]);
+    await query('UPDATE purchase_orders SET needed_date = CAST(:hari AS date) - 2, due_date = CAST(:hari AS date) + 2 WHERE id = :id', { id: po.id, hari: hariIni });
+    const belanja = await supply();
+    assert.deepEqual([belanja.purchases, belanja.payables, jendela(belanja).week], [{ open: 1, late: 1, ordered: 1, partial: 0 }, { total: 30000, late: 0, due_soon: 30000 }, [0, 30000]]);
+    assert.deepEqual(belanja.tasks.map((row: any) => row.kind), ['late_receivable', 'late_purchase', 'stock_short', 'due_payable', 'check_transfer']);
+
+    // karyawan hanya melihat pekerjaan dari menu yang dimilikinya
+    const gudang = (await karyawan(await role('Gudang', ['Cabang', 'Purchase Order']), pusat)).call;
+    assert.deepEqual((await supply(gudang)).tasks.map((row: any) => row.kind), ['late_purchase']);
+
+    // cabang eceran saja: hanya belanja dan hutang
+    const eceran = await setupKasir('DashEceran');
+    const lihat = (await eceran.owner('GET', `/dashboard/supply?company_id=${eceran.pusat}`)).body.data;
+    assert.deepEqual([lihat.sales, lihat.tasks], [null, []]);
+  });
+
   const setupPromo = async (name: string) => {
     const usaha = await setupTempo(name);
     const { owner, pusat, rose } = usaha;
