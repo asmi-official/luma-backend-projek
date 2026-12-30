@@ -6,6 +6,7 @@ import { findCompanyById, findPusatByOwner } from '../company/repository';
 import { getCustomerPaymentMethods } from '../payment-methods/service';
 import { withMakeable } from '../products/makeable';
 import { findMenuProducts } from '../products/repository';
+import type Promo from '../promos/model';
 import { findActivePromos } from '../promos/repository';
 import { getPromoPrice } from '../transactions/pricing';
 
@@ -21,6 +22,13 @@ const findBulkShopId = async (company_id: string, owner_id: string, t: Transacti
   const branch = await findCompanyById(company_id, t);
   const [seller] = branch ? await findBulkSellers([branch], t) : [];
   return seller ? ((await findPusatByOwner(owner_id, t))?.id ?? null) : null;
+};
+
+/** Untuk label di menu; null kalau promonya tidak membuat produknya lebih murah */
+const toMenuPromo = (promo: Promo | undefined, isCheaper: boolean) => {
+  if (!promo || !isCheaper) return null;
+  const { name, discount_type, discount_value, end_date, start_time, end_time } = promo;
+  return { name, discount_type, discount_value: Number(discount_value), end_date, start_time, end_time };
 };
 
 /**
@@ -50,15 +58,21 @@ export const getCustomerMenuService = async (company_id: string, t: Transaction)
       close_time: branch.close_time,
       tax_rate: Number(branch.tax_rate),
     },
-    products: products.map((product) => ({
-      id: product.id,
-      name: product.name,
-      category: product.category,
-      description: product.description,
-      photo_url: product.photo_url,
-      normal_price: Number(product.sell_price),
-      price: getPromoPrice(product, promoById.get(product.promo_id ?? '')),
-      is_available: product.stock > 0,
-    })),
+    products: products.map((product) => {
+      const promo = promoById.get(product.promo_id ?? '');
+      const normal_price = Number(product.sell_price);
+      const price = getPromoPrice(product, promo);
+      return {
+        id: product.id,
+        name: product.name,
+        category: product.category,
+        description: product.description,
+        photo_url: product.photo_url,
+        normal_price,
+        price,
+        promo: toMenuPromo(promo, price < normal_price),
+        is_available: product.stock > 0,
+      };
+    }),
   };
 };

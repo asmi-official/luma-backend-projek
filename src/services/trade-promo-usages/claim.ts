@@ -8,8 +8,9 @@ import { findReturnedGoods, type ReturnedGoods } from './repository';
 // undelivered → barangnya belum diterima semua
 // returning → return-nya belum selesai, jadi jumlahnya masih bisa berubah
 // empty     → tidak ada yang ditanggung: limitnya habis, atau barangnya di-return semua
+// waiting   → pesanan toko online yang belum diterima atau ditolak penjual
 // cancelled → SO-nya batal, limitnya sudah kembali
-export type ClaimState = 'ready' | 'claimed' | 'undelivered' | 'returning' | 'empty' | 'cancelled';
+export type ClaimState = 'ready' | 'claimed' | 'undelivered' | 'returning' | 'empty' | 'waiting' | 'cancelled';
 export type Claim = { state: ClaimState; amount: number; quantity: number };
 
 type ClaimRule = Pick<TradePromo, 'form' | 'value' | 'products' | 'buy_quantity' | 'free_quantity'>;
@@ -39,6 +40,7 @@ const countClaim = (promo: ClaimRule, usage: TradePromoUsage, refunded: Map<stri
 export const readClaim = (promo: ClaimRule, usage: TradePromoUsage, { refunded, pending }: ReturnedGoods): Claim => {
   const { status } = usage.sales_order;
   if (status === 'rejected' || status === 'cancelled') return { state: 'cancelled', amount: 0, quantity: 0 };
+  if (status === 'waiting') return { state: 'waiting', ...countClaim(promo, usage, refunded) };
   if (usage.debit_note_id) return { state: 'claimed', amount: usage.claimed_amount!, quantity: usage.claimed_quantity! };
   const claim = countClaim(promo, usage, refunded);
   if (status !== 'sent') return { state: 'undelivered', ...claim };
@@ -63,6 +65,9 @@ const toUsageView = (usage: TradePromoUsage, claim: Claim) => ({
   debit_note_id: usage.debit_note_id,
   claim,
 });
+
+/** Yang dilaporkan ke supplier: pesanan yang belum dijawab penjual masih bisa ditolak */
+export const isReportable = ({ claim }: UsageView): boolean => claim.state !== 'cancelled' && claim.state !== 'waiting';
 
 export const withClaims = async (promo: ClaimRule, usages: TradePromoUsage[], t?: Transaction): Promise<UsageView[]> => {
   const returned = await findReturnedGoods(usages.map(({ sales_order_id }) => sales_order_id), t);

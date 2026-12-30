@@ -22,15 +22,18 @@ type Buyer = { owner_id: string; company_id: string; contact_phone: string };
 
 const isFor = ({ customers }: TradePromo, phone: string): boolean => customers === null || customers.some((customer) => customer.phone === phone);
 
-const restOf = ({ budget, form }: TradePromo, used: PromoUsed): number | null => (budget === null ? null : Math.max(0, budget - (form === 'goods' ? used.quantity : used.amount)));
+export const restOf = ({ budget, form }: TradePromo, used: PromoUsed): number | null => (budget === null ? null : Math.max(0, budget - (form === 'goods' ? used.quantity : used.amount)));
 
 /** Harga barangnya harus tetap ada sisanya, karena tagihan Rp 0 tidak bisa dibayar */
-const isTooBig = ({ form, products }: TradePromo, lines: OrderLine[], given: number): boolean =>
+export const isTooBig = ({ form, products }: TradePromo, lines: OrderLine[], given: number): boolean =>
   form !== 'goods' && given >= sumLines(lines.filter(({ product_id }) => products.some(({ id }) => id === product_id)));
 
-const toUsage = ({ form }: TradePromo, { bought, given, covered }: Benefit) => ({
+export const toUsage = ({ form }: TradePromo, { bought, given, covered }: Benefit) => ({
   bought_quantity: bought,
-  ...(form === 'goods' ? { given_quantity: given, covered_quantity: covered } : { given_amount: given, covered_amount: covered }),
+  given_amount: form === 'goods' ? 0 : given,
+  covered_amount: form === 'goods' ? 0 : covered,
+  given_quantity: form === 'goods' ? given : 0,
+  covered_quantity: form === 'goods' ? covered : 0,
 });
 
 export type OrderPromo = { lines: OrderLine[]; save: (sales_order_id: string, t: Transaction) => Promise<void> };
@@ -62,7 +65,7 @@ export const applyOrderPromo = async (input: OrderPromoInput, buyer: Buyer, line
   return {
     lines: applyBenefit(promo, lines, benefit.given),
     save: async (sales_order_id, transaction) => {
-      await createUsage({ trade_promo_id: promo.id, sales_order_id, ...toUsage(promo, benefit), owner_id: buyer.owner_id } as Parameters<typeof createUsage>[0], transaction);
+      await createUsage({ trade_promo_id: promo.id, sales_order_id, ...toUsage(promo, benefit), owner_id: buyer.owner_id }, transaction);
     },
   };
 };

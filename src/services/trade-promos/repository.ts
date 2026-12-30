@@ -36,9 +36,9 @@ export const searchPromos = (keyword: string): WhereOptions => {
   return { [Op.or]: [{ promo_no: like }, { name: like }, { supplier_name: like }] };
 };
 
-/** Promo resmi satu cabang yang berlaku di satu tanggal, untuk form Sales Order */
-export const findUsablePromos = async (company_id: string, today: string, t: Transaction) =>
-  TradePromo.findAll({ where: { company_id, status: 'active', starts_on: { [Op.lte]: today }, ends_on: { [Op.gte]: today } }, order: [['ends_on', 'ASC'], ['id', 'ASC']], transaction: t });
+/** Promo resmi yang berlaku di satu tanggal, untuk form Sales Order dan toko online. Dikunci kalau limitnya akan dipakai */
+export const findUsablePromos = async (company_id: string | string[], today: string, t: Transaction, lock = false) =>
+  TradePromo.findAll({ where: { company_id, status: 'active', starts_on: { [Op.lte]: today }, ends_on: { [Op.gte]: today } }, order: [['ends_on', 'ASC'], ['id', 'ASC']], transaction: t, ...(lock && { lock: t.LOCK.UPDATE }) });
 
 export const supplierHasPromo = async (supplier_id: string, t: Transaction): Promise<boolean> =>
   (await TradePromo.findOne({ where: { supplier_id }, attributes: ['id'], transaction: t })) !== null;
