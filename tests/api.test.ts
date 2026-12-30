@@ -2668,6 +2668,25 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     return { ...usaha, masa, sepakat, setuju, pakai, pesanPo, datang, ganti };
   };
 
+  it('Debit & Credit Note hanya untuk cabang Supply Chain dan Keduanya; yang belum selesai menahan ganti jenis usaha', async () => {
+    const { owner, pusat, pcs, supplier_id, hariIni, promo, isian } = await setupPromo('HanyaSupply');
+    const jenis = new Map((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    const ubahJenis = (nama: string) => owner('PUT', `/cabangs/${pusat}`, { business_type_id: jenis.get(nama) });
+    const masa = { company_id: pusat, supplier_id, starts_on: hariIni, ends_on: wibDate(majukan(60)) };
+    const harga = { ...masa, kind: 'price', prices: [{ name: 'Botol', price: 1000, unit_id: pcs }] };
+
+    assert.equal((await ubahJenis('Layanan & Penjualan')).status, 200);
+    const promoDitolak = await owner('POST', '/trade-promos', isian);
+    assert.deepEqual([promoDitolak.status, /hanya untuk cabang Supply Chain atau Keduanya/.test(promoDitolak.body.message)], [409, true], JSON.stringify(promoDitolak.body));
+    assert.equal((await owner('POST', '/supplier-agreements', harga)).status, 409);
+
+    assert.equal((await ubahJenis('Supply Chain')).status, 200);
+    const surat = await promo();
+    assert.equal((await owner('POST', '/supplier-agreements', harga)).status, 201);
+    // yang sudah dibuat tetap bisa dibaca dan diselesaikan
+    assert.equal((await owner('GET', `/trade-promos/${surat.id}`)).status, 200);
+  });
+
   it('kesepakatan harga: mengisi PO, selisihnya ditagih bertahap, lalu harga beli stok dan return ikut benar', async () => {
     const { owner, pusat, supplier_id, pcs, pakai, sepakat, setuju, pesanPo, datang, ganti, link, kirimFile, masa, cek } = await setupKesepakatan('SalahHarga');
     const salah = async (isian: object) => (await owner('POST', '/supplier-agreements', { ...masa, kind: 'price', ...isian })).body.errors[0].field;

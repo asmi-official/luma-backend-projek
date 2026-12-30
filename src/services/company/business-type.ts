@@ -1,7 +1,8 @@
 import type { Transaction } from 'sequelize';
-import { invalid } from '../../utils/app-error';
+import { ConflictError, invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import type Company from './model';
+import { findCompanyById } from './repository';
 import { BUSINESS_TYPE_PARAM } from '../flex-params/model';
 import { findFirstSharedFlexParam, findFlexParamById, findFlexParamsByIdsAndType } from '../flex-params/repository';
 
@@ -17,6 +18,17 @@ export const sellsDirectly = async ({ business_type_id }: { business_type_id: st
 export const hasSupplyMenu = async ({ business_type_id }: { business_type_id: string }, t: Transaction): Promise<boolean> => {
   const name = (await findFlexParamById(business_type_id, t))?.value_param;
   return name === SUPPLY_ONLY || name === BOTH;
+};
+
+/**
+ * Menu Debit & Credit Note hanya ada di cabang Supply Chain dan Keduanya, jadi yang baru juga hanya dibuat di sana.
+ * Yang sudah ada tetap bisa diselesaikan, misalnya penggantian dari supplier setelah jenis usahanya diganti
+ */
+export const assertSupplyBranch = async (company_id: string, t: Transaction): Promise<void> => {
+  const company = await findCompanyById(company_id, t);
+  if (!company || !(await hasSupplyMenu(company, t))) {
+    throw new ConflictError('Debit & Credit Note hanya untuk cabang Supply Chain atau Keduanya. Ubah Jenis Usaha-nya di menu Cabang.');
+  }
 };
 
 /** Cabang yang menerima pesanan partai di toko online, dengan tanda apakah juga berjualan eceran */
