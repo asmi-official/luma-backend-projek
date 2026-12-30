@@ -11,6 +11,7 @@ export interface TradePromoInput {
   free_quantity?: unknown;
   free_product_id?: unknown;
   budget?: unknown;
+  max_per_customer?: unknown;
   starts_on?: unknown;
   ends_on?: unknown;
   claim_until?: unknown;

@@ -6,6 +6,7 @@ import { hitRateLimit } from '../../utils/rate-limit';
 import { assertWithinCredit } from '../customer-credits/service';
 import { notifyTermsAnswer } from '../notifications/events';
 import type { PaymentTermsInput } from '../payment-terms/terms';
+import { startHold } from '../trade-promos/hold';
 import { closeOrderPayments } from '../transactions/service';
 import { needsApproval, payableTotal, termsKey } from './bill';
 import { sendOrderInvoice } from './delivery';
@@ -35,6 +36,7 @@ export const changeTermsService = async (id: string, input: (PaymentTermsInput &
     const terms = parseOrderTerms(input, total);
     await assertWithinCredit(order, terms, total, t);
     await updateSalesOrder(id, { ...terms, approved_at: null, approved_by: null, change_request: null, change_requested_at: null, updated_by: requester.email }, t);
+    await startHold(id, terms.payment_term, t);
   });
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);

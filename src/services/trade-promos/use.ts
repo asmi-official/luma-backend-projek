@@ -15,7 +15,7 @@ import { parsePhone } from '../transactions/validation';
 import { describeBenefit } from './describe';
 import { applyBenefit, countBought, readBenefit, type Benefit } from './discount';
 import type TradePromo from './model';
-import { findUsablePromos, lockTradePromo, sumUsed, type PromoUsed } from './repository';
+import { findUsablePromos, lockTradePromo, sumGivenTo, sumUsed, type PromoUsed } from './repository';
 import type { OrderPromoInput } from './types';
 
 type Buyer = { owner_id: string; company_id: string; contact_phone: string };
@@ -23,6 +23,14 @@ type Buyer = { owner_id: string; company_id: string; contact_phone: string };
 const isFor = ({ customers }: TradePromo, phone: string): boolean => customers === null || customers.some((customer) => customer.phone === phone);
 
 export const restOf = ({ budget, form }: TradePromo, used: PromoUsed): number | null => (budget === null ? null : Math.max(0, budget - (form === 'goods' ? used.quantity : used.amount)));
+
+/** Sisa jatah satu customer, null = tidak dibatasi */
+export const ownRestOf = ({ max_per_customer }: TradePromo, given: number): number | null => (max_per_customer === null ? null : Math.max(0, max_per_customer - given));
+
+export const lowest = (rest: number | null, own: number | null): number | null => (rest === null ? own : own === null ? rest : Math.min(rest, own));
+
+/** Yang membatasi adalah jatah customer-nya, bukan limit promonya */
+export const isOwnLimit = (rest: number | null, own: number | null): boolean => own !== null && (rest === null || own <= rest);
 
 /** Harga barangnya harus tetap ada sisanya, karena tagihan Rp 0 tidak bisa dibayar */
 export const isTooBig = ({ form, products }: TradePromo, lines: OrderLine[], given: number): boolean =>
@@ -57,9 +65,11 @@ const requirePromo = async (id: string, { company_id, contact_phone }: Buyer, t:
 export const applyOrderPromo = async (input: OrderPromoInput, buyer: Buyer, lines: OrderLine[], requester: JwtPayload, t: Transaction): Promise<OrderPromo> => {
   if (input.trade_promo_id === undefined || input.trade_promo_id === null) return { lines, save: async () => undefined };
   const promo = await requirePromo(assertUuid(input.trade_promo_id, 'trade_promo_id', 'Promo').toLowerCase(), buyer, t);
-  const benefit = readBenefit(promo, lines, restOf(promo, (await sumUsed([promo.id], t))(promo.id)), parsePayRest(input, requester));
+  const rest = restOf(promo, (await sumUsed([promo.id], t))(promo.id));
+  const own = ownRestOf(promo, (await sumGivenTo({ buyer_id: null, phone: buyer.contact_phone }, [promo.id], t))(promo.id));
+  const benefit = readBenefit(promo, lines, lowest(rest, own), parsePayRest(input, requester));
   if (benefit.full === 0) throw new ConflictError(`Syarat ${promo.name} belum terpenuhi: ${describeRequirement(promo)}`);
-  if (benefit.given === 0) throw new ConflictError(`Limit ${promo.name} sudah habis`);
+  if (benefit.given === 0) throw new ConflictError(isOwnLimit(rest, own) ? `Jatah ${promo.name} untuk customer ini sudah habis` : `Limit ${promo.name} sudah habis`);
   if (isTooBig(promo, lines, benefit.given)) throw new ConflictError(`Potongan ${promo.name} lebih besar dari harga barangnya`);
   if (promo.form === 'goods' && (await findProductsByIds([promo.free_product!.id], buyer.owner_id, t)).length === 0) throw new ConflictError(`Barang gratis di ${promo.name} sudah dihapus dari Produk`);
   return {
@@ -92,14 +102,17 @@ export const previewOrderPromosService = async (input: PreviewInput | undefined,
     const promos = (await findUsablePromos(branch.id, wibDate(new Date()), t)).filter((promo) => isFor(promo, phone));
     if (promos.length === 0) return [];
     const lines = await readOrderLines(amounts, [branch.id], t);
-    const usedOf = await sumUsed(promos.map(({ id }) => id), t);
-    return promos.filter((promo) => countBought(promo, lines) > 0).map((promo) => toPreview(promo, lines, usedOf(promo.id)));
+    const ids = promos.map(({ id }) => id);
+    const usedOf = await sumUsed(ids, t);
+    const givenOf = await sumGivenTo({ buyer_id: null, phone }, ids, t);
+    return promos.filter((promo) => countBought(promo, lines) > 0).map((promo) => toPreview(promo, lines, usedOf(promo.id), givenOf(promo.id)));
   });
 };
 
-const toPreview = (promo: TradePromo, lines: OrderLine[], used: PromoUsed) => {
+const toPreview = (promo: TradePromo, lines: OrderLine[], used: PromoUsed, given: number) => {
   const rest = restOf(promo, used);
-  const { full, covered } = readBenefit(promo, lines, rest, false);
+  const own = ownRestOf(promo, given);
+  const { full, covered } = readBenefit(promo, lines, lowest(rest, own), false);
   const { id, promo_no, name, form, funded_by, supplier_name, ends_on, min_quantity, products, free_product } = promo;
   return {
     id,
@@ -114,6 +127,8 @@ const toPreview = (promo: TradePromo, lines: OrderLine[], used: PromoUsed) => {
     free_product,
     benefit: describeBenefit(promo),
     rest,
+    own_rest: own,
+    is_own_limit: isOwnLimit(rest, own),
     full,
     covered,
     // null = belum bisa dipakai

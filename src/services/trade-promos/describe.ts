@@ -5,7 +5,7 @@ import type TradePromo from './model';
 
 export type PromoTerms = Pick<
   TradePromo,
-  'form' | 'value' | 'products' | 'min_quantity' | 'buy_quantity' | 'free_quantity' | 'free_product' | 'budget' | 'starts_on' | 'ends_on' | 'claim_until' | 'customers' | 'funded_by'
+  'form' | 'value' | 'products' | 'min_quantity' | 'buy_quantity' | 'free_quantity' | 'free_product' | 'budget' | 'max_per_customer' | 'starts_on' | 'ends_on' | 'claim_until' | 'customers' | 'funded_by'
 >;
 
 export const writeDate = (date: string): string => writeDay(wibDayStart(date));
@@ -17,10 +17,13 @@ export const describeBenefit = ({ form, value, products, buy_quantity, free_quan
   return `Setiap beli ${formatQuantity(buy_quantity!)} ${products[0]!.unit} gratis ${formatQuantity(free_quantity!)} ${free_product!.unit} ${free_product!.name}`;
 };
 
-export const describeBudget = ({ form, budget, free_product }: PromoTerms): string => {
-  if (budget === null) return 'Tanpa batas';
-  return form === 'goods' ? `${formatQuantity(budget)} ${free_product!.unit}` : rupiah(budget);
-};
+const writeAmount = ({ form, free_product }: PromoTerms, amount: number | string): string => (form === 'goods' ? `${formatQuantity(Number(amount))} ${free_product!.unit}` : rupiah(amount));
+
+export const describeBudget = (promo: PromoTerms): string => (promo.budget === null ? 'Tanpa batas' : writeAmount(promo, promo.budget));
+
+/** "5 botol gratis" atau "Rp 50.000" */
+export const describeOwnLimit = (promo: PromoTerms): string | null =>
+  promo.max_per_customer === null ? null : `${writeAmount(promo, promo.max_per_customer)}${promo.form === 'goods' ? ' gratis' : ''}`;
 
 const listed = (names: string[]): string => (names.length > 5 ? `${names.slice(0, 5).join(', ')}, dan ${names.length - 5} lainnya` : names.join(', '));
 
@@ -33,6 +36,7 @@ export const describeTerms = (promo: PromoTerms): { label: string; value: string
     ...(form !== 'goods' && min_quantity > 1 ? [{ label: 'Syarat', value: `Minimal ${formatQuantity(min_quantity)} ${products[0]!.unit} per Sales Order` }] : []),
     { label: 'Berlaku', value: `${writeDate(starts_on)} sampai ${writeDate(ends_on)}` },
     { label: form === 'goods' ? 'Limit barang gratis' : 'Limit uang', value: describeBudget(promo) },
+    ...(promo.max_per_customer === null ? [] : [{ label: 'Maksimal per customer', value: describeOwnLimit(promo)! }]),
     ...(form === 'goods' && funded_by === 'supplier' ? [{ label: 'Kalau diganti uang', value: `${rupiah(value)} per ${promo.free_product!.unit} gratis` }] : []),
     // nomor WhatsApp customer tidak pernah ditulis untuk supplier
     { label: 'Boleh untuk', value: customers ? listed(customers.map(({ name }) => name)) : 'Semua customer' },

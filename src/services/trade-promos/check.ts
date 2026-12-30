@@ -23,7 +23,7 @@ export const checkTradePromo = async (check_code: string): Promise<DocumentCheck
       { label: 'Penerbit', value: issuer },
       { label: 'Ditanggung', value: promo.supplier_name ?? 'Sendiri' },
       { label: 'Promo', value: promo.name },
-      ...describeTerms({ ...promo.get(), value: promo.value, budget: promo.budget, customers: null }).filter(({ label }) => label !== 'Boleh untuk'),
+      ...describeTerms({ ...promo.get(), value: promo.value, budget: promo.budget, max_per_customer: promo.max_per_customer, customers: null }).filter(({ label }) => label !== 'Boleh untuk'),
     ],
     items: [],
     events: [

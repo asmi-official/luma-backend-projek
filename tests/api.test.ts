@@ -2324,6 +2324,86 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await pesanPromo(khusus.id, 20, 100000)).status, 201);
   });
 
+  it('promo partai: maksimal per customer, dan jatahnya lepas kalau 24 jam belum dibayar', async () => {
+    const { owner, pusat, rose, PHONE, promo, link, setujuPromo, pesanPromo, bacaPromo, isian, kirimFile } = await setupPromo('PromoJatah');
+    const salah = async (lain: object) => (await owner('POST', '/trade-promos', { ...isian, ...lain })).body.errors[0].field;
+    assert.equal(await salah({ max_per_customer: 30000 }), 'max_per_customer');
+    const surat = await promo({ max_per_customer: 12000 });
+    await setujuPromo(surat.id);
+    const etalase = async () => (await link(`/shops/${pusat}`)).body.data.products.find((row: any) => row.id === rose).promo;
+    assert.equal((await etalase()).max_per_customer, 'Rp12.000');
+
+    const pembeliBaru = async () => {
+      const phone = `08${crypto.randomInt(1e9, 9e9)}`;
+      const res = await post('/api/users/register', { full_name: 'Rina', email: `rina-${phone}@luma.test`, phone, password: 'rahasia123', role: 'Pembeli', agree: true });
+      const kirim = api(((await res.json()) as any).data.access_token);
+      const items = (quantity: number) => [{ product_id: rose, quantity }];
+      return {
+        phone,
+        keranjang: async (quantity: number) => (await kirim('POST', `/shops/${pusat}/promos`, { items: items(quantity) })).body.data[0],
+        pesan: (quantity: number, total: number) =>
+          kirim('POST', '/buyer-orders', { shop_id: pusat, buyer_name: 'Toko Harum', contact_name: 'Rina', contact_phone: PHONE, address: 'Jl. Contoh 10', items: items(quantity), total }),
+      };
+    };
+    const [rina, budi] = [await pembeliBaru(), await pembeliBaru()];
+    const so = (await rina.pesan(20, 190000)).body.data[0];
+    // jatahnya tinggal 2.000 walau sisa limitnya 10.000
+    const sisa = await rina.keranjang(20);
+    assert.deepEqual([sisa.discount, sisa.is_limited, sisa.is_own_limit], [2000, true, true]);
+    const lain = await budi.keranjang(20);
+    assert.deepEqual([lain.discount, lain.is_limited], [10000, false]);
+    // admin membuatkan pesanan untuk orang yang sama: dikenali dari nomor akunnya
+    const lewatAdmin = async (customer_phone: string) => (await owner('POST', '/sales-orders/promos', { company_id: pusat, customer_phone, items: [{ product_id: rose, quantity: 20 }] })).body.data[0];
+    assert.deepEqual([(await lewatAdmin(rina.phone)).covered, (await lewatAdmin(rina.phone)).is_own_limit], [2000, true]);
+    assert.equal((await lewatAdmin(budi.phone)).covered, 10000);
+    assert.equal((await rina.pesan(20, 198000)).status, 201);
+    assert.equal((await rina.keranjang(20)).is_used_up, true);
+    assert.equal((await rina.pesan(20, 200000)).status, 201);
+
+    // diterima dan harus lunas dulu: jatahnya ditahan 24 jam
+    const terima = async (id: string, syarat: object = { payment_term: 'full' }) => (await owner('POST', `/sales-orders/${id}/confirm`, syarat)).body.data;
+    assert.equal((await terima(so.id)).promo.hold.is_lapsed, false);
+    assert.equal((await bacaPromo(surat.id)).used.rest, 8000);
+    const lewat24Jam = (id: string) => query("UPDATE trade_promo_usages SET held_until = now() - INTERVAL '1 minute' WHERE sales_order_id = :id", { id });
+    await lewat24Jam(so.id);
+    assert.equal((await bacaPromo(surat.id)).used.rest, 18000);
+    assert.equal((await bacaPromo(surat.id)).usages.find((row: any) => row.sales_order_id === so.id).claim.state, 'lapsed');
+    const tagihan = async () => (await link(`/sales-invoices/${so.id}`)).body.data;
+    assert.equal((await tagihan()).promo_hold.is_lapsed, true);
+
+    // jatahnya sudah diambil pembeli lain, jadi harga promonya tidak bisa dibayar lagi
+    const punyaBudi = (await budi.pesan(20, 190000)).body.data[0];
+    const kirimBukti = () => kirimFile(`/sales-invoices/${so.id}/transfer-proof`, ['proof']);
+    assert.equal((await tagihan()).promo_hold.is_gone, true);
+    const bayarOnline = await link(`/sales-invoices/${so.id}/pay`, { payment_method: 'QRIS' });
+    assert.deepEqual([bayarOnline.status, /sudah dipakai pembeli lain/.test(JSON.stringify(bayarOnline.body))], [409, true]);
+    assert.equal((await owner('POST', `/sales-orders/${punyaBudi.id}/reject`, { reason: 'Stok habis' })).status, 200);
+    assert.equal((await tagihan()).promo_hold.is_gone, false);
+    assert.equal((await kirimBukti()).status, 201);
+
+    // bukti yang belum dicek tetap menahan jatahnya, dan kalau ditolak waktunya diulang
+    await lewat24Jam(so.id);
+    assert.deepEqual([(await tagihan()).promo_hold, (await bacaPromo(surat.id)).used.rest], [null, 8000]);
+    assert.equal((await owner('POST', `/sales-orders/${so.id}/transfer/reject`, { reason: 'Buram' })).status, 200);
+    assert.deepEqual([(await tagihan()).promo_hold.is_lapsed, (await bacaPromo(surat.id)).used.rest], [false, 8000]);
+
+    // terlanjur transfer sesudah jatahnya diambil orang: uangnya tetap diterima, supplier hanya menanggung sebatas sisa limitnya
+    await lewat24Jam(so.id);
+    const penyela = (await budi.pesan(20, 190000)).body.data[0];
+    assert.equal((await tagihan()).promo_hold.is_gone, true);
+    assert.equal((await kirimBukti()).status, 201);
+    const terlanjur = (await owner('GET', `/sales-orders/${so.id}`)).body.data.promo;
+    assert.deepEqual([terlanjur.given_amount, terlanjur.covered_amount, (await bacaPromo(surat.id)).used.rest], [10000, 8000, 0]);
+    assert.equal((await owner('POST', `/sales-orders/${penyela.id}/reject`, { reason: 'Stok habis' })).status, 200);
+
+    // DP memang dibayar belakangan, jadi tidak pernah lepas
+    const dp = (await pesanPromo(surat.id, 10, 95000, { customer_phone: budi.phone })).body.data;
+    assert.ok(dp.promo.hold.until);
+    assert.equal((await owner('PUT', `/debts/customers/${budi.phone}/credit`, { customer_name: 'Toko Harum', credit_limit: 1000000, tempo_days: 14 })).status, 200);
+    const diubah = await owner('PUT', `/sales-orders/${dp.id}/payment-terms`, { payment_term: 'deposit', deposit_amount: 20000, balance_due: 'after_delivery', tempo_days: 7, deposit_refundable: false });
+    assert.equal(diubah.body.data?.promo.hold, null, JSON.stringify(diubah.body));
+  });
+
   it('promo supplier: disetujui dulu, dipotong di SO sebatas limitnya, lalu diklaim dengan memotong tagihan', async () => {
     const { owner, pusat, rose, PHONE, pcs, supplier_id, hariIni, isian, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo, kirimFile, tagihan, cek } = await setupPromo('PromoUang');
     const salah = async (lain: object) => (await owner('POST', '/trade-promos', { ...isian, ...lain })).body.errors[0].field;

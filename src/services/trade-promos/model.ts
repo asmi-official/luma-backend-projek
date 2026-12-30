@@ -40,6 +40,8 @@ export interface TradePromoAttributes {
   free_product: PromoProduct | null;
   /** Rupiah, atau jumlah barang gratis untuk goods. Kosong = tanpa batas */
   budget: string | number | null;
+  /** Satuannya sama dengan budget. Kosong = tidak dibatasi per customer */
+  max_per_customer: string | number | null;
   starts_on: string;
   ends_on: string;
   claim_until: string | null;
@@ -83,6 +85,7 @@ class TradePromo extends Model<TradePromoAttributes, TradePromoCreationAttribute
   declare free_quantity: number | null;
   declare free_product: PromoProduct | null;
   declare budget: number | null;
+  declare max_per_customer: number | null;
   declare starts_on: string;
   declare ends_on: string;
   declare claim_until: string | null;
@@ -111,7 +114,7 @@ class TradePromo extends Model<TradePromoAttributes, TradePromoCreationAttribute
   }
 }
 
-const money = (name: 'value' | 'budget', allowNull: boolean) => ({
+const money = (name: 'value' | 'budget' | 'max_per_customer', allowNull: boolean) => ({
   type: DataTypes.DECIMAL(18, 2),
   allowNull,
   get(this: TradePromo) {
@@ -139,6 +142,7 @@ TradePromo.init(
     free_quantity: { type: DataTypes.INTEGER, allowNull: true },
     free_product: { type: DataTypes.JSONB, allowNull: true },
     budget: money('budget', true),
+    max_per_customer: money('max_per_customer', true),
     starts_on: { type: DataTypes.DATEONLY, allowNull: false },
     ends_on: { type: DataTypes.DATEONLY, allowNull: false },
     claim_until: { type: DataTypes.DATEONLY, allowNull: true },

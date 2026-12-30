@@ -8,7 +8,7 @@ import { findBulkProducts } from '../products/repository';
 import { readOrderLines } from '../sales-orders/lines';
 import type { OrderItemInput } from '../sales-orders/types';
 import { parseOrderItems } from '../sales-orders/validation';
-import { describeCartPromos, findShopPromos, labelProducts } from '../trade-promos/shop';
+import { describeCartPromos, findShopPromos, labelProducts, readPromoBuyer } from '../trade-promos/shop';
 
 /** Toko online satu usaha: id-nya id company Pusat, dan isinya semua cabang yang menerima pesanan partai */
 export const findShop = async (id: string, t: Transaction) => {
@@ -53,13 +53,13 @@ export const getShopService = (id: string) =>
     };
   });
 
-/** Potongan atau barang gratis untuk isi keranjang, per cabang */
-export const getCartPromosService = (id: string, input: { items?: OrderItemInput[] } | undefined) => {
+/** Potongan atau barang gratis untuk isi keranjang, per cabang. Pembeli yang sudah masuk dihitung sampai sisa jatahnya */
+export const getCartPromosService = (id: string, input: { items?: OrderItemInput[] } | undefined, user_id: string | undefined) => {
   const amounts = parseOrderItems(input?.items);
   return sequelize.transaction(async (t) => {
     const { owner_id, branches } = await findShop(id, t);
     const branch_ids = branches.map((branch) => branch.id);
     const lines = await readOrderLines(amounts, branch_ids, t);
-    return describeCartPromos(await findShopPromos(branch_ids, owner_id, t), lines);
+    return describeCartPromos(await findShopPromos(branch_ids, owner_id, t, { buyer: user_id ? await readPromoBuyer(user_id, t) : null }), lines);
   });
 };

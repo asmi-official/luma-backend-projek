@@ -79,6 +79,16 @@ const parseBonus = (input: TradePromoInput, form: PromoForm) =>
       }
     : { buy_quantity: null, free_quantity: null, free_product_id: null };
 
+const parseLimits = (input: TradePromoInput, form: PromoForm, free_quantity: number | null) => {
+  const read = (value: unknown, field: string, label: string) =>
+    value === undefined || value === null ? null : parseWhole(value, field, label, form === 'goods' ? MAX_QUANTITY : MAX_MONEY);
+  const budget = read(input.budget, 'budget', 'Limit promo');
+  const max_per_customer = read(input.max_per_customer, 'max_per_customer', 'Maksimal per customer');
+  if (max_per_customer !== null && budget !== null && max_per_customer > budget) throw invalid('max_per_customer', 'Tidak boleh lebih besar dari limit promonya');
+  if (max_per_customer !== null && free_quantity !== null && max_per_customer < free_quantity) throw invalid('max_per_customer', `Minimal ${free_quantity}, sebanyak gratisnya`);
+  return { budget, max_per_customer };
+};
+
 export const parseTradePromo = (input: TradePromoInput = {}) => {
   const funded_by = parseOption(input.funded_by, 'funded_by', ['supplier', 'self'] as const, 'Pilih siapa yang menanggung promonya');
   const form = parseOption(input.form, 'form', ['percent', 'amount', 'goods'] as const, 'Pilih potongan uang atau barang gratis');
@@ -93,7 +103,7 @@ export const parseTradePromo = (input: TradePromoInput = {}) => {
     // untuk barang gratis syaratnya sudah di "setiap beli"
     min_quantity: form === 'goods' ? bonus.buy_quantity! : parseWhole(input.min_quantity ?? 1, 'min_quantity', 'Minimal pembelian', MAX_QUANTITY),
     ...bonus,
-    budget: input.budget === undefined || input.budget === null ? null : parseWhole(input.budget, 'budget', 'Limit promo', form === 'goods' ? MAX_QUANTITY : MAX_MONEY),
+    ...parseLimits(input, form, bonus.free_quantity),
     ...parsePeriod(input, funded_by),
     customers: parseCustomers(input.customers),
   };

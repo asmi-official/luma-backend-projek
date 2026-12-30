@@ -19,6 +19,7 @@ import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
 import type TradePromoUsage from '../trade-promo-usages/model';
 import { findOrderUsages } from '../trade-promo-usages/repository';
+import { readHold, startHold } from '../trade-promos/hold';
 import { withStock } from './stock';
 import type { CreateAdminSalesOrderInput, CreateSalesOrderInput, SalesOrderListQuery } from './types';
 import { parseOrderTerms, parseReason, parseStage } from './validation';
@@ -64,18 +65,18 @@ export const getSalesOrdersService = async (requester: JwtPayload, { status, com
 };
 
 /** Hanya untuk penjual: siapa yang menanggung potongannya, dan sudah diklaim atau belum */
-const toOrderPromo = (usage: TradePromoUsage | undefined) => {
+const toOrderPromo = (usage: TradePromoUsage | undefined, order: SalesOrder) => {
   if (!usage) return null;
   const { promo, given_amount, covered_amount, given_quantity, covered_quantity, debit_note_id } = usage;
   const { id, promo_no, name, form, funded_by, supplier_name } = promo;
-  return { id, promo_no, name, form, funded_by, supplier_name, given_amount, covered_amount, given_quantity, covered_quantity, debit_note_id };
+  return { id, promo_no, name, form, funded_by, supplier_name, given_amount, covered_amount, given_quantity, covered_quantity, debit_note_id, hold: readHold(usage, order) };
 };
 
 /** Lengkap untuk layar penjual: stok, tagihan, dan tagihan telat yang menahan DO-nya */
 const toSellerView = async (orders: SalesOrder[], t: Transaction) => {
   const holds = await describeHolds(orders, t);
   const usages = new Map((await findOrderUsages(orders.map(({ id }) => id), t)).map((usage) => [usage.sales_order_id, usage]));
-  return (await withStock(orders, t)).map((row, i) => ({ ...row, promo: toOrderPromo(usages.get(orders[i]!.id)), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
+  return (await withStock(orders, t)).map((row, i) => ({ ...row, promo: toOrderPromo(usages.get(orders[i]!.id), orders[i]!), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
 };
 
 export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
@@ -134,6 +135,7 @@ export const confirmSalesOrderService = async (id: string, input: PaymentTermsIn
     const terms = parseOrderTerms(input, payableTotal(order));
     await assertWithinCredit(order, terms, payableTotal(order), t);
     await updateSalesOrder(id, { status: 'confirmed', confirmed_at: new Date(), confirmed_by: await signerName(requester, t), ...terms, updated_by: requester.email }, t);
+    await startHold(id, terms.payment_term, t);
   });
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);

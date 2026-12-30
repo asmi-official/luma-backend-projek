@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { signerName } from '../delivery-orders/lock';
 import { uploadDocumentService } from '../documents/service';
 import { notifyTransferProof } from '../notifications/events';
+import { startHold } from '../trade-promos/hold';
 import { sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
 import { dueNow, isOpenBill, isTransferToCheck } from './bill';
@@ -58,8 +59,10 @@ export const acceptTransferService = async (id: string, input: { amount?: unknow
 export const rejectTransferService = async (id: string, input: { reason?: unknown } | undefined, requester: JwtPayload) => {
   const transfer_reject_reason = parseReason(input?.reason);
   await sequelize.transaction(async (t) => {
-    await lockCheckedOrder(id, requester, t);
+    const { payment_term, transfers } = await lockCheckedOrder(id, requester, t);
     await updateSalesOrder(id, { transfer_reject_reason, updated_by: requester.email }, t);
+    // waktunya diulang, karena menunggu dicek bukan salah customer
+    if (transfers.length === 0) await startHold(id, payment_term, t);
   });
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);

@@ -11,7 +11,8 @@ import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { notifySalesOrders } from '../notifications/events';
 import { findShop } from '../shops/service';
-import { applyShopPromos } from '../trade-promos/shop';
+import { startHold } from '../trade-promos/hold';
+import { applyShopPromos, readPromoBuyer } from '../trade-promos/shop';
 import { applyOrderPromo } from '../trade-promos/use';
 import { OWNER_ROLE } from '../users/model';
 import { readOrderLines, sumLines, type OrderLine } from './lines';
@@ -58,7 +59,7 @@ export const createShopOrders = async (input: CreateSalesOrderInput | undefined,
   return sequelize.transaction(async (t) => {
     const { owner_id, branches } = await findShop(shop_id, t);
     const branch_ids = branches.map(({ id }) => id);
-    const { lines, save } = await applyShopPromos(branch_ids, owner_id, await readOrderLines(amounts, branch_ids, t), t);
+    const { lines, save } = await applyShopPromos(branch_ids, owner_id, await readPromoBuyer(requester.user_id, t), await readOrderLines(amounts, branch_ids, t), t);
     assertSameTotal(lines, input?.total);
     const author = { created_by: requester.email, updated_by: requester.email };
     const orders = await saveOrders({ ...buyer, ...author, buyer_id: requester.user_id, owner_id }, branch_ids, lines, t);
@@ -85,6 +86,7 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
     const base = { ...buyer, ...author, ...terms, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], lines, t);
     await save(order!.id, t);
+    await startHold(order!.id, terms.payment_term, t);
     return order!.id;
   });
 };

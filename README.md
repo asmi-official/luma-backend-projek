@@ -627,7 +627,7 @@ Aturan:
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/:id` | Tanpa login | Nama usaha, cabang berjenis `Supply Chain` atau `Keduanya`, dan produk aktif yang punya `bulk_price` di cabang itu. `id` = company Pusat |
-| POST | `/:id/promos` | Tanpa login | Menghitung promo untuk isi keranjang `{ items: [{ product_id, quantity, packs, pack_size }] }`, satu baris per cabang: `name`, `benefit`, `discount`, `free`, `missing` (kurang berapa lagi), `is_limited` (sisa limitnya kurang), `has_others`. Tidak menyimpan apa pun |
+| POST | `/:id/promos` | Tanpa login | Menghitung promo untuk isi keranjang `{ items: [{ product_id, quantity, packs, pack_size }] }`, satu baris per cabang: `name`, `benefit`, `discount`, `free`, `missing` (kurang berapa lagi), `is_limited` (sisa limitnya kurang), `is_own_limit` (yang membatasi jatah pembelinya), `is_used_up` (jatah pembelinya habis), `has_others`. Tidak menyimpan apa pun |
 
 - 404 kalau tidak ada cabang yang menerima pesanan partai
 - `products[].promo` = label promo Sales Order (`trade-promos`) yang berlaku untuk semua customer dan limitnya masih ada. Promo untuk customer tertentu tidak ditampilkan; admin memasangnya lewat Sales Order. Nama supplier tidak pernah dikirim
@@ -854,6 +854,8 @@ Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh me
 | POST | `/:id/stop` | Bearer | Hentikan yang resmi, atau batalkan yang belum `{ reason }` |
 
 - `funded_by: supplier` baru bisa dipakai (`active`) sesudah supplier setuju lewat link-nya. `self` langsung aktif kalau Owner yang membuat
+- `max_per_customer` (opsional, satuannya sama dengan `budget`) membatasi satu customer, dikenali dari akun pembeli atau nomor WhatsApp-nya. `POST /api/shops/:id/promos` membaca token kalau ada, supaya keranjang dihitung sampai sisa jatahnya
+- Jatah promo SO yang harus lunas dulu ditahan 24 jam sejak diterima (`trade_promo_usages.held_until`). Lewat dari itu pembeli lain boleh memakainya. Saat membayar, jatahnya diambil lagi kalau masih ada; kalau sudah habis pembayaran online ditolak, sedangkan bukti transfer tetap diterima dan selisihnya ditanggung usaha sendiri. DP, Tempo, dan bukti yang belum dicek tidak dibatasi waktu
 - `POST /api/sales-orders/promos` `{ company_id, customer_phone, items }` membalas promo yang cocok dengan isi form, potongannya, dan sisa limitnya. `POST /api/sales-orders` menerima `trade_promo_id`, dan `over_limit: self` (hanya Owner) kalau selisih di atas limit ditanggung sendiri
 - Satu SO satu promo. `price` di SO sudah sesudah potongan dan `normal_price` sebelumnya; barang gratis menjadi baris sendiri (`is_bonus`) seharga 0. Limit terpakai saat SO terbit dan kembali kalau SO batal. SO dari toko online belum bisa memakai promo
 

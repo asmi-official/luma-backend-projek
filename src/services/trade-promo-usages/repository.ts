@@ -12,9 +12,12 @@ export const createUsages = async (usages: TradePromoUsageCreationAttributes[], 
 const ORDER = {
   model: SalesOrder,
   as: 'sales_order',
-  attributes: ['id', 'so_no', 'buyer_name', 'status', 'created_at', 'sent_at'],
+  attributes: ['id', 'so_no', 'buyer_name', 'status', 'created_at', 'sent_at', 'paid_at', 'written_off_at', 'transfer_proof_url', 'transfer_reject_reason'],
   include: [{ model: SalesOrderItem, as: 'items', attributes: ['id', 'product_id', 'product_name', 'unit', 'quantity', 'price', 'normal_price', 'is_bonus'] }],
 };
+
+export const setHeldUntil = async (sales_order_id: string, held_until: Date | null, t: Transaction) =>
+  TradePromoUsage.update({ held_until }, { where: { sales_order_id }, transaction: t });
 
 /** Pemakaian lengkap dengan SO-nya, yang terbaru di atas */
 export const findUsages = async (where: WhereOptions, t?: Transaction) => TradePromoUsage.findAll({ where, include: [ORDER], order: [['created_at', 'DESC'], ['id', 'DESC']], transaction: t });

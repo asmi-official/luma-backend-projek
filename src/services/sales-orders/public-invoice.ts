@@ -10,6 +10,7 @@ import { CASH_VALUE_PARAM, getCustomerPaymentMethods, requireActivePaymentMethod
 import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesTransaction from '../transactions/model';
+import { readInvoiceHold, renewHold } from '../trade-promos/hold';
 import { getPayableOptions, toPublicPayment, withInstructions, type OnlinePayment } from '../transactions/payment';
 import { findOrderPayment } from '../transactions/repository';
 import { createOnlineSale, requirePaymentAccount } from '../transactions/sale';
@@ -73,6 +74,7 @@ const getOptions = async (order: SalesOrder, branch: Awaited<ReturnType<typeof f
 export const getSalesInvoiceService = async (id: string) => {
   const order = await readOrder(id);
   const branch = await findCompanyById(order.company_id);
+  const promo_hold = await readInvoiceHold(order);
   const payment = await findOrderPayment(id, [order.paid_at ? 'paid' : 'pending']);
   return {
     id: order.id,
@@ -102,6 +104,8 @@ export const getSalesInvoiceService = async (id: string) => {
       approved_by: order.approved_by,
       change_request: order.change_request,
     },
+    // harga promonya pasti sampai jam ini; is_lapsed = masih bisa dibayar selama jatahnya belum dipakai pembeli lain
+    promo_hold,
     started_at: order.started_at,
     is_closed: order.written_off_at !== null,
     refund: order.refund_due ? { amount: order.refund_due, refunded_at: order.refunded_at } : null,
@@ -154,6 +158,7 @@ export const paySalesInvoiceService = async (id: string, input: CreateTransactio
   const order = await readPayableOrder(id);
   const payment = parseOnlinePayment(input, order.contact_phone);
   if (await isPaidAfterClosing(order)) return getSalesInvoiceService(id);
+  const minutes = await renewHold(order, false);
 
   const draft = await sequelize.transaction(async (t) => {
     const method = await requireActivePaymentMethod(order.owner_id, payment.method, t);
@@ -161,7 +166,7 @@ export const paySalesInvoiceService = async (id: string, input: CreateTransactio
     const account = await requirePaymentAccount(payment, data.total, order.owner_id, t);
     return { data: { ...data, user_id: order.owner_id, created_by: CREATED_BY, updated_by: CREATED_BY }, items, payment, account };
   });
-  await createOnlineSale({ ...draft, va_expiry_minutes: VA_EXPIRY_MINUTES }, withInstructions);
+  await createOnlineSale({ ...draft, va_expiry_minutes: Math.min(VA_EXPIRY_MINUTES, minutes ?? VA_EXPIRY_MINUTES) }, withInstructions);
   return getSalesInvoiceService(id);
 };
 
@@ -169,7 +174,9 @@ export const sendTransferProofService = async (id: string, file: Express.Multer.
   const order = await readPayableOrder(id);
   if (!(await findCompanyById(order.company_id))?.bank_account_no) throw new ConflictError('Penjual ini tidak menerima transfer bank. Pilih cara bayar lain.');
   const proof = parseProof(file);
-  if (!(await isPaidAfterClosing(order))) await saveTransferProof(id, proof);
+  if (await isPaidAfterClosing(order)) return getSalesInvoiceService(id);
+  await renewHold(order, true);
+  await saveTransferProof(id, proof);
   return getSalesInvoiceService(id);
 };
 

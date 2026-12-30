@@ -21,10 +21,12 @@ export interface TradePromoUsageAttributes {
   debit_note_id: string | null;
   claimed_amount: string | number | null;
   claimed_quantity: number | null;
+  /** Jatahnya ditahan sampai jam ini selama SO-nya belum dibayar; kosong = tidak dibatasi */
+  held_until: Date | null;
   owner_id: string;
 }
 
-export type TradePromoUsageCreationAttributes = Optional<TradePromoUsageAttributes, 'id' | 'debit_note_id' | 'claimed_amount' | 'claimed_quantity'>;
+export type TradePromoUsageCreationAttributes = Optional<TradePromoUsageAttributes, 'id' | 'debit_note_id' | 'claimed_amount' | 'claimed_quantity' | 'held_until'>;
 
 class TradePromoUsage extends Model<TradePromoUsageAttributes, TradePromoUsageCreationAttributes> implements TradePromoUsageAttributes {
   declare id: string;
@@ -38,6 +40,7 @@ class TradePromoUsage extends Model<TradePromoUsageAttributes, TradePromoUsageCr
   declare debit_note_id: string | null;
   declare claimed_amount: number | null;
   declare claimed_quantity: number | null;
+  declare held_until: Date | null;
   declare owner_id: string;
   declare created_at: Date;
   declare promo: TradePromo;
@@ -71,6 +74,7 @@ TradePromoUsage.init(
     debit_note_id: { type: DataTypes.UUID, allowNull: true },
     claimed_amount: money('claimed_amount', true),
     claimed_quantity: { type: DataTypes.INTEGER, allowNull: true },
+    held_until: { type: DataTypes.DATE, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },
   { sequelize, tableName: 'trade_promo_usages', underscored: true, createdAt: 'created_at', updatedAt: false }

@@ -13,6 +13,9 @@ declare global {
   }
 }
 
+/** Halaman terbuka yang hasilnya lebih tepat kalau pembacanya sudah masuk */
+export const authenticateIfPresent = (req: Request, res: Response, next: NextFunction): Promise<void> | void => (req.headers.authorization ? authenticate(req, res, next) : next());
+
 /** Login Luma (Bearer), atau x-api-key dari aplikasi luar yang izinnya diperiksa per router (req.baseUrl) */
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const authHeader = req.headers.authorization;

@@ -7,6 +7,7 @@ import { PAYMENT_METHOD_TYPE_PARAM } from '../payment-methods/service';
 import { depositOf } from '../payment-terms/terms';
 import { countOrderRefunds } from '../return-orders/counted';
 import type SalesOrderItem from '../sales-order-items/model';
+import { keepHold } from '../trade-promos/hold';
 import type { PaymentProof } from '../transactions/model';
 import { createTransaction, hasTestInstalment } from '../transactions/repository';
 import { createTransactionNo, requireSaleSource } from '../transactions/sale';
@@ -134,6 +135,7 @@ export const settleWhenEnough = async (order: SalesOrder, { at, proof_url, trans
 export const recordInstalment = async (order: SalesOrder, instalment: Instalment, updated_by: string, t: Transaction): Promise<boolean> => {
   const { amount, at, recorded_by, proof_url = null, transaction } = instalment;
   await createTransfer({ sales_order_id: order.id, amount, proof_url, transaction_id: transaction?.id ?? null, recorded_by, owner_id: order.owner_id }, t);
+  await keepHold(order.id, t);
   if (await settleWhenEnough(order, instalment, updated_by, t)) return true;
   if (order.payment_term === 'deposit' && order.status === 'confirmed' && (await sumTransfers(order.id, t)) >= Math.min(depositOf(order), billedTotal(order))) {
     await updateSalesOrder(order.id, { status: 'paid', started_at: at, updated_by }, t);

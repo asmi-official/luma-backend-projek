@@ -1,4 +1,5 @@
 import type { Transaction } from 'sequelize';
+import { readHold } from '../trade-promos/hold';
 import type TradePromo from '../trade-promos/model';
 import type TradePromoUsage from './model';
 import { findReturnedGoods, type ReturnedGoods } from './repository';
@@ -9,8 +10,9 @@ import { findReturnedGoods, type ReturnedGoods } from './repository';
 // returning → return-nya belum selesai, jadi jumlahnya masih bisa berubah
 // empty     → tidak ada yang ditanggung: limitnya habis, atau barangnya di-return semua
 // waiting   → pesanan toko online yang belum diterima atau ditolak penjual
+// lapsed    → belum dibayar sampai lewat 24 jam, jadi jatahnya sudah lepas
 // cancelled → SO-nya batal, limitnya sudah kembali
-export type ClaimState = 'ready' | 'claimed' | 'undelivered' | 'returning' | 'empty' | 'waiting' | 'cancelled';
+export type ClaimState = 'ready' | 'claimed' | 'undelivered' | 'returning' | 'empty' | 'waiting' | 'lapsed' | 'cancelled';
 export type Claim = { state: ClaimState; amount: number; quantity: number };
 
 type ClaimRule = Pick<TradePromo, 'form' | 'value' | 'products' | 'buy_quantity' | 'free_quantity'>;
@@ -41,6 +43,7 @@ export const readClaim = (promo: ClaimRule, usage: TradePromoUsage, { refunded, 
   const { status } = usage.sales_order;
   if (status === 'rejected' || status === 'cancelled') return { state: 'cancelled', amount: 0, quantity: 0 };
   if (status === 'waiting') return { state: 'waiting', ...countClaim(promo, usage, refunded) };
+  if (readHold(usage, usage.sales_order)?.is_lapsed) return { state: 'lapsed', ...countClaim(promo, usage, refunded) };
   if (usage.debit_note_id) return { state: 'claimed', amount: usage.claimed_amount!, quantity: usage.claimed_quantity! };
   const claim = countClaim(promo, usage, refunded);
   if (status !== 'sent') return { state: 'undelivered', ...claim };
@@ -66,8 +69,8 @@ const toUsageView = (usage: TradePromoUsage, claim: Claim) => ({
   claim,
 });
 
-/** Yang dilaporkan ke supplier: pesanan yang belum dijawab penjual masih bisa ditolak */
-export const isReportable = ({ claim }: UsageView): boolean => claim.state !== 'cancelled' && claim.state !== 'waiting';
+/** Yang dilaporkan ke supplier: hanya yang jatahnya benar-benar terpakai dan sudah diterima penjual */
+export const isReportable = ({ claim }: UsageView): boolean => !['cancelled', 'waiting', 'lapsed'].includes(claim.state);
 
 export const withClaims = async (promo: ClaimRule, usages: TradePromoUsage[], t?: Transaction): Promise<UsageView[]> => {
   const returned = await findReturnedGoods(usages.map(({ sales_order_id }) => sales_order_id), t);

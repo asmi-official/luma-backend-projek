@@ -13,7 +13,7 @@ export const getShop = async (req: Request, res: Response): Promise<void> => {
 
 export const getCartPromos = async (req: Request, res: Response): Promise<void> => {
   try {
-    sendSuccess(res, await getCartPromosService(req.params['id'] as string, req.body), 'Berhasil menghitung promo');
+    sendSuccess(res, await getCartPromosService(req.params['id'] as string, req.body, req.user?.user_id), 'Berhasil menghitung promo');
   } catch (err) {
     handleError(err, res);
   }
