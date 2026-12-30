@@ -4,6 +4,7 @@ import { describeTerms } from '../payment-terms/terms';
 import { transferredAmount } from './bill';
 import { billFacts } from './invoice';
 import type SalesOrder from './model';
+import { discountFacts, toPricedItems } from './priced-items';
 import { findSalesOrders } from './repository';
 
 const describe = (order: SalesOrder): Pick<DocumentCheck, 'state' | 'status'> => {
@@ -32,9 +33,10 @@ export const checkSalesOrder = async (check_code: string): Promise<DocumentCheck
       { label: 'Customer', value: order.buyer_name },
       ...(order.customer_po_no ? [{ label: 'Nomor PO customer', value: order.customer_po_no }] : []),
       ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
+      ...discountFacts(order.items),
       ...billFacts(order),
     ],
-    items: order.items.map(({ product_name, quantity, unit, pack_unit, pack_size, price }) => ({ name: product_name, quantity, unit, pack_unit, pack_size, price: Number(price) })),
+    items: toPricedItems(order.items),
     total: { label: 'Total', amount: Number(order.total) },
     events: [
       { label: 'Diterbitkan', at: order.confirmed_at },

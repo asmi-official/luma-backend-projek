@@ -355,6 +355,7 @@ export const deletePurchaseService = async (
 ) => {
   const purchase = await getPurchaseByIdService(id, requester, t);
   if (purchase.purchase_order_id) throw new ConflictError('Pengeluaran ini tercatat dari Purchase Order, jadi tidak bisa dihapus');
+  if (purchase.debit_note_id) throw new ConflictError('Uang ini tercatat dari Debit Note, jadi tidak bisa dihapus');
   if (purchase.delivery_order_id) throw new ConflictError('Pengeluaran ini ongkir dari Delivery Order, jadi tidak bisa dihapus');
 
   // bukti belanja ikut dihapus supaya filenya tidak tertinggal di disk

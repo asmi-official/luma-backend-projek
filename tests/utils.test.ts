@@ -22,6 +22,8 @@ import { upcomingMoments } from '../src/services/marketing-contents/moments';
 import { categoryOn, mediaTypeFor, slotsBetween, weeklyHorizon, type SlotSchedule } from '../src/services/marketing-schedules/slots';
 import { countMakeable, latestCost, planMaterials, planProducts, unpricedMaterials } from '../src/services/inventory/materials';
 import type { MaterialBatch } from '../src/services/inventory/repository';
+import type TradePromoUsage from '../src/services/trade-promo-usages/model';
+import { readClaim } from '../src/services/trade-promo-usages/claim';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -582,5 +584,36 @@ describe('satuan besar', () => {
     assert.deepEqual(toBoughtUnit({ ...baris, quantity: 240 }), { quantity: 10, unit: 'karton', price: 576000 });
     assert.deepEqual(toBoughtUnit({ ...baris, quantity: 26 }), { quantity: 26, unit: 'botol', price: 24000 });
     assert.deepEqual([shownPrice({ ...baris, quantity: 26 }), shownPrice({ ...baris, quantity: 2 })], [576000, 24000]);
+  });
+});
+
+describe('klaim promo supplier', () => {
+  const barang = [{ id: 'rose', name: 'Rose', unit: 'botol' }];
+  const pakai = (items: object[], lain: object) =>
+    ({ sales_order_id: 'so', debit_note_id: null, sales_order: { status: 'sent', items }, ...lain }) as unknown as TradePromoUsage;
+  const kembali = (jumlah: Record<string, number>, pending: string[] = []) => ({ refunded: new Map(Object.entries(jumlah)), pending: new Set(pending) });
+
+  it('potongan hanya diklaim untuk barang yang tidak kembali, sebesar bagian yang ditanggung', () => {
+    const promo = { form: 'percent' as const, value: 5, products: barang, buy_quantity: null, free_quantity: null };
+    const item = { id: 'a', product_id: 'rose', quantity: 300, price: '23750', normal_price: '25000', is_bonus: false };
+    const penuh = pakai([item], { given_amount: 375000, covered_amount: 375000 });
+    assert.deepEqual(readClaim(promo, penuh, kembali({ a: 20 })), { state: 'ready', amount: 350000, quantity: 0 });
+    const separuh = pakai([item], { given_amount: 375000, covered_amount: 187500 });
+    assert.equal(readClaim(promo, separuh, kembali({ a: 150 })).amount, 93750);
+    assert.equal(readClaim(promo, penuh, kembali({ a: 300 })).state, 'empty');
+    assert.equal(readClaim(promo, penuh, kembali({}, ['so'])).state, 'returning');
+  });
+
+  it('barang gratis mengikuti jumlah yang tetap dibeli', () => {
+    const promo = { form: 'goods' as const, value: 18000, products: barang, buy_quantity: 100, free_quantity: 5 };
+    const usage = pakai(
+      [
+        { id: 'a', product_id: 'rose', quantity: 300, price: '25000', normal_price: null, is_bonus: false },
+        { id: 'b', product_id: 'rose', quantity: 15, price: '0', normal_price: null, is_bonus: true },
+      ],
+      { given_quantity: 15, covered_quantity: 15 }
+    );
+    assert.deepEqual(readClaim(promo, usage, kembali({ a: 100 })), { state: 'ready', amount: 180000, quantity: 10 });
+    assert.equal(readClaim(promo, usage, kembali({ b: 12 })).quantity, 3);
   });
 });

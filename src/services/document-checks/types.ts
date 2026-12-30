@@ -1,7 +1,7 @@
 import type { Pack } from '../../utils/pack';
 
 /** Huruf pertama nomor dokumennya (bb = bukti bayar PO, yang memakai nomor PO-nya), dipakai di alamat QR: /cek/<jenis>/<check_code> */
-export type DocumentKind = 'so' | 'do' | 'po' | 'rt' | 'bb';
+export type DocumentKind = 'so' | 'do' | 'po' | 'rt' | 'bb' | 'pr' | 'dn';
 
 /**
  * Isi dokumen yang tersimpan, untuk dicocokkan dengan PDF. Siapa pun yang memegang PDF-nya bisa membukanya, jadi tanpa id,

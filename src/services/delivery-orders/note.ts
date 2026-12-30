@@ -59,7 +59,7 @@ const buildUnsigned = (order: NoteOrder, { sender_name, recipient_name, issued_b
     both: [
       { role: 'Pengirim', party: company, mark: null, name: sender_name ?? 'Nama jelas' },
       { role: 'Penerima', party: order.buyer_name, mark: null, name: recipient_name },
-    ] as OfficialDocument['signatories']['both'],
+    ] as NonNullable<OfficialDocument['signatories']>['both'],
   },
   closing: `${issued_by ? `Diterbitkan oleh ${issued_by}. ` : ''}Cetak 2 lembar: 1 untuk penerima, 1 untuk pengirim.`,
 });
@@ -72,7 +72,7 @@ const buildReceived = (order: NoteOrder, { sender_name, recipient_name, issued_b
     both: [
       { role: 'Pengirim', party: company, mark: { label: 'DITERBITKAN', tone: 'good' }, name: issued_by ?? company, position: sender_name ? `Dibawa ${sender_name}` : undefined, note: writeTime(created_at) },
       { role: 'Penerima', party: order.buyer_name, mark: { label: 'DITERIMA', tone: 'good' }, name: recipient_name, position: 'Foto bertanda tangan tersimpan di Luma', note: writeTime(received_at!) },
-    ] as OfficialDocument['signatories']['both'],
+    ] as NonNullable<OfficialDocument['signatories']>['both'],
   },
   closing: `${company} dan ${order.buyer_name} memegang dokumen yang sama.`,
 });

@@ -249,3 +249,14 @@ export const notifyPaymentAnswer = async (
 export const notifyPayableDue = async ({ id, company_id, owner_id }: PurchaseOrderEvent, message: string): Promise<void> => {
   await createNotifications([{ type: 'PAYABLE_DUE', title: 'Hutang jatuh tempo', message, menu: 'Hutang Piutang', reference_id: id, company_id, owner_id }]);
 };
+
+type ReferenceEvent = { id: string; company_id: string; owner_id: string };
+type NotificationText = Pick<NotificationCreationAttributes, 'type' | 'title' | 'message'>;
+
+export const notifyTradePromo = async ({ id, company_id, owner_id }: ReferenceEvent, text: NotificationText, t?: Transaction): Promise<void> => {
+  await createNotifications([{ ...text, menu: 'Promo & Kesepakatan', reference_id: id, company_id, owner_id }], t);
+};
+
+export const notifyDebitNote = async ({ id, company_id, owner_id }: ReferenceEvent, text: NotificationText, t?: Transaction): Promise<void> => {
+  await createNotifications([{ ...text, menu: 'Debit & Credit Note', reference_id: id, company_id, owner_id }], t);
+};

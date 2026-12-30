@@ -51,7 +51,8 @@ const valueOf = ({ quantity, price }: Omit<RefundItem, 'id'>): number => quantit
 /** Uang yang disepakati: seharga barangnya, atau kurang dari itu kalau diisi */
 export const parseRefundAmount = (items: Omit<RefundItem, 'id'>[], value: unknown): number => {
   const total = Math.round(items.reduce((sum, item) => sum + valueOf(item), 0));
-  if (value === undefined || value === '') return total;
+  // barang bonus saja: tidak ada uang yang kembali
+  if (value === undefined || value === '' || total === 0) return total;
   const amount = Number(value);
   if (!Number.isInteger(amount) || amount < 1) throw invalid('refund_amount', 'Uang yang dikembalikan wajib diisi dalam rupiah');
   if (amount > total) throw invalid('refund_amount', `Maksimal ${rupiah(total)}, sesuai harga barangnya`);
@@ -64,7 +65,7 @@ export const splitRefund = (items: RefundItem[], amount: number): Map<string, nu
   let rest = amount;
   return new Map(
     items.map((item, index) => {
-      const share = index === items.length - 1 ? rest : Math.floor((amount * valueOf(item)) / total);
+      const share = index === items.length - 1 ? rest : total === 0 ? 0 : Math.floor((amount * valueOf(item)) / total);
       rest -= share;
       return [item.id, share];
     })

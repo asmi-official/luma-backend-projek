@@ -20,6 +20,7 @@ import {
   resendInvoice,
   writeOff,
 } from './controller';
+import { previewOrderPromos } from '../trade-promos/controller';
 
 const router = Router();
 // bukti uang yang dikembalikan ke customer
@@ -41,6 +42,8 @@ router.use(requireMenu({ write: ['Sales Order'] }));
 
 router.get('/', getSalesOrders);
 router.post('/', createAdminSalesOrder);
+// promo yang cocok dengan isi form, sebelum SO-nya disimpan
+router.post('/promos', previewOrderPromos);
 router.post('/:id/confirm', confirmSalesOrder);
 router.post('/:id/reject', rejectSalesOrder);
 router.post('/:id/cancel', proof, cancelSalesOrder);

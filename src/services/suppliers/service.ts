@@ -1,3 +1,4 @@
+import { supplierHasPromo } from '../trade-promos/repository';
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import { assertBranchAccess, branchCondition, resolveBranch, resolveOwnerId, type Requester } from '../access/service';
 import { parseBankAccount } from '../company/bank-account';
@@ -136,5 +137,6 @@ export const updateSupplierService = async (id: string, input: SupplierInput, re
 export const deleteSupplierService = async (id: string, requester: Actor, t: Transaction): Promise<void> => {
   await findOwnSupplier(id, requester, t);
   if (await supplierHasOrder(id, t)) throw new ConflictError('Supplier ini sudah punya Purchase Order. Nonaktifkan saja supaya tidak bisa dipesan lagi');
+  if (await supplierHasPromo(id, t)) throw new ConflictError('Supplier ini sudah punya promo. Nonaktifkan saja supaya tidak bisa dipakai lagi');
   await deleteSupplier(id, requester.email, t);
 };

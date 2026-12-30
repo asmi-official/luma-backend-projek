@@ -23,6 +23,8 @@ import type { CopyProgress, CopyReport } from '../copy-jobs/types';
 // RETURN_CHANGE_REQUESTED → customer atau supplier minta jumlah return diubah
 // PURCHASE_ORDER_*    → supplier menyetujui PO, atau minta PO-nya diubah
 // PURCHASE_PAYMENT_*  → supplier sudah mengecek uang PO yang ditransfer: diterima atau belum
+// TRADE_PROMO_*       → promo partai: menunggu izin Owner, disetujui, minta diubah, atau dihentikan supplier; batas klaimnya mendekat
+// DEBIT_NOTE_*        → jawaban supplier atas klaim, dan penggantian yang perlu dicek
 // SALES_ORDER_DOUBLE_PAID → pembayaran kedua untuk SO yang sudah lunas
 // FEEDBACK_STATUS     → tim Luma mengubah status laporan, hanya untuk pelapornya
 export type NotificationType =
@@ -57,6 +59,14 @@ export type NotificationType =
   | 'PURCHASE_ORDER_CHANGE'
   | 'PURCHASE_PAYMENT_RECEIVED'
   | 'PURCHASE_PAYMENT_DENIED'
+  | 'TRADE_PROMO_WAITING'
+  | 'TRADE_PROMO_APPROVED'
+  | 'TRADE_PROMO_CHANGE'
+  | 'TRADE_PROMO_STOPPED'
+  | 'TRADE_PROMO_CLAIM_DUE'
+  | 'DEBIT_NOTE_APPROVED'
+  | 'DEBIT_NOTE_CHANGE'
+  | 'DEBIT_NOTE_PAYMENT'
   | 'SALES_ORDER_DOUBLE_PAID';
 
 /** RETURN_*: tab menu Return yang memuatnya. Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */

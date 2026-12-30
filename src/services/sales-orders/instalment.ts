@@ -38,11 +38,11 @@ export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderI
       customer_phone: order.contact_phone,
       sales_order_id: order.id,
     },
-    items: items.map(({ product_id, product_name, quantity, price }) => ({
+    items: items.map(({ product_id, product_name, quantity, price, normal_price }) => ({
       product_id,
       product_name,
       quantity,
-      normal_price: Number(price),
+      normal_price: Number(normal_price ?? price),
       price: Number(price),
       cost_price: costs.get(product_id) ?? 0,
       promo_id: null,
