@@ -3,7 +3,7 @@ import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveBranch, resolveOwnerId } from '../access/service';
-import { findStockedMaterials } from '../inventory/repository';
+import { findMaterialNames, findStockedMaterials } from '../inventory/repository';
 import { findProductsByIds } from '../products/repository';
 import type TradePromo from './model';
 import type { FreeGoods, PromoProduct } from './model';
@@ -48,4 +48,15 @@ export const assertFreeGoodsExist = async ({ name, company_id, owner_id, free_pr
       ? await findStockedMaterials(company_id, { names: [free_product.name.toLowerCase()], limit: 1 }, t)
       : await findProductsByIds([free_product.id], owner_id, t);
   if (found.length === 0) throw new ConflictError(`Barang gratis di ${name} sudah dihapus dari ${free_product.id === null ? 'Inventory' : 'Produk'}`);
+};
+
+const isMaterial = ({ free_product }: TradePromo): boolean => free_product?.id === null && free_product.source === 'material';
+
+/** Untuk banyak promo sekaligus: promo yang bahan gratisnya sudah dihapus dari Inventory */
+export const findPromosWithoutMaterial = async (promos: TradePromo[], t: Transaction): Promise<Set<string>> => {
+  const rows = promos.filter(isMaterial).map(({ id, company_id, free_product }) => ({ id, company_id, name: free_product!.name.toLowerCase() }));
+  if (rows.length === 0) return new Set();
+  const found = await findMaterialNames([...new Set(rows.map(({ company_id }) => company_id))], [...new Set(rows.map(({ name }) => name))], t);
+  const keys = new Set(found.map(({ company_id, name }) => `${company_id}:${name}`));
+  return new Set(rows.filter(({ company_id, name }) => !keys.has(`${company_id}:${name}`)).map(({ id }) => id));
 };

@@ -273,6 +273,13 @@ export const findStockedMaterials = async (
     { replacements: { company_id, names: names ?? [], pattern: toPattern(search), limit }, type: QueryTypes.SELECT, transaction: t }
   );
 
+/** Bahan mana saja yang masih tercatat di beberapa cabang sekaligus, `name` dalam huruf kecil */
+export const findMaterialNames = (company_ids: string[], names: string[], t: Transaction): Promise<{ company_id: string; name: string }[]> =>
+  sequelize.query<{ company_id: string; name: string }>(
+    `SELECT DISTINCT company_id, lower(name) AS name FROM inventories WHERE company_id IN (:company_ids) AND lower(name) IN (:names) AND deleted_at IS NULL`,
+    { replacements: { company_ids, names }, type: QueryTypes.SELECT, transaction: t }
+  );
+
 /** Bahan yang dikirim apa adanya. `key` = penanda pemanggilnya, dibalas sebagai product_id supaya hitungannya sama dengan bahan produk */
 export type WholeMaterial = { key: string; company_id: string; name: string; unit: string };
 

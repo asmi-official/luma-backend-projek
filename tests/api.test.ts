@@ -2533,11 +2533,19 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // tanpa stok: tidak ada yang bergerak di Inventory, tetapi klaimnya sama
     const lepas = await promo({ ...bonus, name: 'Bonus Lepas', free_goods: { source: 'other', name: 'Botol tamu', unit: 'botol' } });
     await setujuPromo(lepas.id);
-    const soLepas = (await pesanPromo(lepas.id, 100, 1000000)).body.data;
+    // toko online memasangnya sendiri juga, satu promo per pesanan
+    const keranjang = async () => (await link(`/shops/${pusat}/promos`, { items: [{ product_id: rose, quantity: 100 }] })).body.data[0];
+    const { free, has_others } = await keranjang();
+    assert.deepEqual([free.quantity, has_others], [5, true]);
+    await owner('POST', `/trade-promos/${lepas.id}/stop`, { reason: 'Uji' });
+    assert.deepEqual([(await keranjang()).free, (await keranjang()).has_others], [{ name: 'Botol Kosong', quantity: 5, unit: 'pcs' }, false]);
+    const pengganti = await promo({ ...bonus, name: 'Bonus Lepas 2', free_goods: { source: 'other', name: 'Botol tamu', unit: 'botol' } });
+    await setujuPromo(pengganti.id);
+    const soLepas = (await pesanPromo(pengganti.id, 100, 1000000)).body.data;
     const baris = soLepas.items.find((row: any) => row.is_bonus);
     assert.deepEqual([baris.product_id, baris.material_name, baris.unit, baris.stock], [null, null, 'botol', null]);
     await selesaikan(soLepas);
-    await klaim(lepas.id);
+    await klaim(pengganti.id);
     assert.equal(await sisa(), 38);
     assert.equal((await owner('GET', `/products/${rose}`)).status, 200);
 

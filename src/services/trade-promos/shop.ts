@@ -9,6 +9,7 @@ import { sumLines, type OrderLine } from '../sales-orders/lines';
 import { createUsages } from '../trade-promo-usages/repository';
 import { describeBenefit } from './describe';
 import { applyBenefit, countBought, readBenefit, type Benefit } from './discount';
+import { findPromosWithoutMaterial } from './goods';
 import type TradePromo from './model';
 import { findUsablePromos, sumUsed } from './repository';
 import { isTooBig, restOf, toUsage } from './use';
@@ -18,6 +19,12 @@ export type ShopPromo = { promo: TradePromo; rest: number | null; free_price: nu
 
 const unitPrice = ({ bulk_price, pack_price, pack_size, sell_price }: Product): number =>
   Number(bulk_price) || (pack_price && pack_size ? toUnitPrice(Number(pack_price), pack_size) : Number(sell_price));
+
+/** Untuk memilih promo yang paling hemat. Yang bukan produk tidak punya harga jual, jadi dipakai nilai penggantinya */
+const readFreePrice = ({ value, free_product }: TradePromo, products: Map<string, Product>): number => {
+  if (!free_product) return 0;
+  return free_product.id === null ? Number(value) : unitPrice(products.get(free_product.id)!);
+};
 
 /**
  * Promo yang berlaku untuk semua customer dan limitnya masih ada. Promo untuk customer tertentu tidak ikut: nomor
@@ -29,13 +36,13 @@ export const findShopPromos = async (company_ids: string[], owner_id: string, t:
   const usedOf = await sumUsed(promos.map(({ id }) => id), t);
   const freeIds = [...new Set(promos.flatMap(({ free_product }) => free_product?.id ?? []))];
   const free = new Map((freeIds.length ? await findProductsByIds(freeIds, owner_id, t) : []).map((product) => [product.id, product]));
+  const gone = await findPromosWithoutMaterial(promos, t);
+  // barang gratis yang sudah dihapus dari Produk atau Inventory tidak bisa dijanjikan lagi
+  const isThere = ({ id, free_product }: TradePromo) => (free_product?.id ? free.has(free_product.id) : !gone.has(id));
   return promos
-    .map((promo) => {
-      const product = promo.free_product && free.get(promo.free_product.id);
-      return { promo, rest: restOf(promo, usedOf(promo.id)), free_price: product ? unitPrice(product) : 0 };
-    })
-    // barang gratis yang sudah dihapus dari Produk tidak bisa dijanjikan lagi
-    .filter(({ promo, rest }) => (rest === null || rest >= 1) && (!promo.free_product || free.has(promo.free_product.id)));
+    .filter(isThere)
+    .map((promo) => ({ promo, rest: restOf(promo, usedOf(promo.id)), free_price: readFreePrice(promo, free) }))
+    .filter(({ rest }) => rest === null || rest >= 1);
 };
 
 const describeLabel = ({ form, value, products, buy_quantity, free_quantity }: TradePromo): string => {
