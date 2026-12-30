@@ -39,6 +39,8 @@ export interface SalesOrderListQuery {
 export interface ConfirmSalesOrderInput extends PaymentTermsInput {
   deposit_refundable?: unknown;
   bonus_share_ids?: unknown;
+  /** Saldo credit note customer ini yang dipakai */
+  credit_note_ids?: unknown;
 }
 
 /** SO yang dibuat admin untuk customer yang memesan lewat chat atau telepon */
@@ -54,6 +56,8 @@ export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderProm
   items?: OrderItemInput[];
   /** Bonus dan potongan dari PO yang disimpan untuk customer ini */
   bonus_share_ids?: unknown;
-  /** Total yang dilihat admin di form, sebelum potongan dari bonus_share_ids */
+  /** Saldo credit note customer ini yang dipakai, sesudah promo dan potongan dari PO */
+  credit_note_ids?: unknown;
+  /** Total yang dilihat admin di form, sebelum potongan dari bonus_share_ids dan saldo */
   total?: number;
 }

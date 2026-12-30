@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
-import { paidShare } from '../../utils/discount';
+import { refundShare } from '../../utils/discount';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
@@ -25,7 +25,7 @@ const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string
   items.map(({ item, quantity }) => ({ return_order_id, sales_order_item_id: item.id, quantity, owner_id }));
 
 /** Potongan di SO ikut mengurangi nilai barang yang dikembalikan */
-const toLines = (items: ReturnedItem[], order: SalesOrder) => items.map(({ item, quantity }) => ({ quantity, price: Number(item.price) * paidShare(order) }));
+const toLines = (items: ReturnedItem[], order: SalesOrder) => items.map(({ item, quantity }) => ({ quantity, price: Number(item.price) * refundShare(order) }));
 
 /** Usulan dari penjual. Belum resmi: customer menerima PDF dan link-nya di WhatsApp untuk menyetujui atau minta diubah */
 export const createReturnOrderService = async (input: CreateReturnOrderInput = {}, file: Express.Multer.File | undefined, requester: JwtPayload) => {

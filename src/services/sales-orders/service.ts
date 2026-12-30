@@ -10,6 +10,8 @@ import type SalesOrderItem from '../sales-order-items/model';
 import { assertWithinCredit } from '../customer-credits/service';
 import { describeHolds } from '../customer-credits/hold';
 import { attachShares, pickWaitingShares, takeDiscount } from '../bonus-shares/order';
+import { describeOrderCredits } from '../credit-notes/billed';
+import { useBalances } from '../credit-notes/order';
 import { findOrderShares } from '../bonus-shares/repository';
 import { createAdminOrder, createShopOrders } from './create';
 import { buildInvoice, resendOrderInvoice, sendOrderInvoice } from './delivery';
@@ -81,7 +83,8 @@ const toSellerView = async (orders: SalesOrder[], t: Transaction) => {
   const holds = await describeHolds(orders, t);
   const usages = new Map((await findOrderUsages(orders.map(({ id }) => id), t)).map((usage) => [usage.sales_order_id, usage]));
   const shares = await findOrderShares(orders.map(({ id }) => id), t);
-  return (await withStock(orders, t)).map((row, i) => ({ ...row, bonus_shares: shares.filter(({ sales_order_id }) => sales_order_id === orders[i]!.id).map(toOrderBonus), promo: toOrderPromo(usages.get(orders[i]!.id)), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
+  const creditsOf = await describeOrderCredits(orders.map(({ id }) => id), t);
+  return (await withStock(orders, t)).map((row, i) => ({ ...row, ...creditsOf(orders[i]!.id), bonus_shares: shares.filter(({ sales_order_id }) => sales_order_id === orders[i]!.id).map(toOrderBonus), promo: toOrderPromo(usages.get(orders[i]!.id)), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
 };
 
 export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {
@@ -138,12 +141,17 @@ export const confirmSalesOrderService = async (id: string, input: ConfirmSalesOr
     const order = await lockFullOrder(id, requester, t);
     assertMovable(order.status, 'waiting');
     const { owner_id, company_id, contact_phone } = order;
-    const shares = await pickWaitingShares(input?.bonus_share_ids, { owner_id, company_id, customer_phone: contact_phone }, t);
-    const bill = takeDiscount(payableTotal(order), shares);
-    const terms = parseOrderTerms(input, bill.total);
-    await assertWithinCredit(order, terms, bill.total, t);
+    const buyer = { owner_id, company_id, customer_phone: contact_phone };
+    const shares = await pickWaitingShares(input?.bonus_share_ids, buyer, t);
+    const discounted = takeDiscount(payableTotal(order), shares);
+    // promo dan potongan dari PO dulu, lalu saldo credit note memotong sisanya
+    const balance = await useBalances(input?.credit_note_ids, buyer, discounted.total, t);
+    const terms = parseOrderTerms(balance.isFree ? { payment_term: 'full' } : input, balance.total);
+    await assertWithinCredit(order, terms, balance.total, t);
+    const bill = { total: balance.total, discount_amount: discounted.discount_amount, balance_amount: balance.balance_amount };
     await updateSalesOrder(id, { status: 'confirmed', confirmed_at: new Date(), confirmed_by: await signerName(requester, t), ...bill, ...terms, updated_by: requester.email }, t);
     await attachShares(id, shares, owner_id, t);
+    await balance.save(id, requester.email);
   });
   await sendOrderInvoice(id);
   return getSalesOrderService(id, requester);

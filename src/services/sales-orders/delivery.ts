@@ -8,6 +8,7 @@ import type FlexParam from '../flex-params/model';
 import { daysPast, depositOf, describeTerms, finalNote } from '../payment-terms/terms';
 import type SalesOrderItem from '../sales-order-items/model';
 import { findOrderPayment } from '../transactions/repository';
+import { findBilledCredits } from '../credit-notes/billed';
 import { renderSalesOrderInvoice } from './invoice';
 import type SalesOrder from './model';
 import { needsApproval, summarizeBill, termsKey, transferredAmount } from './bill';
@@ -64,7 +65,7 @@ export const buildInvoice = async (order: SalesOrder & { items: SalesOrderItem[]
   const seller = { company_name: branch?.company_name ?? 'toko kami', address: branch?.address, phone: branch?.phone };
   const payment = order.paid_at ? await findOrderPayment(order.id, ['paid']) : null;
   const method = (payment as unknown as { payment_method: FlexParam | null } | null)?.payment_method?.value_param;
-  const content = await renderSalesOrderInvoice(order, seller, payment && method ? { method, is_test: payment.is_test } : null, payUrl(order.id));
+  const content = await renderSalesOrderInvoice(order, seller, payment && method ? { method, is_test: payment.is_test } : null, payUrl(order.id), await findBilledCredits(order.id));
   return { name: `Invoice-${order.so_no.replace(/\//g, '-')}${order.paid_at ? '-LUNAS' : ''}.pdf`, content, seller };
 };
 

@@ -88,6 +88,7 @@ luma-backend-projek/
 │       ├── trade-promo-usages/         # SO yang memakai promo dan yang bisa diklaim
 │       ├── supplier-agreements/        # Kesepakatan harga dan biaya dengan supplier, disetujui lewat link
 │       ├── agreements/                 # Daftar gabungan promo, bonus, harga, dan biaya (tanpa tabel sendiri)
+│       ├── credit-notes/               # Potongan untuk customer (harga kemahalan, potongan menyusul, biaya): persetujuan, saldo, transfer
 │       ├── debit-notes/                # Tagihan ke supplier (promo, bonus, salah harga, biaya): persetujuan, penggantian, lunas. Aturan per tipe di sources/
 │       ├── debit-note-items/           # Barang di debit note salah harga, dan pembetulan harga beli stoknya
 │       ├── debit-note-payments/        # Penggantian yang dikirim supplier: transfer, potong tagihan, atau barang
@@ -935,6 +936,38 @@ Tanpa login, dibuka dari link di WhatsApp (`/klaim-supplier/:id` di frontend).
 | POST | `/:id/approve` | Setuju `{ name, version }`. Penggantiannya ditunggu 14 hari (`pay_by`) |
 | POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
 | POST | `/:id/payments` | Kirim penggantian (multipart): `name`, `method` (`transfer`, `offset`, `goods`), `sent_on`, `amount` atau `quantity` (kosong = seluruh sisanya), `purchase_order_id` untuk `offset`, dan bukti di field `proof` (maks 5MB, boleh kosong untuk `goods`). Hanya PO yang barangnya sudah selesai diterima yang bisa dipotong |
+
+### Credit Note — `/api/credit-notes`
+Potongan untuk customer yang invoice-nya sudah disetujui, dengan `type` `price` (harga di invoice kemahalan), `discount` (potongan menyusul), atau `cost` (biaya yang ditalangi customer). Hanya uang: stok tidak berubah. Butuh menu `Debit & Credit Note`; karyawan hanya melihat cabangnya, dan credit note buatannya menunggu izin Owner (`review`) sebelum terkirim.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar. `stage` = `waiting` (menunggu Owner atau customer), `balance`, `transfer`, `done`, `cancelled`; `type`, `company_id`, `search` |
+| POST | `/` | Bearer | Buat. Harga: `{ type: price, sales_order_id, items: [{ item_id, price }], description }`, price = harga benar per satuan di SO. Lainnya: `{ type, sales_order_id, amount, description }`. `excess_use` (`balance` atau `transfer`) wajib kalau potongannya lebih besar dari sisa tagihan |
+| GET | `/order-choices` | Bearer | SO yang bisa diberi credit note: sudah disetujui customer (Lunas, atau DP/Tempo yang syaratnya disetujui), tidak batal, beserta `remaining` dan `room` (nilai SO dikurangi credit note lain) |
+| GET | `/balances` | Bearer | Saldo customer `company_id` dan `customer_phone`, untuk Buat SO dan Terima Pesanan (menu `Sales Order` cukup) |
+| GET | `/:id` | Bearer | Detail beserta `uses` (SO yang memakai saldonya) dan `rest_balance` |
+| PUT | `/:id` | Bearer | Ganti isinya sebelum disetujui customer |
+| POST | `/:id/allow` | Owner | Izinkan credit note buatan karyawan, lalu terkirim ke customer |
+| POST | `/:id/transfer` | Bearer | Bukti transfer ke rekening yang diisi customer (multipart `proof`, maks 5MB); Luma tidak mengirim uang |
+| GET | `/:id/pdf` | Bearer | Credit note dalam PDF |
+| POST | `/:id/send` | Bearer | Kirim ulang ke WhatsApp customer |
+| POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum disetujui customer |
+
+- `review` → `proposed` → (`revising`) → disetujui: bagian yang muat memotong sisa tagihan SO (`sales_orders.credit_amount`, sama dengan return), lalu sisanya `balance` (saldo) atau `transfer` → `done`. Jumlah semua credit note satu SO tidak boleh melebihi nilai SO-nya
+- Saldo berlaku di cabang yang menerbitkannya, dikenali dari nomor WhatsApp. `credit_note_ids` di `POST /sales-orders` dan `POST /sales-orders/:id/confirm` memotongnya sesudah promo dan potongan dari PO (`balance_amount`). Saldo yang menutup semuanya membuat SO langsung lunas Rp 0; SO yang batal mengembalikan saldonya
+- `sales_orders.note_amount` membuat uang return memakai harga sesudah dipotong, jadi tidak kembali dua kali. Laporan penjualan berkurang sebesar bagian yang memotong tagihan atau ditransfer; bagian saldo baru mengurangi penjualan saat dipakai
+- `GET /api/supplier-agreements/price-overlap?company_id&supplier_id&names=a,b`: barang yang sudah punya harga sepakat dengan supplier itu, untuk peringatan saat membuat promo atau klaim
+
+### Credit Note untuk Customer — `/api/customer-credit-notes`
+Tanpa login, dibuka dari link di WhatsApp (`/credit-note/:id` di frontend). Yang masih menunggu izin Owner tidak bisa dibuka.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/:id` | Rincian, tagihan sebelum dan sesudah dipotong (`bill`), dan `needs_account` kalau ada uang yang ditransfer |
+| GET | `/:id/pdf` | Credit note dalam PDF |
+| POST | `/:id/approve` | Setuju `{ name, version, account }`; `account` wajib kalau `needs_account` |
+| POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
 
 ### Return ke Supplier — `/api/purchase-returns`
 Barang rusak dari PO yang sudah datang. Butuh menu `Return`, dan karyawan hanya melihat return cabangnya. Status, persetujuan (oleh supplier), `PUT /:id`, `/:id/approval`, `/:id/send`, dan `/:id/pdf` sama dengan return penjualan.

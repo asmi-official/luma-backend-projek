@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { getPriceOverlapService, type OverlapQuery } from './overlap';
 import { sendCreated, sendSuccess } from '../../utils/api-response';
 import { respond, sendPdf } from '../../utils/respond';
 import { approvePublicAgreementService, getPublicAgreementFileService, getPublicAgreementService, requestAgreementChangeService } from './public';
@@ -21,3 +22,5 @@ export const getPublicAgreement = reply((req) => getPublicAgreementService(idOf(
 export const approvePublicAgreement = reply((req) => approvePublicAgreementService(idOf(req), req.body), 'Kesepakatan disetujui');
 export const requestAgreementChange = reply((req) => requestAgreementChangeService(idOf(req), req.body), 'Permintaan perubahan terkirim');
 export const getPublicAgreementFile: Handler = (req, res) => respond(res, () => getPublicAgreementFileService(idOf(req)), sendPdf(res));
+
+export const getPriceOverlap = (req: Request, res: Response): Promise<void> => respond(res, () => getPriceOverlapService(req.user!, req.query as OverlapQuery), (result) => sendSuccess(res, result, 'Berhasil mengecek harga sepakat'));

@@ -70,6 +70,9 @@ export type NotificationType =
   | 'DEBIT_NOTE_APPROVED'
   | 'DEBIT_NOTE_CHANGE'
   | 'DEBIT_NOTE_PAYMENT'
+  | 'CREDIT_NOTE_REVIEW'
+  | 'CREDIT_NOTE_APPROVED'
+  | 'CREDIT_NOTE_CHANGE'
   | 'SALES_ORDER_DOUBLE_PAID';
 
 /** RETURN_*: tab menu Return yang memuatnya. Salinan: persen lalu laporannya. FEEDBACK_STATUS: laporannya, karena reference_id-nya baris riwayat status */

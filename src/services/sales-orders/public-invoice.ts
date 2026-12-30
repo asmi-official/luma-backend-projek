@@ -1,3 +1,4 @@
+import { findBilledCredits } from '../credit-notes/billed';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid, NotFoundError, TooManyRequestsError } from '../../utils/app-error';
@@ -88,8 +89,11 @@ export const getSalesInvoiceService = async (id: string) => {
     items: order.items.map(({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, normal_price, is_bonus, lead_time_days }) => ({ id: item_id, product_name, unit, pack_unit, pack_size, quantity, price, normal_price, is_bonus, lead_time_days })),
     total: order.total,
     discount_amount: order.discount_amount,
+    balance_amount: order.balance_amount,
     ...summarizeBill(order),
     credit_amount: order.credit_amount,
+    // nomor dan alasannya saja; siapa yang membuat dan saldonya tidak ikut
+    credit_notes: (await findBilledCredits(order.id)).filter(({ bill_amount }) => bill_amount > 0),
     terms: {
       payment_term: order.payment_term,
       deposit_amount: order.deposit_amount,

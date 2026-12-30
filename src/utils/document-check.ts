@@ -44,3 +44,9 @@ export const supplierClaimUrl = (id: string): string | null => {
   const base = frontendUrl();
   return base && `${base}/klaim-supplier/${id}`;
 };
+
+/** Halaman customer untuk menyetujui credit note dan mengisi rekeningnya */
+export const customerCreditUrl = (id: string): string | null => {
+  const base = frontendUrl();
+  return base && `${base}/credit-note/${id}`;
+};
