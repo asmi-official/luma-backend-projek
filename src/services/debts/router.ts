@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
-import { getCustomer, getCustomerCredit, getCustomers, getPayables, getReceivables, saveCustomerCredit } from './controller';
+import { getCustomer, getCustomerCredit, getCustomers, getPayable, getPayables, getReceivables, saveCustomerCredit } from './controller';
 
 const router = Router();
 
@@ -14,6 +14,7 @@ router.get('/customers', requireMenu({ read: ['Hutang Piutang', 'Debit & Credit 
 router.use(requireMenu({ write: ['Hutang Piutang'] }));
 router.get('/receivables', getReceivables);
 router.get('/payables', getPayables);
+router.get('/payables/:id', getPayable);
 router.get('/customers/:phone', getCustomer);
 router.put('/customers/:phone/credit', saveCustomerCredit);
 

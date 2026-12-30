@@ -722,7 +722,8 @@ Tagihan yang belum lunas. Butuh menu `Hutang Piutang`, dan karyawan hanya meliha
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/receivables` | Bearer | Piutang: SO DP dan Tempo yang sudah berjalan. Balasannya `{ summary: { total, overdue }, rows, pagination }`; `rows[].days_past` positif = telat, kosong = barangnya belum diterima semua. `company_id`, `search` |
-| GET | `/payables` | Bearer | Hutang: semua PO yang belum lunas dan tidak batal, bentuknya sama |
+| GET | `/payables` | Bearer | Hutang: semua PO yang belum lunas dan tidak batal, bentuknya sama ditambah `debit_note` (`state` = `checking` atau `unanswered`, `count`, `amount`) kalau ada debit note yang masih bisa memotongnya |
+| GET | `/payables/:id` | Bearer | Sebelum membayar: PO-nya (`order`), `deductions` (return dan debit note yang sudah memotong), dan `debit_notes` yang masih terbuka |
 | GET | `/customers` | Bearer | Customer dengan batas hutang dan yang terpakai. `search` (nama atau nomor) |
 | GET | `/customers/:phone` | Bearer | Satu customer: batas, terpakai, tagihannya, dan riwayatnya (`history`) |
 | GET | `/customers/:phone/credit` | Bearer | Batas dan sisanya, untuk form Sales Order. Boleh dengan menu `Sales Order` |
@@ -829,7 +830,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/bukti-bayar/:id` di frontend). `:id
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/:id` | Jumlah, rekening tujuan, tanggal transfer, sisa tagihan, dan foto buktinya |
+| GET | `/:id` | Jumlah, rekening tujuan, tanggal transfer, sisa tagihan, return dan debit note yang memotongnya (`deductions`), dan foto buktinya |
 | GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
 | POST | `/:id/received` | Uang sudah diterima `{ name }`. Dokumennya menjadi resmi dan dikirim ke supplier, dan pembeli mendapat notifikasi |
 | POST | `/:id/not-received` | Uang belum diterima `{ name, note }`. Pembeli mendapat notifikasi; supplier masih bisa menekan sudah diterima sesudahnya |

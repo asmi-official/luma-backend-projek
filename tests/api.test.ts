@@ -2537,7 +2537,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   });
 
   it('kesepakatan biaya: diambil dari Pengeluaran, dibatasi per PO, dan memotong tagihan', async () => {
-    const { owner, pusat, rose, pcs, pakai, sepakat, setuju, pesanPo, datang, ganti, hariIni, promo, setujuPromo, kirimFile } = await setupKesepakatan('BiayaPengganti');
+    const { owner, pusat, rose, pcs, pakai, sepakat, setuju, pesanPo, datang, link, hariIni, promo, setujuPromo, kirimFile, cek: pindai } = await setupKesepakatan('BiayaPengganti');
     const ongkir = await sepakat({ kind: 'cost', name: 'Ongkir ke gudang', max_amount: 200000 });
     assert.match(ongkir.agreement_no, /^BYA\//);
     const po = await pesanPo([{ name: 'Botol', quantity: 200, price: 3000, unit_id: pcs, products: pakai }]);
@@ -2567,10 +2567,27 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kirimBukti({ expense_id: lagi.id }, bebas)).body.errors[0].field, 'description');
     assert.equal((await kirimBukti({ expense_id: lagi.id, description: 'Bongkar muat' }, bebas)).body.data.amount, 250000);
 
+    // Hutang Piutang ikut tahu: belum dijawab, menunggu dicek, lalu memotong
+    const hutang = async () => (await owner('GET', '/debts/payables')).body.data.rows.map((row: any) => [row.remaining, row.debit_note]);
+    const bayarHutang = async () => (await owner('GET', `/debts/payables/${po.id}`)).body.data;
+    assert.deepEqual(await hutang(), [[600000, { state: 'unanswered', count: 2, amount: 400000 }]]);
     await setuju(`/supplier-debit-notes/${nota.id}`);
-    const lunas = await ganti(nota.id, { method: 'offset', purchase_order_id: po.id });
+    assert.equal((await link(`/supplier-debit-notes/${nota.id}/payments`, { name: 'Ratna', sent_on: hariIni, method: 'offset', purchase_order_id: po.id }, { field: 'proof' })).status, 200);
+    assert.deepEqual(await hutang(), [[600000, { state: 'checking', count: 1, amount: 150000 }]]);
+    const [cek, lain] = (await bayarHutang()).debit_notes;
+    assert.deepEqual([cek.name, cek.amount, Boolean(cek.payment_id && cek.proof_url), lain.name, lain.state], ['Ongkir ke gudang', 150000, true, 'Bongkar muat', 'unanswered']);
+    const lunas = (await owner('POST', `/debit-notes/${nota.id}/payments/${cek.payment_id}/accept`, {})).body.data;
     assert.equal(lunas.status, 'paid', JSON.stringify(lunas));
-    assert.equal((await owner('GET', `/purchase-orders/${po.id}`)).body.data.remaining, 450000);
+    const sisa = await bayarHutang();
+    assert.deepEqual([sisa.order.remaining, sisa.deductions.map((row: any) => [row.kind, row.no, row.amount]), sisa.debit_notes.length], [450000, [['debit_note', nota.note_no, 150000]], 1]);
+    // bukti bayarnya menyebut debit note yang memotong, di link supplier dan saat QR-nya dipindai
+    const dibayar = (await kirimFile(`/purchase-orders/${po.id}/payment`, ['proof'], { paid_date: hariIni })).body.data.payments[0];
+    assert.equal(dibayar.amount, 450000);
+    const bukti = (await link(`/supplier-payments/${dibayar.id}`)).body.data;
+    assert.deepEqual([bukti.bill_total, bukti.deductions], [450000, [{ kind: 'debit_note', no: nota.note_no, name: 'Ongkir ke gudang', amount: 150000 }]]);
+    assert.equal((await fetch(`${URL}/api/supplier-payments/${dibayar.id}/pdf`)).status, 200);
+    const dipindai = (await pindai('bb', 'purchase_payments', dibayar.id)).facts.map((row: any) => row.label);
+    assert.deepEqual(dipindai.slice(-3), ['Nilai PO', 'Dipotong debit note', 'Yang harus dibayar']);
 
     // promo dan kesepakatan di satu daftar, bisa disaring menurut tipenya
     const bonus = await promo({ form: 'goods', value: 6000, buy_quantity: 10, free_quantity: 1, free_product_id: rose, budget: 100 });

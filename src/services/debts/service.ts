@@ -7,8 +7,12 @@ import { wibDate } from '../../utils/time';
 import { assertBranchAccess, getAllowedBranchIds, resolveOwnerId } from '../access/service';
 import { getCustomerCreditService, setCustomerCreditService } from '../customer-credits/service';
 import { daysPast } from '../payment-terms/terms';
+import { findDeductions } from '../purchase-orders/deductions';
+import { readOwnPurchaseOrder } from '../purchase-orders/lock';
+import { toView } from '../purchase-orders/view';
 import { parsePhone } from '../transactions/validation';
 import { findCustomerHistory, findCustomers, findPayables, findReceivables, type DebtRow, type DebtScope } from './repository';
+import { findOpenNotes, summarizeNotes } from './open-notes';
 
 export type DebtQuery = { company_id?: string; search?: string };
 
@@ -27,7 +31,21 @@ const listDebts = (find: typeof findReceivables) => (requester: JwtPayload, quer
   });
 
 export const getReceivablesService = listDebts(findReceivables);
-export const getPayablesService = listDebts(findPayables);
+
+/** Seperti piutang, ditambah debit note yang masih bisa memotongnya, supaya tidak dibayar kelebihan */
+export const getPayablesService = (requester: JwtPayload, query: DebtQuery, page: number, limit: number) =>
+  sequelize.transaction(async (t) => {
+    const { rows, ...rest } = await findPayables(await scopeOf(requester, query, t), { page, limit, today: wibDate(new Date()) }, t);
+    const notes = await findOpenNotes(rows.map(({ id }) => id), t);
+    return { ...rest, rows: rows.map((row) => ({ ...withDays(row), debit_note: summarizeNotes(notes.filter(({ order_id }) => order_id === row.id)) })) };
+  });
+
+/** Dibaca sebelum membayar: PO-nya, yang sudah memotong hutangnya, dan debit note yang masih terbuka */
+export const getPayableService = (id: string, requester: JwtPayload) =>
+  sequelize.transaction(async (t) => {
+    const order = toView(await readOwnPurchaseOrder(id, requester, t));
+    return { order, deductions: await findDeductions(order.id, null, t), debit_notes: (await findOpenNotes([order.id], t)).map(({ order_id: _order, ...note }) => note) };
+  });
 
 export const getCustomersService = (requester: JwtPayload, { search }: DebtQuery, page: number, limit: number) =>
   sequelize.transaction(async (t) => findCustomers(await resolveOwnerId(requester, t), { search: search?.trim() || undefined }, { page, limit }, t));
