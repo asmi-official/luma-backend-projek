@@ -2458,6 +2458,13 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(belumDicek.length, 1);
     await jalankan(46);
     assert.equal((await owner('GET', '/notifications?limit=100')).body.data.filter((row: any) => row.type === 'TRADE_PROMO_CLAIM_DUE').length, 1);
+    // laporan mingguan ke supplier, hanya di hari Senin
+    const dilaporkan = async () => (await query('SELECT last_reported_on::text AS hari FROM trade_promos WHERE id = :id', { id: surat.id }) as any)[0][0].hari;
+    const hariKe = (nama: number) => [1, 2, 3, 4, 5, 6, 7].find((hari) => new Date(`${wibDate(majukan(hari))}T00:00:00Z`).getUTCDay() === nama)!;
+    await jalankan(hariKe(2));
+    assert.equal(await dilaporkan(), null);
+    await jalankan(hariKe(1));
+    assert.equal(await dilaporkan(), wibDate(majukan(hariKe(1))));
 
     const lunas = (await owner('POST', `/debit-notes/${nota.id}/payments/${transfer.id}/accept`, { amount: 12000 })).body.data;
     assert.deepEqual([lunas.status, lunas.paid_amount], ['paid', 30000]);

@@ -70,7 +70,9 @@ export const claimWeeklyReports = async (today: string, weekAgo: Date): Promise<
         [Op.and]: [
           literal(sendable),
           { [Op.or]: [{ last_reported_on: null }, { last_reported_on: { [Op.lt]: today } }] },
-          literal(`EXISTS (SELECT 1 FROM trade_promo_usages u WHERE u.trade_promo_id = "TradePromo"."id" AND u.created_at >= ${sequelize.escape(weekAgo.toISOString())})`),
+          // menurut waktu diterimanya: pesanan toko online bisa dipesan minggu lalu dan baru diterima minggu ini
+          literal(`EXISTS (SELECT 1 FROM trade_promo_usages u JOIN sales_orders o ON o.id = u.sales_order_id AND o.status NOT IN ('waiting', 'rejected', 'cancelled')
+            WHERE u.trade_promo_id = "trade_promos"."id" AND o.confirmed_at >= ${sequelize.escape(weekAgo.toISOString())})`),
         ],
       },
       returning: true,
