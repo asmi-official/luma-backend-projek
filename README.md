@@ -396,7 +396,7 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 - Penjualan hanya menghitung transaksi Lunas menurut waktu lunasnya, termasuk pajak. Pengeluaran hanya yang Selesai, menurut tanggalnya. Hari dan bulan memakai WIB
 - `low_stock` = produk aktif dengan stok 10 atau kurang (tanpa yang `made_to_order`): `count` semuanya, `items` lima yang paling sedikit
 - `business_type_id` = jenis usaha cabang, menunjuk flex_params `BUSINESS_TYPE`: `Layanan & Penjualan` (bawaan), `Supply Chain`, atau `Keduanya`. Boleh dikirim saat membuat atau mengubah pusat dan cabang, dan bisa dipakai di `filter`. Cabang `Supply Chain` tidak menerima penjualan Kasir dan menu QR-nya kosong; data produknya tidak berubah, jadi kembali seperti semula saat jenisnya diganti
-- Jenis usaha tidak bisa diganti ke yang tanpa menu Supply Chain selama masih ada SO, PO, atau Return yang berjalan (409)
+- Purchase Order, return pembelian, dan hutang ke supplier bisa dipakai semua jenis usaha. Sales Order dan Produksi hanya untuk `Supply Chain` dan `Keduanya`, jadi jenisnya tidak bisa diganti ke `Layanan & Penjualan` selama masih ada SO, piutang, return penjualan, atau produksi yang berjalan (400)
 
 ### Dashboard — `/api/dashboard`
 | Method | URL | Auth | Keterangan |

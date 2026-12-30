@@ -1817,6 +1817,11 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const [baris] = po.items;
     assert.deepEqual([po.total, baris.quantity, baris.unit, baris.price, baris.pack_unit, baris.pack_size], [1200000, 480, 'pcs', 2500, 'karton', 48]);
 
+    // belanja ke supplier ada di semua jenis usaha, jadi PO yang berjalan tidak menahan penggantiannya
+    const jenis = new Map<string, string>((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    assert.equal((await owner('PUT', `/cabangs/${pusat}`, { business_type_id: jenis.get('Layanan & Penjualan') })).status, 200);
+    assert.equal((await owner('GET', '/debts/payables')).body.data.summary.total, 1200000);
+
     // PO berikutnya sudah tahu isi kartonnya
     const [dikenal] = (await owner('GET', `/purchase-orders/materials?company_id=${pusat}&search=botol`)).body.data;
     assert.deepEqual([dikenal.last_price, dikenal.pack_unit, dikenal.pack_size], [2500, 'karton', 48]);
@@ -1971,6 +1976,9 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual((await dashboard()).unpaid_goods, { amount: 55000, orders: 1 });
     const [baris] = (await piutang()).rows;
     assert.deepEqual([baris.doc_no, baris.remaining, baris.days_past], [so.so_no, 55000, -7]);
+    // menu Piutang hilang di cabang eceran, jadi tagihannya harus selesai dulu
+    const eceran = (await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.find((row: any) => row.value_param === 'Layanan & Penjualan').id;
+    assert.match((await owner('PUT', `/cabangs/${pusat}`, { business_type_id: eceran })).body.errors[0].message, /SO\/.* masih berjalan/);
 
     // pelunasan lebih 5.000: satu penjualan penuh, DP-nya tidak terhitung dua kali
     const lunas = (await transfer(so.id, 60000)).body.data;
@@ -2709,6 +2717,10 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([satu.status, satu.quantity, satu.product_stock, satu.materials], ['running', 100, 0, [{ name: 'Etanol', unit: 'liter', quantity: 1, cost: null }, { name: 'botol', unit: 'pcs', quantity: 100, cost: null }]]);
     assert.deepEqual([await sisa(botolLama), await sisa(botolBaru), await sisa(etanol), await stok(parfum)], [0, 20, 0.5, 0]);
     assert.match((await owner('DELETE', `/inventories/batches/${botolLama}`)).body.message, /sedang dipakai PRD/);
+    const jenis = new Map<string, string>((await owner('GET', '/flex-params/type/BUSINESS_TYPE')).body.data.map((row: any) => [row.value_param, row.id]));
+    const ganti = (nama: string) => owner('PUT', `/cabangs/${pusat}`, { business_type_id: jenis.get(nama) });
+    assert.equal((await ganti('Keduanya')).status, 200);
+    assert.match((await ganti('Layanan & Penjualan')).body.errors[0].message, /PRD\/.* masih berjalan/);
 
     const selesaikan = (body: object) => owner('POST', `/productions/${satu.id}/finish`, body);
     assert.equal((await selesaikan({ result_quantity: 101 })).body.errors[0].field, 'result_quantity');

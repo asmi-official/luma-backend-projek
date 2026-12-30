@@ -13,8 +13,8 @@ const BOTH = 'Keduanya';
 export const sellsDirectly = async ({ business_type_id }: { business_type_id: string }, t: Transaction): Promise<boolean> =>
   (await findFlexParamById(business_type_id, t))?.value_param !== SUPPLY_ONLY;
 
-/** Cabang yang punya menu Supply Chain: Sales Order, Purchase Order, dan Return */
-export const hasSupplyMenu = async ({ business_type_id }: { business_type_id: string }, t: Transaction): Promise<boolean> => {
+/** Cabang yang memasok usaha lain: punya Sales Order dan turunannya, serta Produksi. Belanja ke supplier (PO) ada di semua cabang */
+export const suppliesBusinesses = async ({ business_type_id }: { business_type_id: string }, t: Transaction): Promise<boolean> => {
   const name = (await findFlexParamById(business_type_id, t))?.value_param;
   return name === SUPPLY_ONLY || name === BOTH;
 };
