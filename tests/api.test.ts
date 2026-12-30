@@ -1138,7 +1138,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const jenisFile = async (route: string, headers = {}) => (await fetch(`${URL}/api${route}`, { headers })).headers.get('content-type');
     const cekSo = `/document-checks/so/${await kodeCek('sales_orders', so.id)}`;
     const invoice = await cek(cekSo);
-    assert.deepEqual([invoice.state, invoice.no, invoice.total.amount, invoice.items], ['official', so.so_no, 2500000, [{ name: 'Parfum', quantity: 100, unit: 'porsi', price: 25000 }]]);
+    assert.deepEqual([invoice.state, invoice.no, invoice.total.amount, invoice.items], ['official', so.so_no, 2500000, [{ name: 'Parfum', quantity: 100, unit: 'porsi', pack_unit: null, pack_size: null, price: 25000 }]]);
     for (const rahasia of [so.id, '81234567890', 'owner_id', 'cost_price']) assert.ok(!JSON.stringify(invoice).includes(rahasia), rahasia);
     for (const salah of [`so/${so.id}`, 'so/abc', `xx/${so.id}`, `toString/${so.id}`]) assert.equal((await fetch(`${URL}/api/document-checks/${salah}`)).status, 404, salah);
     assert.equal(await jenisFile(`/sales-invoices/${so.id}/pdf`), 'application/pdf');
@@ -1198,7 +1198,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await unggahFoto(pertama, FOTO)).data.status, 'paid');
     assert.match(waTerakhir().caption, /tercatat diterima/);
     assert.match(waTerakhir().file.name, /-DITERIMA\.pdf$/);
-    assert.deepEqual([(await cek(cekDo)).status, (await cek(cekDo)).items], ['tercatat diterima', [{ name: 'Parfum', quantity: 60, unit: 'porsi' }]]);
+    assert.deepEqual([(await cek(cekDo)).status, (await cek(cekDo)).items], ['tercatat diterima', [{ name: 'Parfum', quantity: 60, unit: 'porsi', pack_unit: null, pack_size: null }]]);
     const dikirimUlang = await owner('POST', `${deliveries}/${pertama}/note/send`);
     assert.ok(dikirimUlang.body.data.deliveries.find((row: any) => row.id === pertama).note_sent_at);
     assert.equal(await jenisFile(`/delivery-notes/${pertama}/pdf`), 'application/pdf');
@@ -1665,7 +1665,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     // surat jalan resminya memakai jumlah yang benar-benar diterima
     const suratJalan = await cek('do', 'delivery_orders', delivery_id);
     assert.equal(suratJalan.items[0].quantity, 55);
-    assert.deepEqual(suratJalan.facts.slice(-2).map((row: any) => row.value), ['Rose: dikirim 60, diterima 55 porsi', 'Pecah di jalan']);
+    assert.deepEqual(suratJalan.facts.slice(-2).map((row: any) => row.value), ['Rose: dikirim 60 porsi, diterima 55 porsi', 'Pecah di jalan']);
     assert.equal((await owner('GET', '/return-orders/deliveries')).body.data[0].items[0].rest, 55);
     // kekurangannya juga bisa dikembalikan uangnya, bukan hanya dikirim lagi
     assert.equal((await owner('GET', `/return-orders/orders?order_id=${so.id}`)).body.data[0].items[0].rest, 45);
@@ -1702,6 +1702,141 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual((await statusRetur()).replacements.map((row: any) => row.items[0].quantity), [3, 10]);
     assert.equal((await kirimFile(`/sales-orders/${so.id}/deliveries/${kedua}/receipt`, ['photo'])).status, 200);
     assert.equal((await statusRetur()).status, 'done');
+  });
+
+  it('satuan besar: SO per karton dan satuan lepas dari produk yang sama, sampai DO dan return-nya', async () => {
+    const { token, owner, pusat, cabang, kirimFile, partai, transfer, stok, cek } = await setupPartai('SatuanBesar');
+    const rose = await partai('Rose', 245);
+    const ubah = (isian: object) => owner('PUT', `/products/${rose}`, isian);
+    const karton = { bulk_price: 25000, pack_unit: 'karton', pack_size: 24, pack_price: 576000, min_order: 24 };
+    for (const [salah, field] of [
+      [{ pack_unit: 'karton' }, 'pack_size'], [{ pack_size: 24 }, 'pack_unit'], [{ pack_price: 1000 }, 'pack_price'],
+      [{ pack_unit: 'karton', pack_size: 1 }, 'pack_size'], [{ pack_unit: 'Porsi', pack_size: 24 }, 'pack_unit'],
+    ] as [object, string][]) {
+      assert.equal((await ubah(salah)).body.errors[0].field, field, JSON.stringify(salah));
+    }
+    assert.equal((await ubah(karton)).status, 200);
+    // yang tidak dikirim tidak berubah
+    const produk = (await ubah({ name: 'Rose' })).body.data;
+    assert.deepEqual([produk.pack_unit, produk.pack_size, produk.pack_price, produk.stock], ['karton', 24, '576000.00', 245]);
+    const etalase = async () => ((await (await fetch(`${URL}/api/shops/${pusat}`)).json()) as any).data.products[0];
+    assert.deepEqual([(await etalase()).price, (await etalase()).pack], [25000, { unit: 'karton', size: 24, price: 576000 }]);
+
+    const pesan = (item: object, total: number) =>
+      owner('POST', '/sales-orders', { company_id: pusat, customer_name: 'Toko Harum', customer_phone: '081234567890', items: [{ product_id: rose, ...item }], total });
+    assert.equal((await pesan({ packs: 10 }, 5760000)).body.errors[0].field, 'items[0].pack_size');
+    assert.equal((await pesan({ packs: 0, quantity: 0 }, 0)).status, 400);
+    assert.match((await pesan({ packs: 10, pack_size: 12 }, 5760000)).body.message, /Isi karton Rose baru saja berubah menjadi 24 porsi/);
+    assert.match((await pesan({ quantity: 23 }, 575000)).body.message, /Rose minimal 24 porsi/);
+    const dibuat = await pesan({ packs: 10, pack_size: 24, quantity: 6 }, 5910000);
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const so = dibuat.body.data;
+    const baris = (items: any[]) => items.map((row) => [row.pack_unit, row.pack_size, row.quantity, row.price]);
+    const isi = [['karton', 24, 240, '24000.00'], [null, null, 6, '25000.00']];
+    assert.deepEqual([so.total, baris(so.items)], ['5910000.00', isi]);
+
+    // isi dan harga yang diganti kemudian tidak mengubah pesanan yang sudah terbit
+    assert.equal((await ubah({ pack_size: 12, pack_price: 300000 })).status, 200);
+    assert.equal((await transfer(so.id)).status, 200);
+    const lunas = (await owner('GET', `/sales-orders/${so.id}`)).body.data;
+    assert.deepEqual([baris(lunas.items), lunas.items.map((row: any) => row.outstanding)], [isi, [246, 246]]);
+    const [penjualan] = (await query('SELECT SUM(ti.quantity * ti.price) AS total, COUNT(*) AS baris FROM transaction_items ti JOIN transactions t ON t.id = ti.transaction_id WHERE t.sales_order_id = :id', { id: so.id })) as any[];
+    assert.deepEqual([Number(penjualan[0].total), Number(penjualan[0].baris)], [5910000, 2]);
+
+    // kedua barisnya memotong satu stok, jadi kurangnya dihitung bersama
+    const [satuKarton, lepas] = so.items.map((row: any) => row.id);
+    const kirim = (items: object[]) => owner('POST', `/sales-orders/${so.id}/deliveries`, { items, recipient_name: 'Rina', address: 'Jl. Mawar 1' });
+    assert.match((await kirim([{ item_id: satuKarton, quantity: 240 }, { item_id: lepas, quantity: 6 }])).body.message, /Rose tinggal 245 porsi/);
+    assert.equal(await stok(rose), 245);
+    assert.match((await kirim([{ item_id: satuKarton, quantity: 241 }])).body.message, /Rose tinggal 10 karton yang belum dikirim/);
+    const kiriman = await kirim([{ item_id: satuKarton, quantity: 216 }, { item_id: lepas, quantity: 6 }]);
+    assert.equal(kiriman.status, 201, JSON.stringify(kiriman.body));
+    const { delivery_id } = kiriman.body.data;
+    assert.equal(await stok(rose), 23);
+    const tercatat = kiriman.body.data.order.deliveries[0].items;
+    assert.deepEqual([satuKarton, lepas].map((id) => tercatat.find((row: any) => row.sales_order_item_id === id).stock_before), [245, 29]);
+
+    // 3 pecah di dalam karton; 2 lepas dan 1 dari karton kembali masih bagus
+    const diterima = [{ item_id: satuKarton, received: 212, returned: 1 }, { item_id: lepas, received: 4, returned: 2 }];
+    assert.equal((await kirimFile(`/sales-orders/${so.id}/deliveries/${delivery_id}/receipt`, ['photo'], { items: JSON.stringify(diterima), reason: 'Pecah' })).status, 200);
+    assert.equal(await stok(rose), 26);
+    const surat = await cek('do', 'delivery_orders', delivery_id);
+    assert.match(surat.facts.find((row: any) => row.label === 'Diterima kurang').value, /Rose: dikirim 9 karton, diterima 8 karton \+ 20 porsi/);
+    for (const route of [`/sales-orders/${so.id}/invoice`, `/sales-orders/${so.id}/deliveries/${delivery_id}/note`]) {
+      assert.equal((await fetch(`${URL}/api${route}`, { headers: { Authorization: `Bearer ${token}` } })).headers.get('content-type'), 'application/pdf');
+    }
+
+    // satuan dari dalam karton dikembalikan seharga karton dibagi isinya
+    const retur = (await kirimFile('/return-orders', ['photo'], {
+      delivery_order_id: delivery_id, items: JSON.stringify([{ item_id: satuKarton, quantity: 26 }]), reason: 'Macet', resolution: 'refund',
+    })).body.data;
+    assert.deepEqual([retur.refund_amount, retur.history[0].text], ['624000.00', 'Rose 1 karton + 2 porsi']);
+
+    // satuan besarnya ikut tersalin ke cabang lain bersama harganya
+    const b = await cabang('B');
+    await owner('POST', '/flex-params', { type_param: 'CATEGORY_OWNER', value_param: 'Makanan', company_id: b });
+    await salinDitunggu(owner, '/products/copy', { from_company_id: pusat, company_ids: [b] });
+    const salinan = (await owner('GET', '/products?limit=100')).body.data.find((row: any) => row.company_id === b);
+    assert.deepEqual([salinan.pack_unit, salinan.pack_size, salinan.pack_price], ['karton', 12, '300000.00']);
+  });
+
+  it('satuan besar saja: satuan lepas ditolak, dan harga yang tidak habis dibagi tetap pas totalnya', async () => {
+    const { owner, pusat, partai } = await setupPartai('KartonSaja');
+    const rose = await partai('Rose', 1000);
+    const isian = { bulk_price: '', pack_unit: 'karton', pack_size: 24, pack_price: 100000, min_order: 30 };
+    assert.equal((await owner('PUT', `/products/${rose}`, isian)).status, 200);
+    const pesan = (item: object, total: number) =>
+      owner('POST', '/sales-orders', { company_id: pusat, customer_name: 'Toko Harum', customer_phone: '081234567890', items: [{ product_id: rose, ...item }], total });
+    assert.match((await pesan({ quantity: 48 }, 0)).body.message, /Rose hanya dijual per karton/);
+    assert.match((await pesan({ packs: 1, pack_size: 24 }, 100000)).body.message, /Rose minimal 2 karton/);
+    const so = (await pesan({ packs: 7, pack_size: 24 }, 700000)).body.data;
+    assert.deepEqual([so.total, so.items.length, Math.round(so.items[0].price * so.items[0].quantity)], ['700000.00', 1, 700000]);
+
+    // menghapus satuan besarnya ikut menghapus harganya
+    const dihapus = (await owner('PUT', `/products/${rose}`, { bulk_price: 5000, pack_unit: '', pack_size: '' })).body.data;
+    assert.deepEqual([dihapus.pack_unit, dihapus.pack_size, dihapus.pack_price], [null, null, null]);
+    assert.match((await pesan({ packs: 2, pack_size: 24 }, 200000)).body.message, /sekarang hanya dijual per porsi/);
+  });
+
+  it('PO per karton: stok, harga modal, dan return tetap per satuan kecil', async () => {
+    const { owner, pusat, kirimFile, produk } = await setupPartai('BeliKarton');
+    const parfum = await produk('Parfum Rose', 45000, 5);
+    const satuan = (await owner('GET', '/flex-params/type/UNIT?limit=100')).body.data;
+    const pcs = satuan.find((row: any) => row.value_param === 'pcs').id;
+    assert.equal((await owner('PUT', `/cabangs/${pusat}`, { address: 'Jl. Pusat 1' })).status, 200);
+    const supplier_id = (await owner('POST', '/suppliers', {
+      company_id: pusat, name: 'CV Kaca', contact_name: 'Rina', phone: '081234567890', address: 'Jl. Melati 1',
+      bank_name: 'BCA', bank_account_no: '1234567890', bank_account_name: 'CV Kaca',
+    })).body.data.id;
+    const botol = { name: 'Botol 30ml', quantity: 10, price: 120000, pack_unit: 'karton', pack_size: 48, unit_id: pcs, products: [{ product_id: parfum, quantity: 1, unit_id: pcs }] };
+    const buat = (item: object) => owner('POST', '/purchase-orders', { company_id: pusat, supplier_id, needed_date: wibDate(new Date()), items: [{ ...botol, ...item }] });
+    for (const [salah, field] of [[{ quantity: 1.5 }, 'quantity'], [{ pack_size: 1 }, 'pack_size'], [{ pack_size: undefined }, 'pack_size'], [{ pack_unit: 'PCS' }, 'pack_unit']] as [object, string][]) {
+      assert.equal((await buat(salah)).body.errors[0].field, `items[0].${field}`);
+    }
+    const po = (await buat({})).body.data;
+    const [baris] = po.items;
+    assert.deepEqual([po.total, baris.quantity, baris.unit, baris.price, baris.pack_unit, baris.pack_size], [1200000, 480, 'pcs', 2500, 'karton', 48]);
+
+    // PO berikutnya sudah tahu isi kartonnya
+    const [dikenal] = (await owner('GET', `/purchase-orders/materials?company_id=${pusat}&search=botol`)).body.data;
+    assert.deepEqual([dikenal.last_price, dikenal.pack_unit, dikenal.pack_size], [2500, 'karton', 48]);
+
+    const datang = await kirimFile(`/purchase-orders/${po.id}/receipts`, ['photo', 'reject_photo'], {
+      items: JSON.stringify([{ item_id: baris.id, quantity: 480, rejected: 5, reject_reason: 'Pecah' }]), received_by: 'Andi',
+    });
+    assert.equal(datang.status, 201, JSON.stringify(datang.body));
+    const [stokMasuk] = (await owner('GET', '/inventories/batches?search=botol')).body.data;
+    assert.deepEqual([stokMasuk.remaining_stock, stokMasuk.pack_unit, stokMasuk.pack_size, stokMasuk.unit_cost], [475, 'karton', 48, 2500]);
+
+    assert.equal((await kirimFile(`/purchase-orders/${po.id}/payment`, ['proof'], { paid_date: wibDate(new Date()) })).status, 200);
+    const [belanja] = (await owner('GET', '/purchases')).body.data;
+    assert.deepEqual([Number(belanja.items[0].quantity), belanja.items[0].unit, Number(belanja.items[0].unit_price), belanja.total_amount], [10, 'karton', 120000, '1200000.00']);
+    const retur = (await kirimFile('/purchase-returns', ['photo'], {
+      purchase_order_id: po.id, items: JSON.stringify([{ item_id: baris.id, quantity: 50 }]), reason: 'Retak', resolution: 'refund',
+    })).body.data;
+    assert.deepEqual([retur.refund_amount, retur.history[0].text], ['125000.00', 'Botol 30ml 1 karton + 2 pcs']);
+    // harga yang tidak habis dibagi isinya tetap pas totalnya
+    assert.equal((await buat({ quantity: 7, price: 100001 })).body.data.total, 700007);
   });
 
   it('transfer SO kurang ditagih sisanya, dan yang lebih dikembalikan dengan bukti', async () => {
@@ -2389,7 +2524,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
 
     // bahan yang pernah dipesan tinggal dipilih, dengan satuan yang sama
     const bahan = (await owner('GET', `/purchase-orders/materials?company_id=${pusat}&search=BOTOL`)).body.data;
-    assert.deepEqual(bahan, [{ name: 'Botol 30ml', unit_id: unit('pcs'), unit: 'pcs', last_price: 2500 }]);
+    assert.deepEqual(bahan, [{ name: 'Botol 30ml', unit_id: unit('pcs'), unit: 'pcs', last_price: 2500, pack_unit: null, pack_size: null }]);
     assert.equal(await salah({ items: [{ ...botol, unit_id: unit('kg') }] }), 'items[0].name');
     const lagi = (await buat({ items: [{ name: 'botol 30ml', quantity: 10, price: 3000 }] })).body.data;
     assert.equal(lagi.items[0].name, 'Botol 30ml');

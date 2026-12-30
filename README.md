@@ -523,6 +523,7 @@ Butuh menu `Kasir`; membaca dan mengecek pembayaran juga boleh dengan menu `Riwa
 - Produk, promo, dan kategori (`CATEGORY_OWNER`) milik satu cabang lewat `company_id`: diisi saat dibuat (default Pusat), tidak bisa diubah. Ambil data satu cabang dengan filter `company_id`. Nama hanya perlu unik di cabangnya, dan kategori, promo, serta stok masuk hanya bisa memakai data dari cabang yang sama
 - `POST /copy` menerima `from_company_id`, `company_ids` (cabang tujuan), `product_ids` (kosongkan untuk semua produk cabang asal), `update_existing`, dan `update_price`. Produk baru menyalin semuanya termasuk harga dan stok. Foto digandakan, promo tidak ikut. Kategori dicocokkan dari kategori asalnya lalu namanya; produk yang kategorinya belum ada di cabang tujuan dilewati, jadi salin kategorinya dulu lewat `POST /flex-params/categories/copy`. Salinan menyimpan id produk asal di `source_product_id` (salinan dari salinan tetap menunjuk produk paling awal). Produk yang asalnya atau namanya sudah ada di cabang tujuan dilewati, atau dengan `update_existing: true` disamakan dengan asalnya: nama, kategori, satuan, deskripsi, dan foto; harganya hanya bila `update_price: true`, sedangkan stok dan status aktifnya selalu tetap. Berjalan di latar belakang, lihat [Salinan](#salinan--apicopy-jobs). Semuanya dalam satu transaksi database: satu error membatalkan seluruh salinan. Maksimal 1.000 salinan sekali kirim
 - `bulk_price` (harga partai), `min_order`, dan `lead_time_days` (lama pengerjaan, hari) untuk pesanan usaha lain; boleh kosong, dan yang tidak dikirim saat update tidak berubah. Produk tanpa `sell_price` hanya dijual partai: tidak ada di menu QR, ditolak di Kasir, dan tidak masuk stok menipis
+- `pack_unit` dan `pack_size` = satuan besarnya (karton isi 24), dan `pack_price` = harga partai per satuan besar. Stok, takaran, Kasir, dan `min_order` tetap per `unit`. `bulk_price` kosong dengan `pack_price` terisi = dijual per satuan besar saja. `pack_unit` yang dikosongkan ikut menghapus isi dan harganya
 - `sku` digenerate otomatis lewat naming-series
 - Response list membawa `total_active` dan `total_inactive`
 - `?search=` mencari di `name` dan `sku`, tidak peduli huruf besar/kecil
@@ -628,11 +629,12 @@ Untuk semua akun yang login. Pembeli baru mendaftar lewat `/users/register` deng
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| POST | `/` | Bearer | Pesan `{ shop_id, buyer_name, contact_name, contact_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`. Menjadi satu SO per cabang |
+| POST | `/` | Bearer | Pesan `{ shop_id, buyer_name, contact_name, contact_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`. Menjadi satu SO per cabang |
 | GET | `/` | Bearer | Pesanan milik akun ini, `status` |
 | GET | `/suppliers` | Bearer | Usaha yang pernah dipesan akun ini |
 | GET | `/:id` | Bearer | Satu pesanan milik akun ini |
 
+- `quantity` = satuan lepas dan `packs` = satuan besar (`pack_size` = isi yang dilihat pemesan, 409 kalau sudah berubah). Keduanya boleh diisi sekaligus dan menjadi dua baris SO. Semua `quantity` dan `price` di balasan SO, DO, PO, dan Return tetap per satuan kecil; `pack_unit` dan `pack_size` menandai baris yang dibeli per satuan besar
 - Harga dan minimal order dibaca dari server; 409 kalau `total` berbeda atau jumlahnya kurang dari `min_order`
 - Maksimal 5 kali pesan per menit per akun (429)
 
@@ -658,7 +660,7 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar SO. `status` = `waiting`, `confirmed`, `checking` (bukti transfer perlu dicek), `paid` (yang harus siap duluan di atas), `sent`, `rejected`, `cancelled`, atau `history` (tiga yang terakhir), `company_id`, `search` |
-| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
+| POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
 | GET | `/:id` | Bearer | Detail SO. `bill` = tagihan, sisa, yang ditagih sekarang (`due_now`), dan jadwalnya; `hold` = tagihan telat yang menahan DO-nya. Boleh dengan menu `Hutang Piutang` |
 | POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas |
 | PUT | `/:id/payment-terms` | Bearer | Ganti cara bayar selama belum ada uang yang masuk. Customer harus menyetujuinya lagi |
@@ -783,7 +785,7 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar PO. `stage` = `running` (barang belum lengkap, belum dibayar, atau uangnya masih dicek supplier) atau `history`; `status` = `ordered`, `partial`, `received`, `cancelled`; `company_id`, `search` (nomor PO, supplier, atau barang) |
 | GET | `/materials?company_id=` | Bearer | Bahan yang pernah masuk Inventory atau pernah dipesan di cabang itu: nama, satuan, dan harga PO terakhir. `search`, maksimal 50 |
-| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, unit_id, products }] }`, ditambah cara bayar seperti di Sales Order (tanpa `deposit_refundable`). `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
+| POST | `/` | Bearer | Terbitkan PO `{ company_id, supplier_id, needed_date, note, items: [{ name, quantity, price, pack_unit, pack_size, unit_id, products }] }`, ditambah cara bayar seperti di Sales Order (tanpa `deposit_refundable`). Kalau `pack_unit` dan `pack_size` (karton isi 48) diisi, `quantity` dan `price` per satuan besar; yang tersimpan tetap per satuan stoknya. `unit_id` dan `products` (`[{ product_id, quantity, unit_id }]`, produk pemakainya) wajib untuk bahan baru dan diabaikan untuk yang sudah dikenal. PDF dan link persetujuannya langsung dikirim ke WhatsApp supplier |
 | GET | `/:id` | Bearer | Detail: `items[].received`, `payable`, `receipts`, dan `expenses` (catatannya di Pengeluaran) |
 | GET | `/:id/note` | Bearer | PO dalam PDF |
 | POST | `/:id/note/send` | Bearer | Kirim ulang PDF ke WhatsApp supplier |

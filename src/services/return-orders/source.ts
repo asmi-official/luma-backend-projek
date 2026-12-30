@@ -2,6 +2,7 @@ import type { Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
+import { formatPacked } from '../../utils/pack';
 import { assertUuid } from '../../utils/quantity';
 import { branchScope, resolveOwnerId } from '../access/service';
 import { findRemainingBills } from '../customer-credits/repository';
@@ -32,10 +33,12 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
         so_no: sales_order.so_no,
         buyer_name: sales_order.buyer_name,
         remaining: remaining.get(sales_order.id) ?? 0,
-        items: items.map(({ sales_order_item_id, quantity, received_quantity, sales_order_item: { product_name, unit, price } }) => ({
+        items: items.map(({ sales_order_item_id, quantity, received_quantity, sales_order_item: { product_name, unit, pack_unit, pack_size, price } }) => ({
           item_id: sales_order_item_id,
           product_name,
           unit,
+          pack_unit,
+          pack_size,
           price,
           rest: deliveredQuantity({ quantity, received_quantity }) - (returned.get(returnedKey(id, sales_order_item_id)) ?? 0),
         })),
@@ -67,7 +70,7 @@ export const getUnsentOrdersService = async (requester: JwtPayload, { company_id
           started_at,
           remaining: remaining.get(sales_order_id) ?? 0,
           has_shipped: shipped.size > 0,
-          items: items.map((item) => ({ item_id: item.id, product_name: item.product_name, unit: item.unit, price: item.price, quantity: item.quantity, rest: unsentOf(item, shipped, held) })),
+          items: items.map((item) => ({ item_id: item.id, product_name: item.product_name, unit: item.unit, pack_unit: item.pack_unit, pack_size: item.pack_size, price: item.price, quantity: item.quantity, rest: unsentOf(item, shipped, held) })),
         };
       }),
     };
@@ -110,9 +113,9 @@ type Source = { locked: LockedOrder; delivery: DeliveryOrder | null };
 /** Semua barang dari sumbernya untuk form Ubah Jumlah: isinya sekarang (`quantity`) dan paling banyaknya (`rest`) */
 export const readSourceGoods = async ({ locked, delivery }: Source, own: Map<string, number>, t: Transaction) => {
   const restOf = delivery ? await readDamagedRest(delivery, own, t) : await readUnsentRest(locked, own, t);
-  return locked.order.items.flatMap(({ id, product_name, unit, price }) => {
+  return locked.order.items.flatMap(({ id, product_name, unit, pack_unit, pack_size, price }) => {
     const rest = restOf(id);
-    return rest === null || rest <= 0 ? [] : [{ item_id: id, name: product_name, unit, price: Number(price), rest, quantity: own.get(id) ?? 0 }];
+    return rest === null || rest <= 0 ? [] : [{ item_id: id, name: product_name, unit, pack_unit, pack_size, price: Number(price), rest, quantity: own.get(id) ?? 0 }];
   });
 };
 
@@ -126,7 +129,7 @@ export const pickReturnedItems = async ({ locked, delivery }: Source, quantities
     const rest = restOf(id);
     if (!item || rest === null) throw invalid('items', `Ada produk yang tidak ada di ${delivery ? 'DO' : 'Sales Order'} ini`);
     if (quantity > rest) {
-      const left = `${rest.toLocaleString('id-ID')} ${item.unit}`;
+      const left = formatPacked(rest, item.unit, item);
       throw new ConflictError(delivery ? `${item.product_name} dari DO ini tinggal ${left} yang bisa dikembalikan` : `${item.product_name} tinggal ${left} yang belum dikirim`);
     }
     return { item, quantity };

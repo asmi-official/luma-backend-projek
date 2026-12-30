@@ -3,8 +3,12 @@ import type { BatchItemInput } from '../inventory/types';
 
 export interface PurchaseOrderItemInput {
   name?: unknown;
+  /** Per satuan besar kalau pack_unit dan pack_size diisi: 10 karton dengan harga per karton */
   quantity?: unknown;
   price?: unknown;
+  pack_unit?: unknown;
+  /** Isi 1 satuan besar di PO ini, boleh berbeda di tiap PO */
+  pack_size?: unknown;
   /** Hanya untuk bahan baru; yang sudah dikenal memakai satuan dan takaran yang tersimpan */
   unit_id?: unknown;
   products?: BatchItemInput[];

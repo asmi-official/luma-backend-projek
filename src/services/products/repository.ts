@@ -155,8 +155,8 @@ export const findMenuProducts = async (company_id: string, t: Transaction) => {
 /** Produk aktif yang dijual partai di beberapa cabang, semuanya atau hanya id yang diminta */
 export const findBulkProducts = async (company_ids: string[], ids: string[] | undefined, t: Transaction) => {
   return Product.findAll({
-    where: { company_id: company_ids, active: true, bulk_price: { [Op.gt]: 0 }, ...(ids && { id: ids }) },
-    attributes: ['id', 'company_id', 'name', 'category', 'description', 'photo_url', 'unit', 'bulk_price', 'min_order', 'lead_time_days'],
+    where: { company_id: company_ids, active: true, [Op.or]: [{ bulk_price: { [Op.gt]: 0 } }, { pack_price: { [Op.gt]: 0 } }], ...(ids && { id: ids }) },
+    attributes: ['id', 'company_id', 'name', 'category', 'description', 'photo_url', 'unit', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price', 'min_order', 'lead_time_days'],
     order: [['category', 'ASC'], ['name', 'ASC'], ['id', 'ASC']],
     transaction: t,
   });
@@ -166,7 +166,7 @@ export const findBulkProducts = async (company_ids: string[], ids: string[] | un
 export const findProductIdentities = async (company_ids: string[], t: Transaction) => {
   return Product.findAll({
     where: { company_id: company_ids },
-    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'cost_price', 'auto_cost', 'sell_price', 'bulk_price', 'min_order', 'lead_time_days'],
+    attributes: ['id', 'name', 'company_id', 'source_product_id', 'photo_id', 'photo_url', 'cost_price', 'auto_cost', 'sell_price', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price', 'min_order', 'lead_time_days'],
     transaction: t,
   });
 };
@@ -178,7 +178,7 @@ export const bulkCreateProducts = async (data: ProductCreationAttributes[], t: T
 const COPIED_FIELDS = [
   'name', 'category', 'category_id', 'unit', 'description', 'photo_id', 'photo_url', 'min_order', 'lead_time_days', 'source_product_id', 'updated_by',
 ] as const;
-const PRICE_FIELDS = ['cost_price', 'sell_price', 'bulk_price'] as const;
+const PRICE_FIELDS = ['cost_price', 'sell_price', 'bulk_price', 'pack_unit', 'pack_size', 'pack_price'] as const;
 
 /** Nilainya beda-beda per produk, jadi memakai bulkCreate + updateOnDuplicate supaya cukup 1 query */
 export const bulkUpdateCopiedProducts = async (

@@ -34,7 +34,7 @@ class DeliveryOrderItem extends Model<DeliveryOrderItemAttributes, DeliveryOrder
   declare received_quantity: number | null;
   declare returned_quantity: number | null;
   declare owner_id: string;
-  declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit' | 'price'>;
+  declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'price'>;
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration

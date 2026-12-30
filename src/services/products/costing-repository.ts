@@ -18,7 +18,7 @@ export const lockAutoProducts = async (ids: string[], t: Transaction) => {
 export const findUncostedProducts = async (company_id: string, t: Transaction) =>
   Product.findAll({
     where: { company_id, auto_cost: null },
-    attributes: ['id', 'name', 'unit', 'cost_price', 'extra_cost', 'sell_price', 'bulk_price'],
+    attributes: ['id', 'name', 'unit', 'cost_price', 'extra_cost', 'sell_price', 'bulk_price', 'pack_size', 'pack_price'],
     order: [['name', 'ASC'], ['id', 'ASC']],
     transaction: t,
   });

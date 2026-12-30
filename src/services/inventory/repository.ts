@@ -187,7 +187,17 @@ export const adjustBatches = async (changes: Map<string, number>, updated_by: st
   );
 };
 
-export type KnownMaterial = { name: string; unit_id: string; unit: string; products: { product_id: string; quantity: number; unit_id: string }[]; last_price: number | null };
+export type KnownMaterial = {
+  name: string;
+  unit_id: string;
+  unit: string;
+  products: { product_id: string; quantity: number; unit_id: string }[];
+  /** Harga per satuan stoknya di PO terakhir */
+  last_price: number | null;
+  /** Satuan besar yang terakhir dipakai membelinya */
+  pack_unit: string | null;
+  pack_size: number | null;
+};
 
 /**
  * Bahan yang pernah masuk Inventory atau pernah dipesan lewat PO di satu cabang. Nama yang sama (tanpa membedakan huruf
@@ -198,7 +208,7 @@ export const findKnownMaterials = async (
   { names, search, limit }: { names?: string[]; search?: string; limit: number },
   t: Transaction
 ): Promise<KnownMaterial[]> => {
-  const rows = await sequelize.query<Omit<KnownMaterial, 'last_price'> & { last_price: string | null }>(
+  const rows = await sequelize.query<Omit<KnownMaterial, 'last_price' | 'pack_size'> & { last_price: string | null; pack_size: string | null }>(
     `WITH known AS (
        SELECT name, unit_id, created_at, id AS inventory_id, NULL::jsonb AS products
        FROM inventories WHERE company_id = :company_id AND deleted_at IS NULL
@@ -218,8 +228,14 @@ export const findKnownMaterials = async (
        ), '[]') AS products,
        (SELECT i.price FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id
         WHERE o.company_id = :company_id AND o.status <> 'cancelled' AND lower(i.name) = lower(l.name)
-        ORDER BY o.created_at DESC LIMIT 1) AS last_price
+        ORDER BY o.created_at DESC LIMIT 1) AS last_price,
+       pack.pack_unit, pack.pack_size
      FROM latest l JOIN flex_params u ON u.id = l.unit_id
+     LEFT JOIN LATERAL (
+       SELECT i.pack_unit, i.pack_size FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id
+       WHERE o.company_id = :company_id AND o.status <> 'cancelled' AND i.pack_unit IS NOT NULL AND lower(i.name) = lower(l.name)
+       ORDER BY o.created_at DESC LIMIT 1
+     ) pack ON true
      ORDER BY lower(l.name) LIMIT :limit`,
     {
       replacements: { company_id, names: names ?? [], pattern: `%${(search ?? '').replace(/[\\%_]/g, '\\$&')}%`, limit },
@@ -227,5 +243,6 @@ export const findKnownMaterials = async (
       transaction: t,
     }
   );
-  return rows.map((row) => ({ ...row, last_price: row.last_price === null ? null : Number(row.last_price) }));
+  const toNumber = (value: string | null) => (value === null ? null : Number(value));
+  return rows.map((row) => ({ ...row, last_price: toNumber(row.last_price), pack_size: toNumber(row.pack_size) }));
 };

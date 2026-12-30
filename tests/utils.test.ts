@@ -34,6 +34,7 @@ import {
   parseFilterQuery,
   parseSortQuery,
 } from '../src/utils/query-filter';
+import { formatPacked, readPrice, shownPrice, toBoughtUnit, toPackPrice, toUnitPrice } from '../src/utils/pack';
 
 describe('hitungan bahan', () => {
   const batch = (id: string, name: string, remaining: number, per_product: number, lain = {}): MaterialBatch =>
@@ -553,5 +554,33 @@ describe('jadwal konten mingguan', () => {
     assert.equal(mediaTypeFor(options, { media_type: 'carousel' }, 'Instagram'), 'carousel');
     assert.equal(mediaTypeFor(options, { media_type: 'story' }, 'TikTok'), null);
     assert.equal(mediaTypeFor({ ...options, facebook_single_image: false }, { media_type: 'carousel' }, 'Facebook'), 'carousel');
+  });
+});
+
+describe('satuan besar', () => {
+  const karton = { pack_unit: 'karton', pack_size: 24 };
+
+  it('jumlah ditulis dalam satuan besar dan sisanya', () => {
+    const tulis = (quantity: number, pack = {}) => formatPacked(quantity, 'botol', pack);
+    assert.deepEqual([246, 240, 6, 0].map((quantity) => tulis(quantity, karton)), ['10 karton + 6 botol', '10 karton', '6 botol', '0 botol']);
+    assert.equal(tulis(1246), '1.246 botol');
+    // isi berdesimal, misalnya jeriken 2,5 liter
+    assert.equal(formatPacked(8.7, 'liter', { pack_unit: 'jeriken', pack_size: '2.50' }), '3 jeriken + 1,2 liter');
+  });
+
+  it('harga karton yang tidak habis dibagi tetap pas saat dikali lagi', () => {
+    for (const [harga, isi, jumlah] of [[100000, 24, 100000], [99999, 7, 14285], [576000, 24, 10]] as const) {
+      const satuan = toUnitPrice(harga, isi);
+      assert.equal(toPackPrice(satuan, isi), harga);
+      assert.equal(Math.round(satuan * isi * jumlah), harga * jumlah);
+    }
+    assert.deepEqual([readPrice('24000'), readPrice('4166.66666667')], ['24000.00', '4166.66666667']);
+  });
+
+  it('dokumen memakai satuan yang dibeli selama kartonnya utuh', () => {
+    const baris = { unit: 'botol', price: 24000, ...karton };
+    assert.deepEqual(toBoughtUnit({ ...baris, quantity: 240 }), { quantity: 10, unit: 'karton', price: 576000 });
+    assert.deepEqual(toBoughtUnit({ ...baris, quantity: 26 }), { quantity: 26, unit: 'botol', price: 24000 });
+    assert.deepEqual([shownPrice({ ...baris, quantity: 26 }), shownPrice({ ...baris, quantity: 2 })], [576000, 24000]);
   });
 });

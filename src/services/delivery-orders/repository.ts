@@ -3,7 +3,7 @@ import sequelize from '../../databases';
 import Company from '../company/model';
 import DeliveryOrderItem, { type DeliveryOrderItemCreationAttributes } from '../delivery-order-items/model';
 import ReturnOrder from '../return-orders/model';
-import SalesOrderItem from '../sales-order-items/model';
+import SalesOrderItem, { SALES_ORDER_ITEM_ORDER } from '../sales-order-items/model';
 import SalesOrder from '../sales-orders/model';
 import DeliveryOrder, { type DeliveryOrderAttributes, type DeliveryOrderCreationAttributes } from './model';
 import type { DeliveryStage } from './types';
@@ -59,7 +59,7 @@ export const findAllDeliveryOrders = async (scope: WhereOptions, stage: Delivery
         as: 'sales_order',
         attributes: ['id', 'so_no', 'buyer_name'],
         include: [
-          { model: SalesOrderItem, as: 'items', attributes: ['id', 'product_name', 'unit', 'quantity'], separate: true, order: [['product_name', 'ASC']] },
+          { model: SalesOrderItem, as: 'items', attributes: ['id', 'product_name', 'unit', 'pack_unit', 'pack_size', 'quantity'], separate: true, order: SALES_ORDER_ITEM_ORDER },
           // cabang yang sudah dihapus tetap tampil di DO lama
           { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
         ],

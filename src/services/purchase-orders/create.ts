@@ -48,15 +48,20 @@ const resolveLines = async (lines: OrderLine[], branch: Company, t: Transaction)
   const products = await findProductsByIds(fresh.flatMap((line) => collectUsageIds(line.products, 'product_id')), branch.owner_id!, t);
   const allowedIds = new Set(products.filter(({ company_id }) => company_id === branch.id).map(({ id }) => id));
 
-  return lines.map(({ name, quantity, price, unit_id, products: usage }, i) => {
+  return lines.map(({ name, unit_id, products: usage, ...bought }, i) => {
     const material = known.get(name.toLowerCase());
+    const assertPack = (stockUnit: string): void => {
+      if (bought.pack_unit?.toLowerCase() === stockUnit.toLowerCase()) throw invalid(`items[${i}].pack_unit`, 'Satuan besar harus berbeda dari satuannya');
+    };
     if (material) {
       if (unit_id && unit_id !== material.unit_id) throw invalid(`items[${i}].name`, `${material.name} sudah ada dengan satuan ${material.unit}. Pilih dari daftar barang`);
-      return { name: material.name, unit_id: material.unit_id, unit: material.unit, products: material.products, quantity, price };
+      assertPack(material.unit);
+      return { name: material.name, unit_id: material.unit_id, unit: material.unit, products: material.products, ...bought };
     }
     const unit = unit_id ? units.get(unit_id) : undefined;
     if (!unit) throw invalid(`items[${i}].unit_id`, unit_id ? 'Satuan tidak ditemukan' : 'Bahan baru wajib diisi satuannya');
-    return { name, unit_id: unit.id, unit: unit.value_param, products: parseUsage(usage, { stockUnit: unit, units, allowedIds }, `items[${i}].products`), quantity, price };
+    assertPack(unit.value_param);
+    return { name, unit_id: unit.id, unit: unit.value_param, products: parseUsage(usage, { stockUnit: unit, units, allowedIds }, `items[${i}].products`), ...bought };
   });
 };
 

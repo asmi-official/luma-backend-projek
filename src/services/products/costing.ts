@@ -2,6 +2,7 @@ import type { Transaction } from 'sequelize';
 import { latestCost, planMaterials, risingMaterials, unpricedMaterials, type ProductPlan } from '../inventory/materials';
 import { findProductBatches, type MaterialBatch } from '../inventory/repository';
 import { roundMoney } from '../../utils/quantity';
+import { readPrice, toUnitPrice } from '../../utils/pack';
 import type Product from './model';
 import { findExtraCosts, findUncostedProducts, findLastProductionCosts, lockAutoProducts, updateProductCosts } from './costing-repository';
 
@@ -74,8 +75,8 @@ export const withCostState = async (products: Product[], t: Transaction): Promis
 export const readCostSuggestions = async (company_id: string, t: Transaction) => {
   const products = await findUncostedProducts(company_id, t);
   const costs = await readCosts(products, t);
-  return products.flatMap(({ id, name, unit, cost_price, sell_price, bulk_price }) =>
-    costs.has(id) ? [{ id, name, unit, sell_price, bulk_price, cost_price: Number(cost_price), new_cost: costs.get(id)! }] : []
+  return products.flatMap(({ id, name, unit, cost_price, sell_price, bulk_price, pack_size, pack_price }) =>
+    costs.has(id) ? [{ id, name, unit, sell_price, bulk_price: bulk_price ?? (pack_price && pack_size ? readPrice(toUnitPrice(Number(pack_price), pack_size)) : null), cost_price: Number(cost_price), new_cost: costs.get(id)! }] : []
   );
 };
 

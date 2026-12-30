@@ -1,5 +1,6 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
+import { readPrice } from '../../utils/pack';
 
 // nama dan harga disalin saat dijual, jadi riwayat tidak ikut berubah saat produknya diedit
 export interface TransactionItemAttributes {
@@ -42,8 +43,20 @@ TransactionItem.init(
     product_id: { type: DataTypes.UUID, allowNull: false },
     product_name: { type: DataTypes.STRING(255), allowNull: false },
     quantity: { type: DataTypes.INTEGER, allowNull: false },
-    normal_price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
-    price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    normal_price: {
+      type: DataTypes.DECIMAL,
+      allowNull: false,
+      get() {
+        return readPrice(this.getDataValue('normal_price'));
+      },
+    },
+    price: {
+      type: DataTypes.DECIMAL,
+      allowNull: false,
+      get() {
+        return readPrice(this.getDataValue('price'));
+      },
+    },
     cost_price: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     promo_id: { type: DataTypes.UUID, allowNull: true },
     made_to_order: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },

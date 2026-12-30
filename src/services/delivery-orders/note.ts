@@ -1,28 +1,29 @@
 import { checkUrl } from '../../utils/document-check';
 import { renderOfficialDocument, writeTime, type OfficialDocument } from '../../utils/official-document';
-import { formatQuantity } from '../../utils/quantity';
+import { formatPacked, type Pack } from '../../utils/pack';
 import type SalesOrderItem from '../sales-order-items/model';
 import type SalesOrder from '../sales-orders/model';
 import type DeliveryOrder from './model';
 import { deliveredQuantity } from './repository';
 
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
-type NoteOrder = Pick<SalesOrder, 'so_no' | 'buyer_name' | 'contact_phone' | 'customer_po_no'> & { items: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit'>[] };
+type NoteOrder = Pick<SalesOrder, 'so_no' | 'buyer_name' | 'contact_phone' | 'customer_po_no'> & { items: Pick<SalesOrderItem, 'id' | 'product_name' | 'unit' | 'pack_unit' | 'pack_size'>[] };
 
 /** Tanpa harga, karena surat jalan dibaca sopir dan bagian gudang customer. Sesudah diterima, jumlahnya yang benar-benar diterima */
-export const shippedItems = (order: Pick<NoteOrder, 'items'>, delivery: DeliveryOrder): { name: string; quantity: number; unit: string }[] =>
-  order.items.flatMap(({ id, product_name, unit }) => {
+export const shippedItems = (order: Pick<NoteOrder, 'items'>, delivery: DeliveryOrder): ({ name: string; quantity: number; unit: string } & Pack)[] =>
+  order.items.flatMap(({ id, product_name, unit, pack_unit, pack_size }) => {
     const item = delivery.items.find(({ sales_order_item_id }) => sales_order_item_id === id);
-    return item ? [{ name: product_name, quantity: delivery.status === 'received' ? deliveredQuantity(item) : item.quantity, unit }] : [];
+    return item ? [{ name: product_name, quantity: delivery.status === 'received' ? deliveredQuantity(item) : item.quantity, unit, pack_unit, pack_size }] : [];
   });
 
 /** Barang yang diterima customer kurang dari yang dikirim */
 export const shortageFacts = (order: Pick<NoteOrder, 'items'>, { status, items, shortage_reason }: DeliveryOrder): { label: string; value: string }[] => {
   if (status !== 'received') return [];
-  const short = order.items.flatMap(({ id, product_name, unit }) => {
+  const short = order.items.flatMap(({ id, product_name, unit, pack_unit, pack_size }) => {
     const item = items.find(({ sales_order_item_id }) => sales_order_item_id === id);
     if (!item || deliveredQuantity(item) >= item.quantity) return [];
-    return [`${product_name}: dikirim ${formatQuantity(item.quantity)}, diterima ${formatQuantity(deliveredQuantity(item))} ${unit}`];
+    const pack = { pack_unit, pack_size };
+    return [`${product_name}: dikirim ${formatPacked(item.quantity, unit, pack)}, diterima ${formatPacked(deliveredQuantity(item), unit, pack)}`];
   });
   if (short.length === 0) return [];
   return [{ label: 'Diterima kurang', value: short.join('; ') }, ...(shortage_reason ? [{ label: 'Alasan', value: shortage_reason }] : [])];

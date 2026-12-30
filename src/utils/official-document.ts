@@ -1,5 +1,6 @@
 import { create as createQr } from 'qrcode';
 import { collectPdf, PDF_COLORS, PDF_PAGE, registerFonts, rule, rupiah, write, writeDay, type PdfDoc } from './pdf';
+import { formatPacked, shownPrice, shownSubtotal, type Pack } from './pack';
 import { formatQuantity } from './quantity';
 
 const { width: WIDTH, height: HEIGHT, margin: MARGIN, inner: INNER, bottom: BOTTOM } = PDF_PAGE;
@@ -28,7 +29,8 @@ export type OfficialDocument = {
   company: { name: string; address?: string | null; phone?: string | null };
   parties: [PartyBlock, PartyBlock];
   /** Kosong = dokumen tanpa barang, misalnya bukti pembayaran. price kosong = tanpa harga, misalnya surat jalan */
-  items: { name: string; quantity: number; unit: string; price?: number }[];
+  /** quantity dan price per `unit`; ditulis per satuan besar kalau pack_unit terisi */
+  items: ({ name: string; quantity: number; unit: string; price?: number } & Pack)[];
   total?: { label: string; amount: number };
   facts: { label: string; value: string; link?: string }[];
   /** Bukti yang ikut di dokumennya. Tanpa photo cukup lewat link-nya */
@@ -113,6 +115,13 @@ const drawTotal = (doc: PdfDoc, total: OfficialDocument['total'], top: number): 
   return bottom + GAP;
 };
 
+/** Keterangan kecil di bawah baris yang dibeli per satuan besar */
+const packNotes = ({ quantity, unit, price, pack_unit, pack_size }: OfficialDocument['items'][number]): string[] => {
+  if (!pack_unit || !pack_size) return [];
+  // tanpa harga berarti surat jalan: gudang menghitung satuan kecilnya juga
+  return ['', `1 ${pack_unit} isi ${formatQuantity(Number(pack_size))} ${unit}`, price === undefined && quantity >= Number(pack_size) ? `${formatQuantity(quantity)} ${unit}` : ''];
+};
+
 const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number): number => {
   if (items.length === 0) {
     rule(doc, top);
@@ -120,13 +129,21 @@ const drawItems = (doc: PdfDoc, { items, total }: OfficialDocument, top: number)
   }
   const columns = items.some(({ price }) => price !== undefined) ? PRICED_COLUMNS : PLAIN_COLUMNS;
   let y = drawTableHeader(doc, columns, top);
-  items.forEach(({ name, quantity, unit, price }, index) => {
+  items.forEach((item, index) => {
+    const { name, quantity, unit, price } = item;
     if (y + 40 > BOTTOM) {
       doc.addPage();
       y = drawTableHeader(doc, columns, MARGIN);
     }
-    const values = [String(index + 1), name, `${formatQuantity(quantity)} ${unit}`, ...(price === undefined ? [] : [rupiah(price), rupiah(quantity * price)])];
-    y = Math.max(...columns.map(({ label: _label, ...column }, i) => write(doc, values[i] ?? '', y, column))) + 6;
+    const values = [String(index + 1), name, formatPacked(quantity, unit, item), ...(price === undefined ? [] : [rupiah(shownPrice({ ...item, price })), rupiah(shownSubtotal({ ...item, price }))])];
+    const notes = packNotes(item);
+    y =
+      Math.max(
+        ...columns.map(({ label: _label, ...column }, i) => {
+          const bottom = write(doc, values[i] ?? '', y, column);
+          return notes[i] ? write(doc, notes[i], bottom, { ...column, size: 8.5, color: MUTED }) : bottom;
+        })
+      ) + 6;
     rule(doc, y, SOFT_LINE);
     y += 9;
   });

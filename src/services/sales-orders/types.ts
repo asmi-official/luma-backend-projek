@@ -4,6 +4,17 @@ import type { SalesOrderStatus } from './model';
 /** history = sudah dikirim, ditolak, atau dibatalkan; checking = bukti transfernya belum dijawab */
 export type SalesOrderStage = SalesOrderStatus | 'history' | 'checking';
 
+/** Satu produk boleh dibeli per satuan besar dan satuan kecil sekaligus */
+export interface OrderItemInput {
+  product_id: string;
+  /** Satuan kecil yang lepas; boleh kosong kalau packs diisi */
+  quantity?: number;
+  /** Jumlah satuan besar, misalnya 10 karton */
+  packs?: number;
+  /** Isi satuan besar yang dilihat pemesan, wajib kalau packs diisi */
+  pack_size?: number;
+}
+
 export interface CreateSalesOrderInput {
   shop_id?: string;
   buyer_name?: string;
@@ -12,7 +23,7 @@ export interface CreateSalesOrderInput {
   address?: string;
   customer_po_no?: string;
   note?: string;
-  items?: { product_id: string; quantity: number }[];
+  items?: OrderItemInput[];
   /** Total yang dilihat pembeli di keranjang */
   total?: number;
 }
@@ -33,7 +44,7 @@ export interface CreateAdminSalesOrderInput extends PaymentTermsInput {
   address?: string;
   customer_po_no?: string;
   note?: string;
-  items?: { product_id: string; quantity: number }[];
+  items?: OrderItemInput[];
   /** Total yang dilihat admin di form */
   total?: number;
 }

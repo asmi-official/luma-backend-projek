@@ -26,8 +26,8 @@ class ReturnOrderItem extends Model<ReturnOrderItemAttributes, ReturnOrderItemCr
   declare quantity: number;
   declare refund_amount: string | null;
   declare owner_id: string;
-  declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_id' | 'product_name' | 'unit' | 'price'>;
-  declare purchase_order_item: Pick<PurchaseOrderItem, 'id' | 'name' | 'unit' | 'price'>;
+  declare sales_order_item: Pick<SalesOrderItem, 'id' | 'product_id' | 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'price'>;
+  declare purchase_order_item: Pick<PurchaseOrderItem, 'id' | 'name' | 'unit' | 'pack_unit' | 'pack_size' | 'price'>;
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration

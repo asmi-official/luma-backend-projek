@@ -34,7 +34,7 @@ export const checkSalesOrder = async (check_code: string): Promise<DocumentCheck
       ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
       ...billFacts(order),
     ],
-    items: order.items.map(({ product_name, quantity, unit, price }) => ({ name: product_name, quantity, unit, price: Number(price) })),
+    items: order.items.map(({ product_name, quantity, unit, pack_unit, pack_size, price }) => ({ name: product_name, quantity, unit, pack_unit, pack_size, price: Number(price) })),
     total: { label: 'Total', amount: Number(order.total) },
     events: [
       { label: 'Diterbitkan', at: order.confirmed_at },

@@ -7,14 +7,14 @@ import { DELIVERY_ATTRIBUTES, DELIVERY_ITEM_ATTRIBUTES, deliveredSql } from '../
 import PurchaseOrderItem from '../purchase-order-items/model';
 import PurchaseOrder from '../purchase-orders/model';
 import ReturnOrderItem, { type ReturnOrderItemCreationAttributes } from '../return-order-items/model';
-import SalesOrderItem from '../sales-order-items/model';
+import SalesOrderItem, { SALES_ORDER_ITEM_ORDER } from '../sales-order-items/model';
 import SalesOrder from '../sales-orders/model';
 import ReturnOrder, { type ReturnOrderAttributes, type ReturnOrderCreationAttributes } from './model';
 
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
 /** Isi QR tidak ikut ke layar; dibaca hanya untuk mencetak dokumennya */
 export const withoutCode = { exclude: ['check_code'] };
-const ITEM_ATTRIBUTES = ['id', 'product_id', 'product_name', 'unit', 'price'];
+const ITEM_ATTRIBUTES = ['id', 'product_id', 'product_name', 'unit', 'pack_unit', 'pack_size', 'price'];
 
 // cabang yang sudah dihapus tetap tampil di return lama
 const includeRelations = [
@@ -71,7 +71,7 @@ const DOCUMENT_RELATIONS = [
     as: 'items',
     include: [
       { model: SalesOrderItem, as: 'sales_order_item', attributes: ITEM_ATTRIBUTES },
-      { model: PurchaseOrderItem, as: 'purchase_order_item', attributes: ['id', 'name', 'unit', 'price'] },
+      { model: PurchaseOrderItem, as: 'purchase_order_item', attributes: ['id', 'name', 'unit', 'pack_unit', 'pack_size', 'price'] },
     ],
     separate: true,
   },
@@ -202,7 +202,7 @@ export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { i
       where,
       attributes: ['id', 'so_no', 'buyer_name', 'paid_at', 'started_at'],
       include: [
-        { model: SalesOrderItem, as: 'items', attributes: [...ITEM_ATTRIBUTES, 'quantity'], separate: true, order: [['product_name', 'ASC']] },
+        { model: SalesOrderItem, as: 'items', attributes: [...ITEM_ATTRIBUTES, 'quantity'], separate: true, order: SALES_ORDER_ITEM_ORDER },
         {
           model: DeliveryOrder,
           as: 'deliveries',

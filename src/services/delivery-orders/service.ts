@@ -3,6 +3,7 @@ import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
+import { formatPacked } from '../../utils/pack';
 import { branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { assertShippable } from '../customer-credits/hold';
 import { recordMaterialUses } from '../material-uses/service';
@@ -37,7 +38,7 @@ const assertWithinRest = async (order: OrderWithItems, deliveries: DeliveryOrder
     const item = order.items.find(({ id }) => id === item_id);
     if (!item) throw invalid('items', 'Ada produk yang tidak ada di Sales Order ini');
     const rest = item.quantity - (shipped.get(item_id) ?? 0) - (held.get(item_id) ?? 0);
-    if (quantity > rest) throw new ConflictError(`${item.product_name} tinggal ${rest.toLocaleString('id-ID')} ${item.unit} yang belum dikirim${held.has(item_id) ? ', selebihnya ada di menu Return' : ''}`);
+    if (quantity > rest) throw new ConflictError(`${item.product_name} tinggal ${formatPacked(rest, item.unit, item)} yang belum dikirim${held.has(item_id) ? ', selebihnya ada di menu Return' : ''}`);
   }
 };
 

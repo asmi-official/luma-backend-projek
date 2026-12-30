@@ -6,7 +6,7 @@ import DeliveryOrder from '../delivery-orders/model';
 import { DELIVERY_ATTRIBUTES, DELIVERY_ITEM_ATTRIBUTES, deliveredSql, includeReturn } from '../delivery-orders/repository';
 import ReturnOrderItem from '../return-order-items/model';
 import ReturnOrder from '../return-orders/model';
-import SalesOrderItem, { type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
+import SalesOrderItem, { SALES_ORDER_ITEM_ORDER, type SalesOrderItemCreationAttributes } from '../sales-order-items/model';
 import SalesOrderTransfer, { type SalesOrderTransferCreationAttributes } from '../sales-order-transfers/model';
 import type { SalesOrderStage } from './types';
 import SalesOrder, { type SalesOrderAttributes, type SalesOrderCreationAttributes } from './model';
@@ -16,9 +16,9 @@ const includeRelations = [
   {
     model: SalesOrderItem,
     as: 'items',
-    attributes: ['id', 'product_id', 'product_name', 'unit', 'quantity', 'price', 'lead_time_days'],
+    attributes: ['id', 'product_id', 'product_name', 'unit', 'pack_unit', 'pack_size', 'quantity', 'price', 'lead_time_days'],
     separate: true,
-    order: [['product_name', 'ASC']] as OrderItem[],
+    order: SALES_ORDER_ITEM_ORDER,
   },
   {
     model: DeliveryOrder,
@@ -103,7 +103,7 @@ export const lockSalesOrder = async (id: string, t: Transaction) => SalesOrder.f
 export const updateSalesOrder = async (id: string, data: Partial<SalesOrderAttributes>, t?: Transaction) =>
   SalesOrder.update(data, { where: { id }, transaction: t });
 
-export const findOrderItems = async (sales_order_id: string, t: Transaction) => SalesOrderItem.findAll({ where: { sales_order_id }, order: [['product_name', 'ASC']], transaction: t });
+export const findOrderItems = async (sales_order_id: string, t: Transaction) => SalesOrderItem.findAll({ where: { sales_order_id }, order: SALES_ORDER_ITEM_ORDER, transaction: t });
 
 export const createTransfer = async (transfer: SalesOrderTransferCreationAttributes, t: Transaction) => SalesOrderTransfer.create(transfer, { transaction: t });
 
