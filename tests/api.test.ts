@@ -2269,7 +2269,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.deepEqual([await etalase(), await keranjang(20)], [null, []]);
     await setujuPromo(surat.id);
     const label = await etalase();
-    assert.deepEqual([label.name, label.label, label.min_quantity], ['Promo Rose', 'Diskon 5%', 10]);
+    assert.deepEqual([label.name, label.label, label.min_quantity, label.left], ['Promo Rose', 'Diskon 5%', 10, 'Sisa potongan Rp20.000']);
     const [kurang] = await keranjang(4);
     assert.deepEqual([kurang.missing, kurang.discount], [6, 0]);
     const [dapat] = await keranjang(20);
@@ -2296,6 +2296,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     const laporan = async () => (await link(`/supplier-promos/${surat.id}`)).body.data.usages.length;
     assert.deepEqual([(await bacaPromo(surat.id)).used.rest, (await bacaPromo(surat.id)).usages[0].claim.state, await laporan()], [10000, 'waiting', 0]);
     // sisa limit 10.000, sedangkan 5% dari 400.000 adalah 20.000
+    assert.equal((await etalase()).left, 'Sisa potongan Rp10.000');
     const [sebatas] = await keranjang(40);
     assert.deepEqual([sebatas.discount, sebatas.is_limited], [10000, true]);
     assert.equal((await owner('POST', `/sales-orders/${so.id}/reject`, { reason: 'Stok habis' })).status, 200);
