@@ -146,27 +146,32 @@ export const findBuyerSuppliers = async (buyer_id: string): Promise<BuyerSupplie
     { replacements: { buyer_id }, type: QueryTypes.SELECT }
   );
 
-/** Per produk: jumlah di semua SO berjalan yang belum terkirim dan tidak dikembalikan uangnya. SO tes dan DO pengganti return di luar jumlah yang dipesan */
+/**
+ * Baris barang SO berjalan (`i`, dari `o`) dengan `rest` = yang belum terkirim dan tidak dikembalikan uangnya. SO tes dan DO pengganti
+ * return di luar jumlah yang dipesan. Dipakai layar SO dan Dashboard, supaya hitungan stok kurangnya sama.
+ */
+export const OUTSTANDING_ITEMS = `
+  SELECT i.sales_order_id, i.product_id, i.quantity - COALESCE(d.quantity, 0) - COALESCE(r.quantity, 0) AS rest
+  FROM sales_order_items i
+  JOIN sales_orders o ON o.id = i.sales_order_id AND o.status = 'paid' AND NOT o.is_test
+  LEFT JOIN LATERAL (
+    SELECT SUM(${deliveredSql('di')}) AS quantity
+    FROM delivery_order_items di
+    JOIN delivery_orders d ON d.id = di.delivery_order_id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
+    WHERE di.sales_order_item_id = i.id
+  ) d ON true
+  LEFT JOIN LATERAL (
+    SELECT SUM(ri.quantity) AS quantity
+    FROM return_order_items ri
+    JOIN return_orders r ON r.id = ri.return_order_id AND r.kind = 'unfulfilled' AND r.status <> 'cancelled'
+    WHERE ri.sales_order_item_id = i.id
+  ) r ON true`;
+
+/** Per produk: jumlah di semua SO berjalan yang belum terkirim */
 export const sumOutstanding = async (product_ids: string[], t: Transaction): Promise<Map<string, number>> => {
   if (product_ids.length === 0) return new Map();
   const rows = await sequelize.query<{ product_id: string; quantity: number }>(
-    `SELECT i.product_id, SUM(i.quantity - COALESCE(d.quantity, 0) - COALESCE(r.quantity, 0))::int AS quantity
-     FROM sales_order_items i
-     JOIN sales_orders o ON o.id = i.sales_order_id AND o.status = 'paid' AND NOT o.is_test
-     LEFT JOIN LATERAL (
-       SELECT SUM(${deliveredSql('di')}) AS quantity
-       FROM delivery_order_items di
-       JOIN delivery_orders d ON d.id = di.delivery_order_id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
-       WHERE di.sales_order_item_id = i.id
-     ) d ON true
-     LEFT JOIN LATERAL (
-       SELECT SUM(ri.quantity) AS quantity
-       FROM return_order_items ri
-       JOIN return_orders r ON r.id = ri.return_order_id AND r.kind = 'unfulfilled' AND r.status <> 'cancelled'
-       WHERE ri.sales_order_item_id = i.id
-     ) r ON true
-     WHERE i.product_id IN (:product_ids)
-     GROUP BY i.product_id`,
+    `SELECT x.product_id, SUM(x.rest)::int AS quantity FROM (${OUTSTANDING_ITEMS} WHERE i.product_id IN (:product_ids)) x GROUP BY x.product_id`,
     { replacements: { product_ids }, type: QueryTypes.SELECT, transaction: t }
   );
   return new Map(rows.map(({ product_id, quantity }) => [product_id, quantity]));

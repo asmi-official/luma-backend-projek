@@ -414,12 +414,16 @@ Yang berakhiran `_OWNER` milik satu usaha: hanya terlihat dan bisa diubah di usa
 | GET | `/products` | Bearer, menu Cabang | Produk terjual + pagination, `search`, `category`, `sort` (rank, sold, revenue, growth), `order` |
 | GET | `/products/:id` | Bearer, menu Cabang | Penjualan satu produk sepanjang periode dan per jam |
 | GET | `/activities` | Bearer, menu Cabang | Penjualan, pengeluaran, stok masuk + pagination, `search`, `type` (sale, expense, stock_in) |
+| GET | `/supply` | Bearer, menu Cabang | Tab Supply Chain: `tasks` (yang perlu ditindak), `payables`, `purchases`, `debit_notes`, `cash` (tagihan per jatuh tempo), dan `sales` (piutang, SO per tahap, penjualan SO lunas, customer terbesar) |
 
 - `period`: `today`, `7d` (default), `30d`, `3m`, `6m`, `year`, atau `custom` dengan `start_date` dan `end_date` (paling panjang 366 hari). `company_id` kosong = semua cabang yang boleh dibuka
 - Hanya transaksi Lunas menurut waktu lunasnya (WIB). `totals.sales` termasuk pajak; laba dan angka produk sebelum pajak. Laba = harga jual dikurangi harga modal, belum dikurangi biaya lain
 - DP dan pelunasan Sales Order baru dihitung penjualan saat lunas. `unpaid_goods` = barang yang sudah keluar tetapi belum dibayar (keadaan sekarang), `forfeited_deposits` = DP hangus di periode itu
 - Hari ini belum selesai, jadi pembandingnya berhenti di jam yang sama. `growth_percent` null bila pembandingnya kosong
 - Angka periode lebih dari 31 hari disimpan di memori 5 menit, jadi transaksi terbaru bisa baru terlihat di sana setelah itu. Periode yang lebih pendek, stok menipis, dan aktivitas selalu dihitung baru
+- `/supply` adalah keadaan per hari ini, sama dengan menu Hutang Piutang, Sales Order, dan Purchase Order. Hanya `sales.totals` dan `sales.top_customers` yang mengikuti `period`, dan angkanya sudah termasuk di `/`, jadi jangan dijumlahkan lagi. `sales` null kalau tidak ada cabang Supply Chain atau Keduanya di cakupannya
+- `cash[].key`: `late`, `week` (hari ini sampai 7 hari lagi), `next_week` (8 sampai 14 hari), `later`, `none` (barangnya belum diterima semua, jadi belum ada tanggal). `incoming` = piutang, `outgoing` = hutang
+- `tasks[].kind`: `late_receivable`, `late_payable`, `late_purchase` (PO lewat tanggal dibutuhkan), `stock_short` (SO lunas yang stoknya kurang, sesudah dihitung yang sedang diproduksi), `due_payable`, `check_transfer`, `check_receipt` (foto surat jalan dari customer), `new_order`, `missing_proof` (DO di jalan sejak sebelum hari ini), `check_debit_note`. Yang paling mendesak di atas, dan yang menunya tidak dimiliki peminta tidak ikut
 - `/insight` dijawab `processing` sampai AI selesai, jadi tanyakan berkala. Hasilnya disimpan di memori: sekali sehari per cabang dan periode (periode hari ini tiap 3 jam). `failed` membawa `message` dan, bila AI-nya yang bermasalah, `code` (lihat Chat AI); dicoba lagi sendiri setelah satu jam, atau langsung dengan `?retry=true`
 
 ### Role Menu Permissions — `/api/role-menu-permissions`
