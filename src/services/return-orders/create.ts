@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
+import { paidShare } from '../../utils/discount';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { resolveCompanyCode } from '../access/service';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
+import type SalesOrder from '../sales-orders/model';
 import { OWNER_ROLE } from '../users/model';
 import { proposalFields } from './agreement';
 import { lockReturn, saveReturnFile } from './lock';
@@ -22,7 +24,8 @@ const toGoods = (items: ReturnedItem[]) => items.map(({ item: { product_name, un
 const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string) =>
   items.map(({ item, quantity }) => ({ return_order_id, sales_order_item_id: item.id, quantity, owner_id }));
 
-const toLines = (items: ReturnedItem[]) => items.map(({ item, quantity }) => ({ quantity, price: Number(item.price) }));
+/** Potongan di SO ikut mengurangi nilai barang yang dikembalikan */
+const toLines = (items: ReturnedItem[], order: SalesOrder) => items.map(({ item, quantity }) => ({ quantity, price: Number(item.price) * paidShare(order) }));
 
 /** Usulan dari penjual. Belum resmi: customer menerima PDF dan link-nya di WhatsApp untuk menyetujui atau minta diubah */
 export const createReturnOrderService = async (input: CreateReturnOrderInput = {}, file: Express.Multer.File | undefined, requester: JwtPayload) => {
@@ -39,7 +42,7 @@ export const createReturnOrderService = async (input: CreateReturnOrderInput = {
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const [return_no] = await generateSerialNumbers({ type_naming_series: 'RETURN_ORDER', owner_id, prefix: 'RT', year: new Date().getFullYear(), company_code }, 1, t);
     const issued_by = await signerName(requester, t);
-    const refund_amount = proposal.resolution === 'refund' ? parseRefundAmount(toLines(returned), kind === 'damaged' ? input.refund_amount : undefined) : null;
+    const refund_amount = proposal.resolution === 'refund' ? parseRefundAmount(toLines(returned, source.locked.order), kind === 'damaged' ? input.refund_amount : undefined) : null;
     await createReturnOrder(
       {
         id,
@@ -86,7 +89,7 @@ export const reviseReturnOrderService = async (id: string, input: ReviseReturnIn
     const { source, current, own } = await lockProposal(id, requester, t);
     const { returned, rest } = await pickReturnedItems(source, quantities, own, t);
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
-    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(toLines(returned), current.kind === 'damaged' ? input.refund_amount : undefined) : null;
+    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(toLines(returned, source.locked.order), current.kind === 'damaged' ? input.refund_amount : undefined) : null;
     await updateReturnOrder(
       id,
       {

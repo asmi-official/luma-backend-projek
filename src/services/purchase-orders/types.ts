@@ -12,6 +12,8 @@ export interface PurchaseOrderItemInput {
   /** Hanya untuk bahan baru; yang sudah dikenal memakai satuan dan takaran yang tersimpan */
   unit_id?: unknown;
   products?: BatchItemInput[];
+  /** Bonus dari supplier: price diabaikan, dan boleh bernama sama dengan barang yang dibeli */
+  is_bonus?: unknown;
 }
 
 export interface CreatePurchaseOrderInput extends PaymentTermsInput {
@@ -20,6 +22,8 @@ export interface CreatePurchaseOrderInput extends PaymentTermsInput {
   needed_date?: unknown;
   note?: unknown;
   items?: PurchaseOrderItemInput[];
+  /** Potongan harga dari supplier untuk seluruh PO, dalam rupiah */
+  discount_amount?: unknown;
 }
 
 /** Dikirim multipart bersama field file `photo` (dan `reject_photo` kalau ada yang ditolak), jadi items berupa teks JSON */

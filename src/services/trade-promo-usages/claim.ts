@@ -1,4 +1,5 @@
 import type { Transaction } from 'sequelize';
+import { toBonusName } from '../trade-promos/discount';
 import type TradePromo from '../trade-promos/model';
 import type TradePromoUsage from './model';
 import { findReturnedGoods, type ReturnedGoods } from './repository';
@@ -13,13 +14,14 @@ import { findReturnedGoods, type ReturnedGoods } from './repository';
 export type ClaimState = 'ready' | 'claimed' | 'undelivered' | 'returning' | 'empty' | 'waiting' | 'cancelled';
 export type Claim = { state: ClaimState; amount: number; quantity: number };
 
-type ClaimRule = Pick<TradePromo, 'form' | 'value' | 'products' | 'buy_quantity' | 'free_quantity'>;
+type ClaimRule = Pick<TradePromo, 'form' | 'value' | 'products' | 'buy_quantity' | 'free_quantity' | 'free_product'>;
 
 /** Barang gratis yang tetap menjadi hak customer sesudah return */
-const keptBonus = ({ products, buy_quantity, free_quantity }: ClaimRule, { covered_quantity, sales_order }: TradePromoUsage, refunded: Map<string, number>): number => {
+const keptBonus = ({ products, buy_quantity, free_quantity, free_product }: ClaimRule, { covered_quantity, sales_order }: TradePromoUsage, refunded: Map<string, number>): number => {
   const kept = (isBonus: boolean) =>
     sales_order.items
-      .filter(({ is_bonus, product_id }) => is_bonus === isBonus && (isBonus || products.some(({ id }) => id === product_id)))
+      // SO yang sama bisa punya barang gratis lain, dari bonus PO
+      .filter(({ is_bonus, product_id, product_name }) => is_bonus === isBonus && (isBonus ? product_name === toBonusName(free_product!.name) : products.some(({ id }) => id === product_id)))
       .reduce((sum, { id, quantity }) => sum + quantity - (refunded.get(id) ?? 0), 0);
   return Math.min(covered_quantity, kept(true), Math.floor(kept(false) / buy_quantity!) * free_quantity!);
 };

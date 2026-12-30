@@ -1,5 +1,6 @@
 import { Op, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
+import { paidShare } from '../../utils/discount';
 import type { JwtPayload } from '../../utils/jwt';
 import { branchScope, resolveOwnerId } from '../access/service';
 import { findClaimedPrices, type ClaimedPrice } from '../debit-note-items/repository';
@@ -20,8 +21,8 @@ export const getPurchaseReturnsService = async (requester: JwtPayload, { status,
   });
 };
 
-/** Untuk form: jumlah di atas `unclaimed` kembali dengan `agreed_price`, karena selisih harganya sudah ditagih. null = harga PO biasa */
-export const toCorrection = (claim: ClaimedPrice | undefined) => (claim ? { unclaimed: claim.unclaimed, agreed_price: claim.agreed_price } : null);
+/** Untuk form: jumlah di atas `unclaimed` kembali dengan `agreed_price`, karena selisih harganya sudah ditagih. null = harga PO biasa. `share` = bagian harga yang dibayar sesudah potongan supplier */
+export const toCorrection = (claim: ClaimedPrice | undefined, share: number) => (claim ? { unclaimed: claim.unclaimed, agreed_price: claim.agreed_price * share } : null);
 
 /** PO yang bisa dipilih di form, dengan jumlah tiap barang yang masih bisa dikembalikan */
 export const getReturnableOrdersService = async (requester: JwtPayload, { company_id, search }: ReturnOrderListQuery, page: number, limit: number) =>
@@ -33,14 +34,14 @@ export const getReturnableOrdersService = async (requester: JwtPayload, { compan
     const claimed = await findClaimedPrices(rows.map(({ id }) => id), t);
     return {
       count,
-      rows: rows.map(({ id, po_no, supplier_name, supplier_contact, paid_at, items }) => ({
+      rows: rows.map(({ id, po_no, supplier_name, supplier_contact, paid_at, items, total, discount_amount }) => ({
         id,
         po_no,
         supplier_name,
         supplier_contact,
         is_paid: paid_at !== null,
         remaining: remaining.get(id) ?? 0,
-        items: items.map(({ id: item_id, name, unit, pack_unit, pack_size, price }) => ({ item_id, name, unit, pack_unit, pack_size, price, claimed: toCorrection(claimed.get(item_id)), rest: rest.get(item_id) ?? 0 })),
+        items: items.map(({ id: item_id, name, unit, pack_unit, pack_size, price }) => ({ item_id, name, unit, pack_unit, pack_size, price: price * paidShare({ total, discount_amount }), claimed: toCorrection(claimed.get(item_id), paidShare({ total, discount_amount })), rest: rest.get(item_id) ?? 0 })),
       })),
     };
   });

@@ -145,7 +145,7 @@ export const findReturnableDeliveries = async (scope: WhereOptions, keyword: str
           include: [{ model: SalesOrderItem, as: 'sales_order_item', attributes: ITEM_ATTRIBUTES }],
           separate: true,
         },
-        { model: SalesOrder, as: 'sales_order', attributes: ['id', 'so_no', 'buyer_name'] },
+        { model: SalesOrder, as: 'sales_order', attributes: ['id', 'so_no', 'buyer_name', 'total', 'discount_amount'] },
       ],
       order: [['received_at', 'DESC'], ['id', 'DESC']],
       limit,
@@ -200,7 +200,7 @@ export const findUnsentOrders = async (scope: WhereOptions, { id, keyword }: { i
   const [rows, count] = [
     await SalesOrder.findAll({
       where,
-      attributes: ['id', 'so_no', 'buyer_name', 'paid_at', 'started_at'],
+      attributes: ['id', 'so_no', 'buyer_name', 'paid_at', 'started_at', 'total', 'discount_amount'],
       include: [
         { model: SalesOrderItem, as: 'items', attributes: [...ITEM_ATTRIBUTES, 'quantity'], separate: true, order: SALES_ORDER_ITEM_ORDER },
         {

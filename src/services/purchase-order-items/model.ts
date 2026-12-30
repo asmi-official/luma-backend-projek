@@ -20,12 +20,14 @@ export interface PurchaseOrderItemAttributes {
   pack_size?: number | null;
   quantity: number;
   price: number;
+  /** Bonus dari supplier, harganya 0. Ditunggu datangnya seperti barang lain, tetapi tidak ditagih */
+  is_bonus: boolean;
   /** Disimpan di sini karena bahan baru belum ada di Inventory sampai barangnya datang */
   products: MaterialUsage[];
   owner_id: string;
 }
 
-export type PurchaseOrderItemCreationAttributes = Optional<PurchaseOrderItemAttributes, 'id'>;
+export type PurchaseOrderItemCreationAttributes = Optional<PurchaseOrderItemAttributes, 'id' | 'is_bonus'>;
 
 class PurchaseOrderItem extends Model<PurchaseOrderItemAttributes, PurchaseOrderItemCreationAttributes> implements PurchaseOrderItemAttributes {
   declare id: string;
@@ -37,6 +39,7 @@ class PurchaseOrderItem extends Model<PurchaseOrderItemAttributes, PurchaseOrder
   declare pack_size: number | null;
   declare quantity: number;
   declare price: number;
+  declare is_bonus: boolean;
   declare products: MaterialUsage[];
   declare owner_id: string;
 }
@@ -72,6 +75,7 @@ PurchaseOrderItem.init(
         return Number(this.getDataValue('price'));
       },
     },
+    is_bonus: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     products: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },

@@ -35,6 +35,12 @@ export interface SalesOrderListQuery {
   search?: string;
 }
 
+/** Menerima pesanan toko online: cara bayarnya, dan jatah bonus PO yang dipasang sebelum invoice terkirim */
+export interface ConfirmSalesOrderInput extends PaymentTermsInput {
+  deposit_refundable?: unknown;
+  bonus_share_ids?: unknown;
+}
+
 /** SO yang dibuat admin untuk customer yang memesan lewat chat atau telepon */
 export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderPromoInput {
   /** Wajib untuk DP: true = DP kembali kalau customer batal, false = hangus */
@@ -46,6 +52,8 @@ export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderProm
   customer_po_no?: string;
   note?: string;
   items?: OrderItemInput[];
-  /** Total yang dilihat admin di form */
+  /** Bonus dan potongan dari PO yang disimpan untuk customer ini */
+  bonus_share_ids?: unknown;
+  /** Total yang dilihat admin di form, sebelum potongan dari bonus_share_ids */
   total?: number;
 }

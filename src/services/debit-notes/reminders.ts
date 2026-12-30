@@ -4,6 +4,8 @@ import logger from '../../config/logger';
 import sequelize from '../../databases';
 import { NotFoundError } from '../../utils/app-error';
 import { wibDate, wibDayStart, wibTime } from '../../utils/time';
+import { claimUnreported } from '../bonus-shares/repository';
+import { sendBonusReport } from '../bonus-shares/whatsapp';
 import { notifyDebitNote, notifyTradePromo } from '../notifications/events';
 import { writeDate } from '../trade-promos/describe';
 import { claimWeeklyReports, findTradePromo } from '../trade-promos/repository';
@@ -83,5 +85,7 @@ export const sendClaimRemindersService = async (now = new Date()): Promise<void>
   await remindEach(await claimClosing(today), (id) => remindClosing(id, today));
   await remindEach(await claimUnpaid(today), sendNoteDocument);
   await remindEach(await claimUnchecked(today), remindUnchecked);
-  if (isMonday(today)) await remindEach(await claimWeeklyReports(today, new Date(wibDayStart(today).getTime() - 7 * DAY)), (id) => sendPromoDocument(id, 'report'));
+  if (!isMonday(today)) return;
+  await remindEach(await claimUnreported(), (id) => sendBonusReport(id, today));
+  await remindEach(await claimWeeklyReports(today, new Date(wibDayStart(today).getTime() - 7 * DAY)), (id) => sendPromoDocument(id, 'report'));
 };

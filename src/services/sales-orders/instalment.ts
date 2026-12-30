@@ -1,5 +1,6 @@
 import type { Transaction } from 'sequelize';
 import { InternalServerError } from '../../utils/app-error';
+import { paidShare } from '../../utils/discount';
 import { findCompanyById } from '../company/repository';
 import { findFlexParamIdsByName } from '../flex-params/repository';
 import { notifySalesOrderDeposit, notifySalesOrderPaid } from '../notifications/events';
@@ -22,6 +23,8 @@ export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderI
   const { items = [], owner_id } = order;
   const costs = await findOrderCosts(order.id, t);
   const total = payableTotal(order);
+  // potongan SO dibagi ke barangnya, supaya laporan per produk sama dengan uang yang diterima
+  const share = paidShare(order);
   return {
     data: {
       transaction_no: createTransactionNo(),
@@ -43,7 +46,7 @@ export const prepareOrderSale = async (order: SalesOrder & { items?: SalesOrderI
       product_name,
       quantity,
       normal_price: Number(normal_price ?? price),
-      price: Number(price),
+      price: Number(price) * share,
       cost_price: costs.get(product_id) ?? 0,
       promo_id: null,
       // yang dipotong saat DO, bukan saat dibayar

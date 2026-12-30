@@ -43,12 +43,14 @@ const cutPrices = (rule: PromoRule, lines: OrderLine[], amount: number): OrderLi
   });
 };
 
+/** Namanya ikut tercetak di invoice, surat jalan, dan return, jadi gudang dan customer tahu baris ini bonusnya */
+export const toBonusName = (name: string): string => `${name} (Bonus)`;
+
 const bonusLine = ({ free_product }: PromoRule, { company_id }: OrderLine, quantity: number): OrderLine => ({
   company_id,
   product_id: free_product!.id,
   material_name: free_product!.id === null && free_product!.source === 'material' ? free_product!.name : null,
-  // namanya ikut tercetak di invoice, surat jalan, dan return, jadi gudang dan customer tahu baris ini bonusnya
-  product_name: `${free_product!.name} (Bonus)`,
+  product_name: toBonusName(free_product!.name),
   unit: free_product!.unit,
   pack_unit: null,
   pack_size: null,

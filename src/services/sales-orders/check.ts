@@ -33,7 +33,7 @@ export const checkSalesOrder = async (check_code: string): Promise<DocumentCheck
       { label: 'Customer', value: order.buyer_name },
       ...(order.customer_po_no ? [{ label: 'Nomor PO customer', value: order.customer_po_no }] : []),
       ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
-      ...discountFacts(order.items),
+      ...discountFacts(order),
       ...billFacts(order),
     ],
     items: toPricedItems(order.items),

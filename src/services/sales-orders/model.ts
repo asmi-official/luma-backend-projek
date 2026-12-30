@@ -45,6 +45,7 @@ export interface SalesOrderAttributes extends PaymentTerms {
   due_history: DueChange[];
   last_reminded_on: string | null;
   credit_amount: string | number;        // potongan tagihan dari return
+  discount_amount: string | number;      // potongan dari bonus PO yang dibagikan; total sudah dikurangi ini
   deposit_forfeited: string | number | null; // DP yang hangus, atau uang yang sudah masuk dari tagihan tidak tertagih
   cancelled_side: CancelledSide | null;
   ship_override_at: Date | null;         // Owner mengizinkan kirim walau customer punya tagihan telat
@@ -80,7 +81,7 @@ export type SalesOrderCreationAttributes = Optional<
   | 'id' | 'status' | 'confirmed_at' | 'confirmed_by' | 'check_code' | 'rejected_at' | 'reject_reason' | 'paid_at' | 'sent_at' | 'cancelled_at'
   | 'transfer_proof_url' | 'transfer_proof_at' | 'transfer_reject_reason' | 'invoice_sent_at' | 'invoice_error'
   | 'payment_term' | 'deposit_amount' | 'balance_due' | 'tempo_days' | 'deposit_refundable' | 'approved_at' | 'approved_by' | 'change_request' | 'change_requested_at'
-  | 'started_at' | 'due_date' | 'due_history' | 'last_reminded_on' | 'credit_amount' | 'deposit_forfeited' | 'cancelled_side' | 'ship_override_at' | 'ship_override_by'
+  | 'started_at' | 'due_date' | 'due_history' | 'last_reminded_on' | 'credit_amount' | 'discount_amount' | 'deposit_forfeited' | 'cancelled_side' | 'ship_override_at' | 'ship_override_by'
   | 'ship_override_reason' | 'written_off_at' | 'written_off_by' | 'written_off_reason'
   | 'is_test' | 'refund_due' | 'refund_proof_url' | 'refunded_at' | 'refunded_by'
 >;
@@ -115,6 +116,7 @@ class SalesOrder extends Model<SalesOrderAttributes, SalesOrderCreationAttribute
   declare due_history: DueChange[];
   declare last_reminded_on: string | null;
   declare credit_amount: string;
+  declare discount_amount: string;
   declare deposit_forfeited: string | null;
   declare cancelled_side: CancelledSide | null;
   declare ship_override_at: Date | null;
@@ -190,6 +192,7 @@ SalesOrder.init(
     due_history: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
     last_reminded_on: { type: DataTypes.DATEONLY, allowNull: true },
     credit_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
+    discount_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
     deposit_forfeited: { type: DataTypes.DECIMAL(18, 2), allowNull: true },
     cancelled_side: { type: DataTypes.STRING(10), allowNull: true },
     ship_override_at: { type: DataTypes.DATE, allowNull: true },

@@ -82,6 +82,7 @@ luma-backend-projek/
 │       ├── suppliers/                  # Supplier (pemasok), disimpan di tabel companies
 │       ├── return-orders/              # Return penjualan: usulan, persetujuan customer, dokumen resmi, barang pengganti atau uang kembali
 │       ├── purchase-orders/            # Purchase Order (PO) ke supplier: terima barang ke stok, bayar, PDF
+│       ├── bonus-shares/              # Bonus dan potongan dari PO yang dibagikan ke SO, atau disimpan untuk customer
 │       ├── purchase-returns/           # Return ke supplier dari PO, memakai tabel return_orders
 │       ├── trade-promos/               # Promo & bonus partai (menu Debit & Credit Note): Surat Promo, persetujuan supplier, potongan di SO, laporan
 │       ├── trade-promo-usages/         # SO yang memakai promo dan yang bisa diklaim
@@ -672,8 +673,9 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar SO. `status` = `waiting`, `confirmed`, `checking` (bukti transfer perlu dicek), `paid` (yang harus siap duluan di atas), `sent`, `rejected`, `cancelled`, atau `history` (tiga yang terakhir), `company_id`, `search` |
 | POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
+| GET | `/bonus-shares?company_id=&customer_phone=` | Bearer | Bonus dan potongan PO yang disimpan untuk customer itu dan menunggu SO. Dipakai lewat `bonus_share_ids` di `POST /` |
 | GET | `/:id` | Bearer | Detail SO. `bill` = tagihan, sisa, yang ditagih sekarang (`due_now`), dan jadwalnya; `hold` = tagihan telat yang menahan DO-nya. Boleh dengan menu `Hutang Piutang` |
-| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas |
+| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas, dan `bonus_share_ids` kalau jatah customer dipasang di pesanan ini |
 | PUT | `/:id/payment-terms` | Bearer | Ganti cara bayar selama belum ada uang yang masuk. Customer harus menyetujuinya lagi |
 | POST | `/:id/allow-shipping` | Owner | Tetap kirim walau customer punya tagihan telat `{ reason }` |
 | PUT | `/:id/due-date` | Owner | Beri Waktu `{ due_date, reason }`: hanya bisa mundur, riwayatnya di `due_history`, dan customer dikabari. Boleh dengan menu `Hutang Piutang` |
@@ -709,6 +711,7 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - Tidak ada endpoint untuk menandai lunas sendiri: hanya dari Midtrans, atau dari bukti transfer yang dikirim customer
 - Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Pembayarannya tidak memotong stok, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`
 - Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
+- `bonus_share_ids` di `POST /` dan `/:id/confirm` memasukkan jatah customer ke SO baru: barangnya jadi baris Rp 0 (`is_bonus`), uangnya ke `discount_amount`. `total` yang dikirim form adalah sebelum potongan itu; `total` yang tersimpan sudah sesudahnya. `bonus_shares` (asal PO-nya) hanya untuk penjual, tidak pernah tampil ke customer
 - DO pengganti dari return (`return_order_id`) ikut di `deliveries`, tetapi di luar hitungan sisa kirim dan status SO
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
 
@@ -806,6 +809,9 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 | GET | `/:id/payments/:paymentId/document` | Bearer | Bukti pembayaran dalam PDF, berisi foto buktinya |
 | POST | `/:id/payments/:paymentId/send` | Bearer | Kirim bukti lagi ke WhatsApp supplier (multipart), boleh dengan `proof` yang baru. Jawaban "belum diterima" dikosongkan supaya supplier mengecek ulang |
 | POST | `/:id/payments/:paymentId/cancel` | Bearer | Transfer gagal atau salah rekening `{ reason }`, hanya sesudah supplier menjawab belum diterima, atau kalau konfirmasinya otomatis. PO kembali belum lunas dan Pengeluarannya dibalik |
+| POST | `/:id/shares` | Bearer | Bagikan bonus dan potongan `{ items: [{ item_id, quantity }], amount }` ke satu SO (`sales_order_id`), atau simpan untuk SO customer berikutnya (`customer_name`, `customer_phone`). Butuh menu `Sales Order` juga |
+| GET | `/:id/bonus-report` | Bearer | Laporan Bonus dalam PDF, sama dengan yang dilihat supplier |
+| POST | `/:id/shares/:shareId/cancel` | Bearer | Tarik lagi, selama barangnya belum masuk surat jalan dan SO-nya belum lunas. Butuh menu `Sales Order` juga |
 | POST | `/:id/close` | Bearer | Sisa barang tidak dikirim `{ reason }`, hanya untuk `partial`. PO yang sudah dibayar wajib menyertakan `proof` uang yang kembali |
 | POST | `/:id/cancel` | Bearer | Batalkan `{ reason }` sebelum ada barang yang datang. `proof` seperti di `/close` |
 
@@ -817,6 +823,10 @@ Pesanan bahan ke supplier. Butuh menu `Purchase Order`, dan karyawan hanya melih
 - Supplier yang tidak menjawab 3 hari sejak bukti pertama kali terkirim (`auto_confirm_at`) dianggap sudah menerima (`is_auto_confirmed`), dan diingatkan sekali di hari ke-2. Kirim ulang tidak mengulang hitungannya, dan sesudah menjawab belum diterima tidak ada penutupan otomatis
 - Tiap kedatangan menjadi stok masuk baru di Inventory. Jumlah maksimal 2 angka di belakang koma, dan subtotal dibulatkan ke rupiah
 - Uang yang kembali dari supplier menjadi Pengeluaran bernilai negatif di tanggal diterimanya. Baris Pengeluaran dari PO (`purchase_order_id`) tidak bisa dihapus
+- Bonus dari supplier = baris `items` dengan `is_bonus: true` tanpa harga; potongannya = `discount_amount` (rupiah), dan `total` sudah dikurangi itu. Modal bahannya dibagi rata dengan bonus senama yang datang bersamaan
+- `bonus` di detail = yang datang, sudah dibagikan, dan sisanya. Barang bisa dibagikan sesudah datang, potongan sesudah ada barang yang datang, dan yang tidak dibagikan tetap milik sendiri. SO yang batal atau ditolak mengembalikan jatahnya
+- Supplier melihat pembagiannya di link PO (`bonus_report`): nomor SO, nama customer, dan jumlahnya, tanpa harga jual, nomor WhatsApp, dan alamat. Yang belum masuk SO tidak dilaporkan. Setiap Senin 09.00 WIB PDF-nya dikirim ke supplier kalau ada pembagian baru
+- Potongan hanya untuk SO yang belum lunas, lebih kecil dari sisa tagihannya, dan tanpa bukti transfer yang menunggu dicek. Barang bonus boleh menyusul selama SO belum selesai dikirim
 - `po_no` lewat naming-series (`PO/2026/N2TW/0000001`). Supplier nonaktif tidak bisa dipesan, dan supplier yang sudah punya PO tidak bisa dihapus
 
 ### PO untuk Supplier — `/api/supplier-orders`
@@ -826,6 +836,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/pesanan-supplier/:id` di frontend).
 |---|---|---|
 | GET | `/:id` | Isi PO dan jawabannya. Tanpa catatan pembayaran |
 | GET | `/:id/pdf` | PDF yang sama dengan yang dikirim ke WhatsApp |
+| GET | `/:id/bonus-report` | Laporan Bonus dalam PDF |
 | POST | `/:id/approve` | Setuju `{ name }`. PO menjadi resmi, PDF resminya dikirim ke supplier, dan pembeli mendapat notifikasi |
 | POST | `/:id/change-request` | Minta diubah `{ name, change }`. Pembeli mendapat notifikasi; supplier masih bisa setuju sesudahnya |
 

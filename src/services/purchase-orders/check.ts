@@ -1,7 +1,9 @@
 import type { DocumentCheck } from '../document-checks/types';
 import { maskAccount } from '../../utils/document-check';
+import { rupiah } from '../../utils/pdf';
 import { describeTerms } from '../payment-terms/terms';
 import type PurchaseOrder from './model';
+import { toDocumentItems } from './note';
 import { findPurchaseOrder } from './repository';
 
 const describe = ({ status, approved_at }: PurchaseOrder): Pick<DocumentCheck, 'state' | 'status'> => {
@@ -23,9 +25,10 @@ export const checkPurchaseOrder = async (check_code: string): Promise<DocumentCh
       { label: 'Pembeli', value: issuer },
       { label: 'Supplier', value: order.supplier_name },
       ...(order.payment_term === 'full' ? [] : [{ label: 'Cara bayar', value: describeTerms(order) }]),
+      ...(Number(order.discount_amount) > 0 ? [{ label: 'Potongan dari supplier', value: rupiah(Number(order.discount_amount)) }] : []),
       { label: 'Rekening', value: maskAccount(`${order.bank_name} ${order.bank_account_no}`) },
     ],
-    items: order.items.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({ name, quantity, unit, pack_unit, pack_size, price })),
+    items: toDocumentItems(order),
     total: { label: 'Total', amount: order.total },
     events: [
       { label: 'Disetujui pembeli', at: order.created_at },
