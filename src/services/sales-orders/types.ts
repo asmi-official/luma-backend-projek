@@ -35,6 +35,12 @@ export interface SalesOrderListQuery {
   search?: string;
 }
 
+/** Menerima pesanan toko online: cara bayarnya, dan jatah bonus PO yang dipasang sebelum invoice terkirim */
+export interface ConfirmSalesOrderInput extends PaymentTermsInput {
+  deposit_refundable?: unknown;
+  bonus_share_ids?: unknown;
+}
+
 /** SO yang dibuat admin untuk customer yang memesan lewat chat atau telepon */
 export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderPromoInput {
   /** Wajib untuk DP: true = DP kembali kalau customer batal, false = hangus */

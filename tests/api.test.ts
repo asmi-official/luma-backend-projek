@@ -2970,6 +2970,14 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal((await kirimFile(`/sales-orders/${kedua.id}/cancel`, [], { reason: 'Batal pesan' })).status, 200);
     assert.deepEqual([sebelum, await sisa()], [[11, 50000], [15, 80000]]);
 
+    // pesanan dari toko online: jatahnya dipasang saat diterima, dan total itu yang ditagih
+    await bagi({ ...customer, items: [{ item_id, quantity: 4 }], amount: 30000 });
+    const daftarJatah = (await jatah('081299998888')).map(({ id }) => id);
+    const pesananQr = (await buatSo({ bonus_share_ids: undefined })).body.data;
+    await query("UPDATE sales_orders SET status = 'waiting', confirmed_at = NULL WHERE id = :id", { id: pesananQr.id });
+    const diterima = (await owner('POST', `/sales-orders/${pesananQr.id}/confirm`, { payment_term: 'full', bonus_share_ids: daftarJatah })).body.data;
+    assert.deepEqual([diterima.status, diterima.total, diterima.bonus_shares.length, await jatah('081299998888')], ['confirmed', '70000.00', 2, []]);
+
     // karyawan yang hanya punya menu Purchase Order tidak bisa mengubah Sales Order
     const staf = await akses(['Purchase Order']);
     assert.equal((await staf('POST', `/purchase-orders/${po.id}/shares`, { ...customer, amount: 1000 })).status, 403);

@@ -675,7 +675,7 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 | POST | `/` | Bearer | Buat SO untuk customer tanpa akun `{ company_id, customer_name, customer_phone, address, customer_po_no, note, total, items: [{ product_id, quantity, packs, pack_size }] }`, ditambah cara bayar (lihat di bawah). Langsung `confirmed` |
 | GET | `/bonus-shares?company_id=&customer_phone=` | Bearer | Bonus dan potongan PO yang disimpan untuk customer itu dan menunggu SO. Dipakai lewat `bonus_share_ids` di `POST /` |
 | GET | `/:id` | Bearer | Detail SO. `bill` = tagihan, sisa, yang ditagih sekarang (`due_now`), dan jadwalnya; `hold` = tagihan telat yang menahan DO-nya. Boleh dengan menu `Hutang Piutang` |
-| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas |
+| POST | `/:id/confirm` | Bearer | Terima, dengan cara bayar kalau bukan Lunas, dan `bonus_share_ids` kalau jatah customer dipasang di pesanan ini |
 | PUT | `/:id/payment-terms` | Bearer | Ganti cara bayar selama belum ada uang yang masuk. Customer harus menyetujuinya lagi |
 | POST | `/:id/allow-shipping` | Owner | Tetap kirim walau customer punya tagihan telat `{ reason }` |
 | PUT | `/:id/due-date` | Owner | Beri Waktu `{ due_date, reason }`: hanya bisa mundur, riwayatnya di `due_history`, dan customer dikabari. Boleh dengan menu `Hutang Piutang` |
@@ -711,7 +711,7 @@ Sisi supplier. Butuh menu `Sales Order`, dan karyawan hanya melihat SO cabangnya
 - Tidak ada endpoint untuk menandai lunas sendiri: hanya dari Midtrans, atau dari bukti transfer yang dikirim customer
 - Pembayarannya disimpan di `transactions` dengan asal `SALES ORDER` dan `sales_order_id`. Pembayarannya tidak memotong stok, tidak ikut Order Customer, dan refund-nya membuat SO `cancelled`
 - Invoice PDF dikirim otomatis saat SO diterima atau dibuat admin (dengan link bayar), saat bukti transfer ditolak, dan saat lunas. Hasilnya di `invoice_sent_at` dan `invoice_error`
-- `bonus_share_ids` di `POST /` memasukkan jatah customer ke SO baru: barangnya jadi baris Rp 0 (`is_bonus`), uangnya ke `discount_amount`. `total` yang dikirim form adalah sebelum potongan itu; `total` yang tersimpan sudah sesudahnya. `bonus_shares` (asal PO-nya) hanya untuk penjual, tidak pernah tampil ke customer
+- `bonus_share_ids` di `POST /` dan `/:id/confirm` memasukkan jatah customer ke SO baru: barangnya jadi baris Rp 0 (`is_bonus`), uangnya ke `discount_amount`. `total` yang dikirim form adalah sebelum potongan itu; `total` yang tersimpan sudah sesudahnya. `bonus_shares` (asal PO-nya) hanya untuk penjual, tidak pernah tampil ke customer
 - DO pengganti dari return (`return_order_id`) ikut di `deliveries`, tetapi di luar hitungan sisa kirim dan status SO
 - `so_no` digenerate lewat naming-series (`SO/2026/N2TW/0000001`). Nama, satuan, harga, dan lama pengerjaan produk disalin ke SO
 

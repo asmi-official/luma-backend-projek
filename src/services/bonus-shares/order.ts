@@ -19,7 +19,12 @@ export const pickWaitingShares = async (value: unknown, buyer: Buyer, t: Transac
   return shares;
 };
 
-export const sumDiscount = (shares: Pick<BonusShare, 'amount'>[]): number => shares.reduce((sum, { amount }) => sum + (amount ?? 0), 0);
+/** Total SO sesudah potongan dari jatahnya */
+export const takeDiscount = (total: number, shares: Pick<BonusShare, 'amount'>[]): { total: number; discount_amount: number } => {
+  const discount_amount = shares.reduce((sum, { amount }) => sum + (amount ?? 0), 0);
+  if (discount_amount > 0 && total - discount_amount < 1) throw new ConflictError('Potongannya lebih besar dari harga pesanannya. Simpan untuk SO berikutnya');
+  return { total: total - discount_amount, discount_amount };
+};
 
 type SharedGoods = Pick<BonusShare, 'id' | 'quantity' | 'item'>;
 
