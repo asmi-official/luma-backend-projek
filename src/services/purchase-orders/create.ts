@@ -38,6 +38,13 @@ const readSupplier = async (id: string, branch: Company, t: Transaction) => {
   };
 };
 
+/** Bonus dari barang yang juga dibeli di PO ini cukup diketik namanya; satuan dan takarannya sama dengan yang dibeli */
+const fillBonuses = (lines: OrderLine[]): OrderLine[] =>
+  lines.map((line) => {
+    const bought = line.is_bonus && lines.find(({ name, is_bonus }) => !is_bonus && name.toLowerCase() === line.name.toLowerCase());
+    return bought ? { ...line, unit_id: bought.unit_id, products: bought.products } : line;
+  });
+
 /** Bahan yang sudah dikenal memakai satuan dan takaran yang tersimpan; bahan baru wajib menyebutkan keduanya */
 const resolveLines = async (lines: OrderLine[], branch: Company, t: Transaction): Promise<Omit<PurchaseOrderItemCreationAttributes, 'purchase_order_id' | 'owner_id'>[]> => {
   const names = lines.map(({ name }) => name.toLowerCase());
@@ -74,7 +81,7 @@ export const issuePurchaseOrder = async (input: CreatePurchaseOrderInput | undef
     const branch = await resolveBranch(requester, owner_id, company_id, t);
     if (!branch.address?.trim()) throw invalid('company_id', 'Alamat cabang ini belum diisi. Lengkapi dulu di menu Cabang');
     const supplier = await readSupplier(supplier_id, branch, t);
-    const items = await resolveLines(lines, branch, t);
+    const items = await resolveLines(fillBonuses(lines), branch, t);
 
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const [po_no] = await generateSerialNumbers({ type_naming_series: 'PURCHASE_ORDER', owner_id, prefix: 'PO', year: new Date().getFullYear(), company_code }, 1, t);

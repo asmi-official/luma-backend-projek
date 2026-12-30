@@ -24,7 +24,7 @@ const readOrder = async (id: string, t?: Transaction): Promise<PurchaseOrder> =>
 /** Yang perlu dicek supplier sebelum menjawab. Siapa pun yang punya link-nya bisa membukanya, jadi catatan pembayaran tidak ikut */
 export const getSupplierOrderService = async (id: string) => {
   const order = await readOrder(id);
-  const { po_no, status, created_at, needed_date, delivery_address, note, total, approved_at, approved_by, change_requested_at, change_request, received_at, cancelled_at, cancel_reason } = order;
+  const { po_no, status, created_at, needed_date, delivery_address, note, total, discount_amount, approved_at, approved_by, change_requested_at, change_request, received_at, cancelled_at, cancel_reason } = order;
   return {
     id: order.id,
     po_no,
@@ -34,6 +34,7 @@ export const getSupplierOrderService = async (id: string) => {
     delivery_address,
     note,
     total,
+    discount_amount,
     approved_at,
     approved_by,
     change_requested_at,
@@ -46,7 +47,7 @@ export const getSupplierOrderService = async (id: string) => {
     branch: { name: order.company.company_name },
     supplier: { name: order.supplier_name, contact: order.supplier_contact },
     bank: { name: order.bank_name, account_no: order.bank_account_no, account_name: order.bank_account_name },
-    items: order.items.map(({ id: item_id, name, unit, pack_unit, pack_size, quantity, price }) => ({ id: item_id, name, unit, pack_unit, pack_size, quantity, price })),
+    items: order.items.map(({ id: item_id, name, unit, pack_unit, pack_size, quantity, price, is_bonus }) => ({ id: item_id, name, unit, pack_unit, pack_size, quantity, price, is_bonus })),
   };
 };
 

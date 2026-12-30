@@ -46,6 +46,8 @@ export interface CreateAdminSalesOrderInput extends PaymentTermsInput, OrderProm
   customer_po_no?: string;
   note?: string;
   items?: OrderItemInput[];
-  /** Total yang dilihat admin di form */
+  /** Bonus dan potongan dari PO yang disimpan untuk customer ini */
+  bonus_share_ids?: unknown;
+  /** Total yang dilihat admin di form, sebelum potongan dari bonus_share_ids */
   total?: number;
 }

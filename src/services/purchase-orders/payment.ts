@@ -18,8 +18,8 @@ import { parseTransferProof } from './proof';
 import { updatePurchaseOrder } from './repository';
 import type { ClosePurchaseOrderInput, PayPurchaseOrderInput } from './types';
 import { lineTotal, parsePaidDate, sumLines } from './validation';
-import { billedTotal, dueNow } from './bill';
-import { billedLines, receivedLines } from './goods';
+import { billedTotal, dueNow, receivedValue } from './bill';
+import { billedLines } from './goods';
 import { finishFields } from './receipt';
 import { toView } from './view';
 
@@ -32,9 +32,9 @@ const kindOf = (order: PurchaseOrder): PurchasePaymentKind => {
   return depositOf(order) > (order.paid_amount ?? 0) ? 'deposit' : 'final';
 };
 
-/** Pembayaran penuh dirinci per barang; DP, pelunasan, dan yang sudah dipotong return cukup satu baris */
+/** Pembayaran penuh dirinci per barang; DP, pelunasan, dan yang dipotong supplier atau return cukup satu baris */
 const expenseLines = (order: PurchaseOrder, amount: number, label: string) => {
-  const lines = billedLines(order);
+  const lines = billedLines(order).filter(({ price }) => price > 0);
   if (amount !== sumLines(lines)) return [{ name: `${label} ${order.po_no}`, quantity: 1, unit: 'kali', price: amount, subtotal: amount }];
   return lines.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({
     name,
@@ -76,7 +76,7 @@ const refundUndelivered = async (order: PurchaseOrder, file: File, requester: Jw
   if (!order.paid_amount) return;
   // return yang memotong hutang mengurangi harga barang yang datang
   const credit = order.paid_at ? 0 : Number(order.credit_amount);
-  const amount = order.paid_amount + credit - sumLines(receivedLines(order));
+  const amount = order.paid_amount + credit - receivedValue(order);
   // selisih pembulatan bisa membuatnya nol
   if (amount <= 0) return;
   const proof = await saveOrderFile(parseTransferProof(file), order.id, 'FILE_PURCHASE_ORDER', requester, t);
@@ -115,7 +115,7 @@ export const closePurchaseOrderService = (id: string, input: ClosePurchaseOrderI
     if (status === 'ordered') throw new ConflictError('Belum ada barang yang datang. Batalkan PO-nya kalau tidak jadi');
     if (status === 'received') throw new ConflictError('Barang PO ini sudah selesai diterima');
     // yang sudah dibayar menutup harga barang yang datang berarti lunas; selebihnya masih hutang
-    const owed = sumLines(receivedLines(order)) - Number(order.credit_amount) - (order.paid_amount ?? 0);
+    const owed = receivedValue(order) - Number(order.credit_amount) - (order.paid_amount ?? 0);
     const settled = !order.paid_at && owed <= 0 && { paid_at: at, paid_by: by, paid_amount: order.paid_amount ?? 0, due_date: null };
     return { ...finishFields(order, at), ...settled, closed_at: at, closed_by: by, close_reason: reason };
   });

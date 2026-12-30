@@ -1,10 +1,15 @@
 import { buildSchedule, depositOf } from '../payment-terms/terms';
 import type PurchaseOrder from './model';
 import { sumLines } from './validation';
-import { billedLines } from './goods';
+import { billedLines, receivedLines } from './goods';
+
+const afterDiscount = ({ discount_amount }: PurchaseOrder, subtotal: number): number => Math.max(0, subtotal - Number(discount_amount));
+
+/** Harga barang yang datang. Potongan supplier tetap berlaku penuh walau sisanya tidak dikirim */
+export const receivedValue = (order: PurchaseOrder): number => afterDiscount(order, sumLines(receivedLines(order)));
 
 /** Yang harus dibayar ke supplier: harga barangnya, dipotong return yang disepakati sebelum lunas */
-export const billedTotal = (order: PurchaseOrder): number => Math.max(0, sumLines(billedLines(order)) - Number(order.credit_amount));
+export const billedTotal = (order: PurchaseOrder): number => Math.max(0, afterDiscount(order, sumLines(billedLines(order))) - Number(order.credit_amount));
 
 export const remainingBill = (order: PurchaseOrder): number =>
   order.paid_at || order.status === 'cancelled' ? 0 : Math.max(0, billedTotal(order) - (order.paid_amount ?? 0));

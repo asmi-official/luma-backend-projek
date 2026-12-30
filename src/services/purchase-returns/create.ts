@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid } from '../../utils/app-error';
+import { paidShare } from '../../utils/discount';
 import { parseEvidence } from '../../utils/file-signature';
 import type { JwtPayload } from '../../utils/jwt';
 import { formatPacked } from '../../utils/pack';
@@ -45,16 +46,17 @@ const toGoods = (items: ReturnedItem[]) => items.map(({ item: { name, unit, pack
 const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string) =>
   items.map(({ item, quantity }) => ({ return_order_id, purchase_order_item_id: item.id, quantity, owner_id }));
 
-/** Barang yang salah harganya sudah ditagih lewat debit note kembali dengan harga yang benar, supaya selisihnya tidak dibayar dua kali */
+/** Barang yang salah harganya sudah ditagih lewat debit note kembali dengan harga yang benar, supaya selisihnya tidak dibayar dua kali. Potongan supplier di PO ikut mengurangi nilainya */
 const toLines = async (order: PurchaseOrder, items: ReturnedItem[], own_return_id: string | null, t: Transaction) => {
   const claimed = await findClaimedPrices([order.id], t, own_return_id);
+  const share = paidShare(order);
   return items.flatMap(({ item, quantity }) => {
-    const price = Number(item.price);
+    const price = Number(item.price) * share;
     const claim = claimed.get(item.id);
     const corrected = claim ? roundQuantity(Math.max(0, quantity - claim.unclaimed)) : 0;
     if (corrected === 0) return [{ quantity, price }];
     if (claim!.is_waiting) throw new ConflictError(`Selisih harga ${item.name} masih ditagih lewat debit note. Tunggu jawaban supplier, atau batalkan dulu debit note-nya`);
-    return [{ quantity: corrected, price: claim!.agreed_price }, ...(quantity > corrected ? [{ quantity: roundQuantity(quantity - corrected), price }] : [])];
+    return [{ quantity: corrected, price: claim!.agreed_price * share }, ...(quantity > corrected ? [{ quantity: roundQuantity(quantity - corrected), price }] : [])];
   });
 };
 
@@ -116,10 +118,11 @@ export const getRevisableGoodsService = (id: string, requester: JwtPayload) =>
     const { order, own } = await lockProposal(id, requester, t);
     const available = await findReturnableAmounts([order.id], t);
     const claimed = await findClaimedPrices([order.id], t, id);
+    const share = paidShare(order);
     return order.items.flatMap(({ id: item_id, name, unit, pack_unit, pack_size, price }) => {
       const quantity = own.get(item_id) ?? 0;
       const rest = roundQuantity((available.get(item_id) ?? 0) + quantity);
-      return rest > 0 ? [{ item_id, name, unit, pack_unit, pack_size, price: Number(price), claimed: toCorrection(claimed.get(item_id)), rest, quantity }] : [];
+      return rest > 0 ? [{ item_id, name, unit, pack_unit, pack_size, price: Number(price) * share, claimed: toCorrection(claimed.get(item_id), share), rest, quantity }] : [];
     });
   });
 

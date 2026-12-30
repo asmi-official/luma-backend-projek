@@ -15,6 +15,7 @@ import {
   receiveGoods,
   resendPurchaseOrder,
 } from './controller';
+import { cancelShare, shareBonus } from '../bonus-shares/controller';
 import { getAgreedPrices } from '../supplier-agreements/controller';
 
 const router = Router();
@@ -34,6 +35,10 @@ router.post('/:id/payment', proof, payPurchaseOrder);
 router.get('/:id/payments/:paymentId/document', getPaymentDocument);
 router.post('/:id/payments/:paymentId/send', proof, resendPayment);
 router.post('/:id/payments/:paymentId/cancel', cancelPayment);
+// mengubah isi Sales Order, jadi perlu kedua menunya
+const sharing = requireMenu({ write: ['Sales Order'] });
+router.post('/:id/shares', sharing, shareBonus);
+router.post('/:id/shares/:shareId/cancel', sharing, cancelShare);
 router.post('/:id/close', proof, closePurchaseOrder);
 router.post('/:id/cancel', proof, cancelPurchaseOrder);
 

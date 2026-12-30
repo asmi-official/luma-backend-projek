@@ -58,32 +58,54 @@ const toStockUnit = (bought: { quantity: number; price: number }, pack: ReturnTy
   return { quantity, price: toUnitPrice(bought.price, pack.pack_size), ...pack };
 };
 
+const parseItemPrice = (item: PurchaseOrderItemInput | undefined, quantity: number, field: string): number => {
+  const price = parsePrice(item?.price, field);
+  if (lineTotal({ quantity, price }) < 1) throw invalid(field, 'Subtotal minimal Rp1');
+  return price;
+};
+
 const parseItem = (item: PurchaseOrderItemInput | undefined, i: number) => {
   const quantity = parseAmount(item?.quantity, `items[${i}].quantity`);
   if (quantity === 0) throw invalid(`items[${i}].quantity`, 'Jumlah harus lebih dari 0');
-  const price = parsePrice(item?.price, `items[${i}].price`);
-  if (lineTotal({ quantity, price }) < 1) throw invalid(`items[${i}].price`, 'Subtotal minimal Rp1');
+  const is_bonus = item?.is_bonus === true;
+  const price = is_bonus ? 0 : parseItemPrice(item, quantity, `items[${i}].price`);
   return {
     name: requireText(item?.name, `items[${i}].name`, 'Nama bahan', 255),
     ...toStockUnit({ quantity, price }, parsePack(item, `items[${i}]`), `items[${i}]`),
     unit_id: item?.unit_id ? assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan') : null,
     products: item?.products,
+    is_bonus,
   };
 };
 
 export type OrderLine = ReturnType<typeof parseItem>;
 
-export const parsePurchaseOrder = (input: CreatePurchaseOrderInput = {}) => {
-  const { items } = input;
+const parseDiscount = (value: unknown, subtotal: number): number => {
+  if (value === undefined || value === null || value === '') return 0;
+  const discount = Number(value);
+  if (!Number.isInteger(discount) || discount < 0) throw invalid('discount_amount', 'Potongan harus dalam rupiah');
+  if (discount >= subtotal) throw invalid('discount_amount', 'Potongan harus lebih kecil dari harga barangnya');
+  return discount;
+};
+
+const parseLines = (items: PurchaseOrderItemInput[] | undefined): OrderLine[] => {
   if (!Array.isArray(items) || items.length === 0) throw invalid('items', 'Barang wajib diisi minimal 1');
   if (items.length > MAX_ITEMS) throw invalid('items', `Maksimal ${MAX_ITEMS} barang per PO`);
   const lines = items.map(parseItem);
-  const names = lines.map(({ name }) => name.toLowerCase());
-  names.forEach((name, i) => {
-    if (names.indexOf(name) !== i) throw invalid(`items[${i}].name`, 'Barang yang sama tidak boleh dua kali');
+  if (lines.every(({ is_bonus }) => is_bonus)) throw invalid('items', 'Barang yang dibeli wajib diisi minimal 1');
+  lines.forEach(({ name, is_bonus }, i) => {
+    const first = lines.findIndex((line) => line.is_bonus === is_bonus && line.name.toLowerCase() === name.toLowerCase());
+    if (first !== i) throw invalid(`items[${i}].name`, 'Barang yang sama tidak boleh dua kali');
   });
-  const total = sumLines(lines);
-  if (total >= MAX_AMOUNT) throw invalid('items', 'Total PO terlalu besar');
+  return lines;
+};
+
+export const parsePurchaseOrder = (input: CreatePurchaseOrderInput = {}) => {
+  const lines = parseLines(input.items);
+  const subtotal = sumLines(lines);
+  if (subtotal >= MAX_AMOUNT) throw invalid('items', 'Total PO terlalu besar');
+  const discount_amount = parseDiscount(input.discount_amount, subtotal);
+  const total = subtotal - discount_amount;
 
   const needed_date = parseDate(input.needed_date, 'needed_date', 'Tanggal dibutuhkan');
   if (needed_date < wibDate(new Date())) throw invalid('needed_date', 'Tanggal dibutuhkan tidak boleh sudah lewat');
@@ -93,6 +115,7 @@ export const parsePurchaseOrder = (input: CreatePurchaseOrderInput = {}) => {
     needed_date,
     note: parseText(input.note, 'note', 'Catatan', 500),
     lines,
+    discount_amount,
     total,
     ...parseTerms(input, total),
   };

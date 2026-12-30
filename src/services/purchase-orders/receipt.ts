@@ -35,14 +35,18 @@ type Arrival = { lines: Map<string, ArrivalLine>; received_by: string; photo: Fi
 /** Yang diterima dan bonusnya masuk stok Inventory cabang pemesan. Balasannya id stok masuk per barang PO */
 const stockArrival = async (order: PurchaseOrder, { lines, notes }: Arrival, requester: JwtPayload, t: Transaction): Promise<Map<string, string>> => {
   const { company_id, owner_id } = order;
-  const kept = order.items.flatMap((item) => {
+  const arrived = order.items.flatMap((item) => {
     const line = lines.get(item.id);
     const quantity = line ? roundQuantity(line.quantity + line.bonus_quantity) : 0;
-    // bonusnya gratis, jadi harga yang dibayar dibagi semua yang masuk stok
-    return quantity > 0 ? [{ item, quantity, unit_cost: roundQuantity((item.price * line!.quantity) / quantity) }] : [];
+    return quantity > 0 ? [{ item, quantity, paid: item.price * line!.quantity }] : [];
+  });
+  const kept = arrived.map(({ item, quantity }) => {
+    // bonusnya gratis, jadi harga yang dibayar dibagi semua barang bernama sama yang masuk stok
+    const same = arrived.filter(({ item: { name } }) => name.toLowerCase() === item.name.toLowerCase());
+    return { item, quantity, unit_cost: roundQuantity(same.reduce((sum, { paid }) => sum + paid, 0) / same.reduce((sum, row) => sum + row.quantity, 0)) };
   });
   const batchIds = await receiveStock(
-    kept.map(({ item: { name, unit_id, products, pack_unit, pack_size }, ...arrived }) => ({ name, unit_id, products, pack_unit, pack_size, ...arrived })),
+    kept.map(({ item: { name, unit_id, products, pack_unit, pack_size }, ...stocked }) => ({ name, unit_id, products, pack_unit, pack_size, ...stocked })),
     { company_id, owner_id, user_id: requester.user_id, email: requester.email, notes },
     t
   );

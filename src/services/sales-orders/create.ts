@@ -5,6 +5,7 @@ import { ConflictError, TooManyRequestsError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
+import { attachShares, pickWaitingShares, sumDiscount } from '../bonus-shares/order';
 import { findBulkSellers } from '../company/business-type';
 import { assertWithinCredit } from '../customer-credits/service';
 import { signerName } from '../delivery-orders/lock';
@@ -40,7 +41,7 @@ const saveOrders = async (base: OrderBase, branch_ids: string[], lines: OrderLin
   const numbers = await generateSerialNumbers(key, ordered.length, t);
 
   const orders = ordered.map((company_id, index) => {
-    const total = sumLines(lines.filter((line) => line.company_id === company_id));
+    const total = sumLines(lines.filter((line) => line.company_id === company_id)) - Number(base.discount_amount ?? 0);
     return { ...base, id: randomUUID(), so_no: numbers[index]!, total, company_id };
   });
   const orderIds = new Map(orders.map((order) => [order.company_id, order.id]));
@@ -78,13 +79,17 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
 
     const { lines, save } = await applyOrderPromo(input ?? {}, { owner_id, company_id: branch.id, contact_phone: buyer.contact_phone }, await readOrderLines(amounts, [branch.id], t), requester, t);
     assertSameTotal(lines, input?.total);
-    const total = Math.round(sumLines(lines));
+    const shares = await pickWaitingShares(input?.bonus_share_ids, { owner_id, company_id: branch.id, customer_phone: buyer.contact_phone }, t);
+    const discount_amount = sumDiscount(shares);
+    const total = Math.round(sumLines(lines) - discount_amount);
+    if (discount_amount > 0 && total < 1) throw new ConflictError('Potongannya lebih besar dari harga pesanannya. Simpan untuk SO berikutnya');
     const terms = parseOrderTerms(input, total);
     await assertWithinCredit({ owner_id, contact_phone: buyer.contact_phone }, terms, total, t);
     const author = { created_by: requester.email, updated_by: requester.email };
-    const base = { ...buyer, ...author, ...terms, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
+    const base = { ...buyer, ...author, ...terms, discount_amount, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], lines, t);
     await save(order!.id, t);
+    await attachShares(order!.id, shares, owner_id, t);
     return order!.id;
   });
 };

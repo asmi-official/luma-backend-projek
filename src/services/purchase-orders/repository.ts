@@ -1,5 +1,6 @@
 import { literal, Op, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
+import { sharesInclude } from '../bonus-shares/repository';
 import Company from '../company/model';
 import PurchaseOrderItem, { type PurchaseOrderItemCreationAttributes } from '../purchase-order-items/model';
 import PurchaseReceiptItem, { type PurchaseReceiptItemCreationAttributes } from '../purchase-receipt-items/model';
@@ -33,6 +34,7 @@ const includeRelations = [
     separate: true,
     order: [['created_at', 'ASC']] as OrderItem[],
   },
+  sharesInclude,
   { model: PurchasePayment, as: 'payments', separate: true, order: [['created_at', 'ASC']] as OrderItem[] },
   { model: Company, as: 'company', attributes: ['id', 'company_name', 'address', 'phone'], paranoid: false },
 ];

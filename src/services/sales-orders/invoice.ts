@@ -10,7 +10,7 @@ import { billedTotal, isOpenBill, remainingBill, scheduleOf, transferredAmount }
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
 type InvoiceOrder = Pick<
   SalesOrder,
-  | 'so_no' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
+  | 'so_no' | 'discount_amount' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
   | 'paid_at' | 'check_code' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | 'deposit_refundable' | 'approved_at' | 'approved_by'
   | keyof PaymentTerms
 > & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'quantity' | 'price' | 'normal_price'>[] };
@@ -96,7 +96,7 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     company: { name: seller.company_name, address: seller.address, phone: seller.phone },
     parties: buildParties(order, payment),
     items: toPricedItems(order.items),
-    deductions: toDeductions(order.items, Number(order.total)),
+    deductions: toDeductions(order),
     total: { label: 'Total', amount: Number(order.total) },
     facts: buildFacts(order, payUrl),
     signatories: { title: 'Kedua pihak', both: buildSignatories(order, seller.company_name) },

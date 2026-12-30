@@ -8,13 +8,16 @@ type Item = Pick<SalesOrderItem, 'product_name' | 'unit' | 'pack_unit' | 'pack_s
 export const toPricedItems = (items: Item[]) =>
   items.map(({ product_name, quantity, unit, pack_unit, pack_size, price, normal_price }) => ({ name: product_name, quantity, unit, pack_unit, pack_size, price: Number(normal_price ?? price) }));
 
-/** Potongan promo di invoice. Siapa yang menanggungnya tidak pernah ditulis untuk customer */
-export const toDeductions = (items: Item[], total: number): { label: string; amount: number }[] => {
-  const discount = discountOf(items);
-  return discount > 0 ? [{ label: 'Harga barang', amount: total + discount }, { label: 'Potongan promo', amount: -discount }] : [];
+type Discounted = { items: Item[]; total: string | number; discount_amount: string | number };
+
+const listDiscounts = ({ items, discount_amount }: Omit<Discounted, 'total'>): { label: string; amount: number }[] =>
+  [{ label: 'Potongan promo', amount: discountOf(items) }, { label: 'Potongan', amount: Number(discount_amount) }].filter(({ amount }) => amount > 0);
+
+/** Potongan di invoice. Siapa yang menanggungnya tidak pernah ditulis untuk customer */
+export const toDeductions = ({ items, total, discount_amount }: Discounted): { label: string; amount: number }[] => {
+  const cuts = listDiscounts({ items, discount_amount });
+  const subtotal = Number(total) + cuts.reduce((sum, { amount }) => sum + amount, 0);
+  return cuts.length > 0 ? [{ label: 'Harga barang', amount: subtotal }, ...cuts.map(({ label, amount }) => ({ label, amount: -amount }))] : [];
 };
 
-export const discountFacts = (items: Item[]): { label: string; value: string }[] => {
-  const discount = discountOf(items);
-  return discount > 0 ? [{ label: 'Potongan promo', value: rupiah(discount) }] : [];
-};
+export const discountFacts = (order: Omit<Discounted, 'total'>): { label: string; value: string }[] => listDiscounts(order).map(({ label, amount }) => ({ label, value: rupiah(amount) }));

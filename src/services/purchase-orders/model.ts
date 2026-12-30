@@ -1,6 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../../databases';
 import type { BalanceDue, PaymentTerm, PaymentTerms } from '../payment-terms/terms';
+import type BonusShare from '../bonus-shares/model';
 import type Company from '../company/model';
 import type PurchaseOrderItem from '../purchase-order-items/model';
 import type PurchaseReceipt from '../purchase-receipts/model';
@@ -32,7 +33,10 @@ export interface PurchaseOrderAttributes extends PaymentTerms {
   /** 'YYYY-MM-DD' */
   needed_date: string;
   note: string | null;
+  /** Sudah dikurangi discount_amount */
   total: number;
+  /** Potongan harga dari supplier */
+  discount_amount: string | number;
   // nama saat itu, supaya dokumennya tetap terbaca walau akunnya berubah atau dihapus
   issued_by: string;
   /** PDF terakhir terkirim ke WhatsApp supplier; null = belum pernah berhasil */
@@ -79,6 +83,7 @@ export type PurchaseOrderCreationAttributes = Optional<
   | 'balance_due'
   | 'tempo_days'
   | 'due_date'
+  | 'discount_amount'
   | 'last_reminded_on'
   | 'credit_amount'
   | 'sent_at'
@@ -116,6 +121,7 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
   declare needed_date: string;
   declare note: string | null;
   declare total: number;
+  declare discount_amount: string;
   declare issued_by: string;
   declare sent_at: Date | null;
   declare check_code: string;
@@ -155,6 +161,8 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
   declare expenses: Purchase[];
   /** Bukti tiap pembayaran dan jawaban supplier, terlama dulu */
   declare payments: PurchasePayment[];
+  /** Bonus dan potongan yang dibagikan ke customer, termasuk yang sudah ditarik */
+  declare shares: BonusShare[];
 
   static associate(models: Record<string, any>): void {
     // foreign key-nya dibuat lewat migration
@@ -162,6 +170,7 @@ class PurchaseOrder extends Model<PurchaseOrderAttributes, PurchaseOrderCreation
     PurchaseOrder.hasMany(models['PurchaseReceipt'], { foreignKey: 'purchase_order_id', as: 'receipts', constraints: false });
     PurchaseOrder.hasMany(models['Purchase'], { foreignKey: 'purchase_order_id', as: 'expenses', constraints: false });
     PurchaseOrder.hasMany(models['PurchasePayment'], { foreignKey: 'purchase_order_id', as: 'payments', constraints: false });
+    PurchaseOrder.hasMany(models['BonusShare'], { foreignKey: 'purchase_order_id', as: 'shares', constraints: false });
     PurchaseOrder.belongsTo(models['Company'], { foreignKey: 'company_id', as: 'company', constraints: false });
   }
 }
@@ -189,6 +198,7 @@ PurchaseOrder.init(
         return Number(this.getDataValue('total'));
       },
     },
+    discount_amount: { type: DataTypes.DECIMAL(18, 2), allowNull: false, defaultValue: 0 },
     issued_by: { type: DataTypes.STRING, allowNull: false },
     sent_at: { type: DataTypes.DATE, allowNull: true },
     check_code: { type: DataTypes.UUID, allowNull: false, defaultValue: DataTypes.UUIDV4 },

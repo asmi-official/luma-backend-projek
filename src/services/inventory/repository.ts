@@ -229,7 +229,7 @@ export const findKnownMaterials = async (
          FROM inventory_items ii WHERE ii.inventory_id = l.inventory_id AND ii.deleted_at IS NULL
        ), '[]') AS products,
        (SELECT i.price FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id
-        WHERE o.company_id = :company_id AND o.status <> 'cancelled' AND lower(i.name) = lower(l.name)
+        WHERE o.company_id = :company_id AND o.status <> 'cancelled' AND NOT i.is_bonus AND lower(i.name) = lower(l.name)
         ORDER BY o.created_at DESC LIMIT 1) AS last_price,
        pack.pack_unit, pack.pack_size
      FROM latest l JOIN flex_params u ON u.id = l.unit_id

@@ -25,6 +25,15 @@ const buildParties = (order: PurchaseOrder): OfficialDocument['parties'] => [
   { label: 'Dikirim ke', name: order.company.company_name, lines: [order.delivery_address, `Dibutuhkan ${writeDay(new Date(order.needed_date))}`] },
 ];
 
+/** Isi tabel dokumen PO: bonusnya ditulis Rp 0, supaya supplier ikut menyetujuinya */
+export const toDocumentItems = ({ items }: PurchaseOrder) =>
+  items.map(({ name, quantity, unit, pack_unit, pack_size, price, is_bonus }) => ({ name: is_bonus ? `${name} (bonus, gratis)` : name, quantity, unit, pack_unit, pack_size, price }));
+
+const toDeductions = ({ total, discount_amount }: PurchaseOrder): OfficialDocument['deductions'] => {
+  const discount = Number(discount_amount);
+  return discount > 0 ? [{ label: 'Subtotal', amount: total + discount }, { label: 'Potongan dari supplier', amount: -discount }] : [];
+};
+
 export const noteFileName = ({ po_no, approved_at }: Pick<PurchaseOrder, 'po_no' | 'approved_at'>): string => `Purchase-Order-${po_no.replace(/\//g, '-')}${approved_at ? '-RESMI' : ''}.pdf`;
 
 /** PO untuk supplier, A4 */
@@ -37,7 +46,8 @@ export const renderPurchaseOrder = (order: PurchaseOrder): Promise<Buffer> => {
     status: describe(order),
     company: { name: company.company_name, address: company.address, phone: company.phone },
     parties: buildParties(order),
-    items: order.items.map(({ name, quantity, unit, pack_unit, pack_size, price }) => ({ name, quantity, unit, pack_unit, pack_size, price })),
+    items: toDocumentItems(order),
+    deductions: toDeductions(order),
     total: { label: 'Total', amount: order.total },
     facts: [
       ...(order.payment_term === 'full' ? [] : termSchedule(order).map((row) => ({ label: row.label, value: describeInstallment({ ...row, paid_at: null }) }))),

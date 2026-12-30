@@ -594,7 +594,7 @@ describe('klaim promo supplier', () => {
   const kembali = (jumlah: Record<string, number>, pending: string[] = []) => ({ refunded: new Map(Object.entries(jumlah)), pending: new Set(pending) });
 
   it('potongan hanya diklaim untuk barang yang tidak kembali, sebesar bagian yang ditanggung', () => {
-    const promo = { form: 'percent' as const, value: 5, products: barang, buy_quantity: null, free_quantity: null };
+    const promo = { form: 'percent' as const, value: 5, products: barang, buy_quantity: null, free_quantity: null, free_product: null };
     const item = { id: 'a', product_id: 'rose', quantity: 300, price: '23750', normal_price: '25000', is_bonus: false };
     const penuh = pakai([item], { given_amount: 375000, covered_amount: 375000 });
     assert.deepEqual(readClaim(promo, penuh, kembali({ a: 20 })), { state: 'ready', amount: 350000, quantity: 0 });
@@ -605,11 +605,12 @@ describe('klaim promo supplier', () => {
   });
 
   it('barang gratis mengikuti jumlah yang tetap dibeli', () => {
-    const promo = { form: 'goods' as const, value: 18000, products: barang, buy_quantity: 100, free_quantity: 5 };
+    const promo = { form: 'goods' as const, value: 18000, products: barang, buy_quantity: 100, free_quantity: 5, free_product: { id: 'rose', name: 'Rose', unit: 'botol' } };
     const usage = pakai(
       [
-        { id: 'a', product_id: 'rose', quantity: 300, price: '25000', normal_price: null, is_bonus: false },
-        { id: 'b', product_id: 'rose', quantity: 15, price: '0', normal_price: null, is_bonus: true },
+        { id: 'a', product_id: 'rose', product_name: 'Rose', quantity: 300, price: '25000', normal_price: null, is_bonus: false },
+        { id: 'c', product_id: null, product_name: 'Botol (Bonus)', quantity: 15, price: '0', normal_price: null, is_bonus: true },
+        { id: 'b', product_id: 'rose', product_name: 'Rose (Bonus)', quantity: 15, price: '0', normal_price: null, is_bonus: true },
       ],
       { given_quantity: 15, covered_quantity: 15 }
     );

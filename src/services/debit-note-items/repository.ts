@@ -72,7 +72,7 @@ export const findClaimableGoods = async ({ company_ids, order_ids, search, excep
          WHERE a.kind = 'price' AND a.supplier_id = o.supplier_id AND a.company_id = o.company_id AND lower(p.name) = lower(i.name) AND ${validAt('o.created_at')}
          ORDER BY a.approved_at DESC LIMIT 1
        ) agreed ON true
-       WHERE o.status IN ('partial', 'received')
+       WHERE o.status IN ('partial', 'received') AND NOT i.is_bonus
          ${company_ids ? 'AND o.company_id IN (:company_ids)' : ''} ${order_ids ? 'AND o.id IN (:order_ids)' : ''}
          ${search ? 'AND (o.po_no ILIKE :pattern OR o.supplier_name ILIKE :pattern)' : ''}
      ), ranked AS (

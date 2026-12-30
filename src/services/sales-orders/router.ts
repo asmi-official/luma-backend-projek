@@ -20,6 +20,7 @@ import {
   resendInvoice,
   writeOff,
 } from './controller';
+import { getWaitingShares } from '../bonus-shares/controller';
 import { previewOrderPromos } from '../trade-promos/controller';
 
 const router = Router();
@@ -33,6 +34,8 @@ router.use('/:id/deliveries', requireMenu({ write: ['Sales Order', 'Return'] }),
 
 // menagih, memberi waktu, dan menutup tagihan juga dilakukan dari menu Hutang Piutang
 const billing = requireMenu({ write: ['Sales Order', 'Hutang Piutang'] });
+// bonus dan potongan dari PO yang menunggu SO customer ini. Di atas /:id supaya tidak terbaca sebagai id
+router.get('/bonus-shares', requireMenu({ write: ['Sales Order'] }), getWaitingShares);
 router.get('/:id', billing, getSalesOrder);
 router.post('/:id/invoice', billing, resendInvoice);
 router.put('/:id/due-date', billing, extendDueDate);

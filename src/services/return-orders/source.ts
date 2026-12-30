@@ -1,6 +1,7 @@
 import type { Transaction, WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
+import { paidShare } from '../../utils/discount';
 import type { JwtPayload } from '../../utils/jwt';
 import { formatPacked } from '../../utils/pack';
 import { assertUuid } from '../../utils/quantity';
@@ -39,7 +40,7 @@ export const getReturnableDeliveriesService = async (requester: JwtPayload, { co
           unit,
           pack_unit,
           pack_size,
-          price,
+          price: Number(price) * paidShare(sales_order),
           rest: deliveredQuantity({ quantity, received_quantity }) - (returned.get(returnedKey(id, sales_order_item_id)) ?? 0),
         })),
       })),
@@ -61,7 +62,7 @@ export const getUnsentOrdersService = async (requester: JwtPayload, { company_id
     const [held, remaining] = [await sumUnfulfilled(ids, t), await findRemainingBills(ids, t)];
     return {
       count,
-      rows: rows.map(({ id: sales_order_id, so_no, buyer_name, started_at, items, deliveries }) => {
+      rows: rows.map(({ id: sales_order_id, so_no, buyer_name, started_at, items, deliveries, total, discount_amount }) => {
         const shipped = sumShipped(deliveries);
         return {
           id: sales_order_id,
@@ -70,7 +71,7 @@ export const getUnsentOrdersService = async (requester: JwtPayload, { company_id
           started_at,
           remaining: remaining.get(sales_order_id) ?? 0,
           has_shipped: shipped.size > 0,
-          items: items.map((item) => ({ item_id: item.id, product_name: item.product_name, unit: item.unit, pack_unit: item.pack_unit, pack_size: item.pack_size, price: item.price, quantity: item.quantity, rest: unsentOf(item, shipped, held) })),
+          items: items.map((item) => ({ item_id: item.id, product_name: item.product_name, unit: item.unit, pack_unit: item.pack_unit, pack_size: item.pack_size, price: Number(item.price) * paidShare({ total, discount_amount }), quantity: item.quantity, rest: unsentOf(item, shipped, held) })),
         };
       }),
     };
@@ -115,7 +116,7 @@ export const readSourceGoods = async ({ locked, delivery }: Source, own: Map<str
   const restOf = delivery ? await readDamagedRest(delivery, own, t) : await readUnsentRest(locked, own, t);
   return locked.order.items.flatMap(({ id, product_name, unit, pack_unit, pack_size, price }) => {
     const rest = restOf(id);
-    return rest === null || rest <= 0 ? [] : [{ item_id: id, name: product_name, unit, pack_unit, pack_size, price: Number(price), rest, quantity: own.get(id) ?? 0 }];
+    return rest === null || rest <= 0 ? [] : [{ item_id: id, name: product_name, unit, pack_unit, pack_size, price: Number(price) * paidShare(locked.order), rest, quantity: own.get(id) ?? 0 }];
   });
 };
 

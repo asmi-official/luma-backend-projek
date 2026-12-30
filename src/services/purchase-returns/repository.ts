@@ -82,7 +82,7 @@ export const findReturnableOrders = async (scope: WhereOptions, keyword: string 
   const [rows, count] = [
     await PurchaseOrder.findAll({
       where,
-      attributes: ['id', 'po_no', 'supplier_name', 'supplier_contact', 'paid_at', 'created_at'],
+      attributes: ['id', 'po_no', 'supplier_name', 'supplier_contact', 'paid_at', 'total', 'discount_amount', 'created_at'],
       include: [{ model: PurchaseOrderItem, as: 'items', attributes: ['id', 'purchase_order_id', 'name', 'unit', 'pack_unit', 'pack_size', 'price'], separate: true, order: [['name', 'ASC']] }],
       order: NEWEST,
       limit,

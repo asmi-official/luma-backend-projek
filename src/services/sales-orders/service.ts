@@ -9,6 +9,7 @@ import { toCustomerReturns } from '../return-orders/customer-view';
 import type SalesOrderItem from '../sales-order-items/model';
 import { assertWithinCredit } from '../customer-credits/service';
 import { describeHolds } from '../customer-credits/hold';
+import { findOrderShares } from '../bonus-shares/repository';
 import { createAdminOrder, createShopOrders } from './create';
 import { buildInvoice, resendOrderInvoice, sendOrderInvoice } from './delivery';
 import type SalesOrder from './model';
@@ -17,6 +18,7 @@ import { payableTotal, summarizeBill } from './bill';
 import type { SalesOrderAttributes, SalesOrderStatus } from './model';
 import { toCustomerDeliveries } from '../delivery-orders/customer-view';
 import { findAllSalesOrders, findBuyerSuppliers, findSalesOrders, lockSalesOrder, searchCondition, updateSalesOrder } from './repository';
+import type BonusShare from '../bonus-shares/model';
 import type TradePromoUsage from '../trade-promo-usages/model';
 import { findOrderUsages } from '../trade-promo-usages/repository';
 import { withStock } from './stock';
@@ -71,11 +73,15 @@ const toOrderPromo = (usage: TradePromoUsage | undefined) => {
   return { id, promo_no, name, form, funded_by, supplier_name, given_amount, covered_amount, given_quantity, covered_quantity, debit_note_id };
 };
 
+/** Hanya untuk penjual: customer tidak melihat nomor PO dan asal bonusnya */
+const toOrderBonus = ({ id, item, quantity, amount, purchase_order: { po_no } }: BonusShare) => ({ id, name: item?.name ?? null, unit: item?.unit ?? null, quantity, amount, po_no });
+
 /** Lengkap untuk layar penjual: stok, tagihan, dan tagihan telat yang menahan DO-nya */
 const toSellerView = async (orders: SalesOrder[], t: Transaction) => {
   const holds = await describeHolds(orders, t);
   const usages = new Map((await findOrderUsages(orders.map(({ id }) => id), t)).map((usage) => [usage.sales_order_id, usage]));
-  return (await withStock(orders, t)).map((row, i) => ({ ...row, promo: toOrderPromo(usages.get(orders[i]!.id)), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
+  const shares = await findOrderShares(orders.map(({ id }) => id), t);
+  return (await withStock(orders, t)).map((row, i) => ({ ...row, bonus_shares: shares.filter(({ sales_order_id }) => sales_order_id === orders[i]!.id).map(toOrderBonus), promo: toOrderPromo(usages.get(orders[i]!.id)), bill: summarizeBill(orders[i]!), hold: holds.get(orders[i]!.id) ?? null }));
 };
 
 export const readOwnOrder = async (id: string, requester: JwtPayload, t: Transaction): Promise<SalesOrder> => {

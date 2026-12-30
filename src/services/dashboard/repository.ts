@@ -286,7 +286,7 @@ export const findUnpaidFigures = async ({ company_ids, period }: Scope, t: Trans
          JOIN delivery_order_items di ON di.delivery_order_id = d.id
          JOIN sales_order_items i ON i.id = di.sales_order_item_id
          WHERE d.sales_order_id = o.id AND d.status <> 'cancelled' AND d.return_order_id IS NULL
-       ) AS shipped
+       ) * o.total / NULLIF(o.total + o.discount_amount, 0) AS shipped
        FROM sales_orders o WHERE o.company_id IN (:company_ids) AND ${RECEIVABLE}
      ), goods AS (SELECT LEAST(remaining, ROUND(shipped) - transferred) AS amount FROM bills)
      SELECT COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS unpaid, COUNT(*) FILTER (WHERE amount > 0) AS orders, (
