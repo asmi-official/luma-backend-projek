@@ -1,8 +1,12 @@
-import { QueryTypes, type Transaction } from 'sequelize';
+import { literal, Op, QueryTypes, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
+import Company from '../company/model';
 import DeliveryOrderItem, { type DeliveryOrderItemCreationAttributes } from '../delivery-order-items/model';
 import ReturnOrder from '../return-orders/model';
+import SalesOrderItem from '../sales-order-items/model';
+import SalesOrder from '../sales-orders/model';
 import DeliveryOrder, { type DeliveryOrderAttributes, type DeliveryOrderCreationAttributes } from './model';
+import type { DeliveryStage } from './types';
 
 /** Kolom DO untuk layar penjual */
 export const DELIVERY_ATTRIBUTES = [
@@ -26,6 +30,48 @@ export const createDeliveryOrder = async (delivery: DeliveryOrderCreationAttribu
 
 export const findDeliveryOrders = async (sales_order_id: string, t?: Transaction) =>
   DeliveryOrder.findAll({ where: { sales_order_id }, include: includeRelations, order: [['created_at', 'DESC']], transaction: t });
+
+/** Yang paling lama di jalan di atas; yang sudah selesai atau batal, yang terbaru di atas */
+const STAGES: Record<DeliveryStage, { where: WhereOptions; order: OrderItem[] }> = {
+  running: { where: { status: ['shipping', 'checking'] }, order: [['created_at', 'ASC'], ['id', 'ASC']] },
+  checking: { where: { status: 'checking' }, order: [['receipt_uploaded_at', 'ASC'], ['id', 'ASC']] },
+  received: { where: { status: 'received' }, order: [['received_at', 'DESC'], ['id', 'DESC']] },
+  cancelled: { where: { status: 'cancelled' }, order: [['cancelled_at', 'DESC'], ['id', 'DESC']] },
+};
+
+/** Nomor DO, nomor SO, nama usaha, atau nama penerima */
+const searchCondition = (keyword: string): WhereOptions => {
+  const pattern = sequelize.escape(`%${keyword.replace(/[\\%_]/g, '\\$&')}%`);
+  return literal(`("DeliveryOrder"."do_no" ILIKE ${pattern} OR "DeliveryOrder"."recipient_name" ILIKE ${pattern} OR EXISTS (
+    SELECT 1 FROM sales_orders s WHERE s.id = "DeliveryOrder"."sales_order_id" AND (s.so_no ILIKE ${pattern} OR s.buyer_name ILIKE ${pattern})))`);
+};
+
+export const findAllDeliveryOrders = async (scope: WhereOptions, stage: DeliveryStage, keyword: string | undefined, page: number, limit: number, t: Transaction) => {
+  const { where: state, order } = STAGES[stage];
+  const where = { [Op.and]: [scope, state, ...(keyword ? [searchCondition(keyword)] : [])] };
+  const rows = await DeliveryOrder.findAll({
+    where,
+    attributes: DELIVERY_ATTRIBUTES,
+    include: [
+      { model: DeliveryOrderItem, as: 'items', attributes: DELIVERY_ITEM_ATTRIBUTES, separate: true },
+      {
+        model: SalesOrder,
+        as: 'sales_order',
+        attributes: ['id', 'so_no', 'buyer_name'],
+        include: [
+          { model: SalesOrderItem, as: 'items', attributes: ['id', 'product_name', 'unit', 'quantity'], separate: true, order: [['product_name', 'ASC']] },
+          // cabang yang sudah dihapus tetap tampil di DO lama
+          { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
+        ],
+      },
+    ],
+    order,
+    limit,
+    offset: (page - 1) * limit,
+    transaction: t,
+  });
+  return { rows, count: await DeliveryOrder.count({ where, transaction: t }) };
+};
 
 export const findDeliveryOrderByCheckCode = async (check_code: string) => DeliveryOrder.findOne({ where: { check_code }, include: includeRelations });
 

@@ -1,11 +1,22 @@
 import type { Request, Response } from 'express';
-import { sendCreated, sendSuccess } from '../../utils/api-response';
+import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
 import { markOriginalService, resendDeliveryNoteService } from './courier';
 import { acceptReceiptService, receiveDeliveryOrderService, rejectReceiptService } from './receipt';
-import { cancelDeliveryOrderService, createDeliveryOrderService, getDeliveryNoteService } from './service';
+import { cancelDeliveryOrderService, createDeliveryOrderService, getDeliveryNoteService, getDeliveryOrdersService } from './service';
+import type { DeliveryListQuery } from './types';
 
 const ids = ({ params }: Request): [string, string] => [params['id'] as string, params['deliveryId'] as string];
+
+export const getDeliveryOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { page, limit } = parsePagination(req.query as Record<string, unknown>);
+    const { rows, count } = await getDeliveryOrdersService(req.user!, req.query as DeliveryListQuery, page, limit);
+    sendPaginated(res, rows, count, { page, limit }, 'Berhasil mengambil DO');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
 
 export const createDeliveryOrder = async (req: Request, res: Response): Promise<void> => {
   try {

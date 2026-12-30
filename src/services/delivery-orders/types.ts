@@ -1,3 +1,14 @@
+import type { DeliveryOrderStatus } from './model';
+
+/** running = POD-nya belum selesai: masih di jalan, atau fotonya belum dicek */
+export type DeliveryStage = Exclude<DeliveryOrderStatus, 'shipping'> | 'running';
+
+export interface DeliveryListQuery {
+  status?: string;
+  company_id?: string;
+  search?: string;
+}
+
 /** Isian saat DO diterima atau dibatalkan. Lewat multipart, items berupa teks JSON */
 export interface DeliveryOutcomeInput {
   /** [{ item_id, received, returned }]; saat dibatalkan cukup { item_id, returned }. returned = kembali ke gudang dan masih baik */

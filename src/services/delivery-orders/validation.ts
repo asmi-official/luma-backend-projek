@@ -1,3 +1,4 @@
+import type { DeliveryStage } from './types';
 import { invalid } from '../../utils/app-error';
 import { assertUuid } from '../../utils/quantity';
 import { parseText, requireText } from '../sales-orders/validation';
@@ -50,6 +51,14 @@ export const parseShipping = (input: CreateDeliveryOrderInput = {}) => ({
   address: requireText(input.address, 'address', 'Alamat kirim', 500),
   ...parseCourier(input),
 });
+
+const STAGES: DeliveryStage[] = ['running', 'checking', 'received', 'cancelled'];
+
+export const parseDeliveryStage = (value: unknown): DeliveryStage => {
+  const stage = STAGES.find((known) => known === (value || 'running'));
+  if (!stage) throw invalid('status', `Status harus salah satu dari: ${STAGES.join(', ')}`);
+  return stage;
+};
 
 export const parseDeliveryOrder = (input: CreateDeliveryOrderInput = {}) => ({
   quantities: parseQuantities(input.items, 'dikirim'),
