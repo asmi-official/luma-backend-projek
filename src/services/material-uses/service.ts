@@ -1,9 +1,10 @@
 import { QueryTypes, type Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { invalid } from '../../utils/app-error';
-import { roundQuantity } from '../../utils/quantity';
+import { roundMoney, roundQuantity } from '../../utils/quantity';
 import { planProducts, type MaterialTake, type ProductPlan } from '../inventory/materials';
-import { adjustRemaining, findProductBatches, lockBatches } from '../inventory/repository';
+import { syncProductCosts } from '../products/costing';
+import { adjustRemaining, findBatchProductIds, findProductBatches, lockBatches } from '../inventory/repository';
 import MaterialUse from './model';
 
 /** Dokumen yang memakai bahannya */
@@ -35,6 +36,7 @@ export const recordMaterialUses = async (
   if (uses.size === 0) return;
   await adjustRemaining(new Map([...uses.values()].map((use) => [use.inventory_id, -use.quantity])), email, t);
   await MaterialUse.bulkCreate([...uses.values()].map((use) => ({ ...use, ...source, owner_id })), { transaction: t });
+  await syncProductCosts(await findBatchProductIds([...uses.keys()], t), t);
 };
 
 /** Batal dipakai, jadi bahannya kembali ke stok masuk asalnya */
@@ -44,6 +46,23 @@ export const returnMaterials = async (source: UseSource, email: string, t: Trans
   await lockBatches(uses.map(({ inventory_id }) => inventory_id), t);
   await adjustRemaining(new Map(uses.map(({ inventory_id, quantity }) => [inventory_id, quantity])), email, t);
   await MaterialUse.update({ returned_at: new Date() }, { where: { id: uses.map(({ id }) => id) }, transaction: t });
+  await syncProductCosts(await findBatchProductIds(uses.map(({ inventory_id }) => inventory_id), t), t);
+};
+
+/** Biaya semua bahan satu produksi. Harganya dibaca ulang, karena bisa baru diisi selagi produksinya berjalan */
+export const readUsedCost = async (production_id: string, t: Transaction): Promise<number | null> => {
+  await sequelize.query(
+    `UPDATE material_uses m SET unit_cost = i.unit_cost FROM inventories i
+     WHERE i.id = m.inventory_id AND m.production_id = :production_id AND m.returned_at IS NULL`,
+    { replacements: { production_id }, type: QueryTypes.UPDATE, transaction: t }
+  );
+  return sumUseCosts(await MaterialUse.findAll({ where: { production_id, returned_at: null }, transaction: t }));
+};
+
+/** null kalau ada yang belum punya harga */
+export const sumUseCosts = (uses: Pick<MaterialUse, 'quantity' | 'unit_cost'>[]): number | null => {
+  if (uses.length === 0 || uses.some(({ unit_cost }) => unit_cost === null)) return null;
+  return roundMoney(uses.reduce((sum, { quantity, unit_cost }) => sum + quantity * unit_cost!, 0));
 };
 
 export type UsedMaterial = { name: string; unit: string; quantity: number; remaining: number };

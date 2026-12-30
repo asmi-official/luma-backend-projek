@@ -10,6 +10,7 @@ export interface CreateBatchInput {
   name: string;            // nama yang sama = barang yang sama, mis. Beras yang dibelanjakan lagi
   unit_id: string;
   stock: number | string;
+  total_cost?: number | string | null; // total di nota, untuk modal produk. null = belum tahu
   notes?: string | null;
   items: BatchItemInput[]; // minimal 1, setiap produk hanya sekali
 }
@@ -19,6 +20,7 @@ export interface UpdateBatchInput {
   name?: string;
   unit_id?: string;
   stock?: number | string;
+  total_cost?: number | string | null; // tidak dikirim = harga per satuannya tetap
   notes?: string | null;
   items?: BatchItemInput[];
 }

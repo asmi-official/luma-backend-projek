@@ -20,7 +20,8 @@ import { feedCanvas, fitToCanvas, STORY_CANVAS } from '../src/services/marketing
 import { comparePosts } from '../src/services/marketing-contents/evaluation';
 import { upcomingMoments } from '../src/services/marketing-contents/moments';
 import { categoryOn, mediaTypeFor, slotsBetween, weeklyHorizon, type SlotSchedule } from '../src/services/marketing-schedules/slots';
-import { countMakeable, planMaterials, planProducts } from '../src/services/inventory/materials';
+import { countMakeable, latestCost, planMaterials, planProducts, unpricedMaterials } from '../src/services/inventory/materials';
+import type { MaterialBatch } from '../src/services/inventory/repository';
 import { ratioProblem } from '../src/utils/image-size';
 import { turnsToSummarize } from '../src/services/ai-analyst/history';
 import { parseMarkdown, parseNumber, plain } from '../src/services/ai-analyst/file-maker/markdown';
@@ -35,16 +36,16 @@ import {
 } from '../src/utils/query-filter';
 
 describe('hitungan bahan', () => {
-  const batch = (id: string, name: string, remaining: number, per_product: number, lain = {}) =>
-    ({ id, product_id: 'kopi', name, unit: 'gram', conversion: 1, per_product, remaining, ...lain });
+  const batch = (id: string, name: string, remaining: number, per_product: number, lain = {}): MaterialBatch =>
+    ({ id, product_id: 'kopi', name, unit: 'gram', conversion: 1, per_product, remaining, unit_cost: null, ...lain });
 
   it('yang terlama dipakai dulu, dengan takaran dan satuannya sendiri', () => {
     const batches = [batch('lama', 'Susu', 100, 20), batch('baru', 'SUSU', 1, 0.01, { unit: 'kg', conversion: 1000 })];
     const { max, materials } = planMaterials(batches, 10);
     assert.equal(max, 105);
     assert.deepEqual(materials[0]!.uses, [
-      { inventory_id: 'lama', name: 'SUSU', unit: 'gram', quantity: 100 },
-      { inventory_id: 'baru', name: 'SUSU', unit: 'kg', quantity: 0.05 },
+      { inventory_id: 'lama', name: 'SUSU', unit: 'gram', quantity: 100, unit_cost: null },
+      { inventory_id: 'baru', name: 'SUSU', unit: 'kg', quantity: 0.05, unit_cost: null },
     ]);
     assert.deepEqual([materials[0]!.unit, materials[0]!.needed, materials[0]!.stock, materials[0]!.short], ['kg', 0.15, 1.1, 0]);
   });
@@ -53,6 +54,17 @@ describe('hitungan bahan', () => {
     assert.equal(countMakeable([batch('a', 'Susu', 100, 10), batch('b', 'Gula', 15, 5)]), 3);
     assert.equal(countMakeable([]), 0);
     assert.deepEqual([planMaterials([batch('a', 'Susu', 0.999999, 0.333333)], 3).max, planMaterials([batch('a', 'Susu', 1, 0.1)], 10).materials[0]!.short], [3, 0]);
+  });
+
+  it('biaya mengikuti belanja yang dipakai, dan belum ada selama satu bahan belum punya harga', () => {
+    const susu = [batch('lama', 'Susu', 100, 20, { unit_cost: 10 }), batch('baru', 'Susu', 1, 0.02, { unit: 'kg', conversion: 1000, unit_cost: 15000 })];
+    // 5 dari yang lama (100 gram), 5 dari yang baru (0,1 kg)
+    assert.equal(Math.round(planMaterials(susu, 10).cost!), 2500);
+    assert.deepEqual([planMaterials(susu, 1).cost, latestCost(susu), unpricedMaterials(susu)], [200, 300, []]);
+    // yang kurang dihitung dari harga belanja terakhir
+    assert.equal(planMaterials([batch('a', 'Susu', 0, 20, { unit_cost: 10 })], 2).cost, 400);
+    const gula = batch('g', 'Gula', 10, 1);
+    assert.deepEqual([planMaterials([...susu, gula], 1).cost, latestCost([...susu, gula]), unpricedMaterials([...susu, gula])], [null, null, ['Gula']]);
   });
 
   it('bahan yang dipakai dua produk tidak dihitung dua kali', () => {

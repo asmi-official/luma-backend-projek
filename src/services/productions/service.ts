@@ -3,18 +3,19 @@ import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
-import { assertUuid, formatQuantity, roundQuantity } from '../../utils/quantity';
+import { assertUuid, formatQuantity, roundMoney, roundQuantity } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { signerName } from '../delivery-orders/lock';
-import { planMaterials, type MaterialTake, type ProductPlan } from '../inventory/materials';
+import { planMaterials, type ProductPlan } from '../inventory/materials';
 import { findProductBatches } from '../inventory/repository';
-import { lockMaterials, recordMaterialUses, returnMaterials } from '../material-uses/service';
+import { lockMaterials, recordMaterialUses, returnMaterials, sumUseCosts } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import type Product from '../products/model';
 import { adjustProductStocks } from '../products/repository';
 import { getProductByIdService } from '../products/service';
 import { parseReason } from '../sales-orders/validation';
 import { OWNER_ROLE } from '../users/model';
+import { applyProductionCost } from './cost';
 import type Production from './model';
 import { createProduction, findAllProductions, findProduction, lockProduction, searchProductions, updateProduction } from './repository';
 import type { CreateProductionInput, FinishProductionInput, MaterialPlanQuery, ProductionListQuery } from './types';
@@ -23,18 +24,19 @@ import { parseCount, parseProduction, parseProductionStatus, parseResult } from 
 const NOT_FOUND = 'Produksi tidak ditemukan';
 
 /** Bahan yang diambil dari beberapa stok masuk dijumlahkan, karena yang membacanya hanya perlu total per bahan */
-const sumMaterials = (materials: Pick<MaterialTake, 'name' | 'unit' | 'quantity'>[]) => {
-  const totals = new Map<string, { name: string; unit: string; quantity: number }>();
-  for (const { name, unit, quantity } of materials) {
+const sumMaterials = (materials: Production['materials']) => {
+  const totals = new Map<string, { name: string; unit: string; quantity: number; cost: number | null }>();
+  for (const { name, unit, quantity, unit_cost } of materials) {
     const key = `${name.toLowerCase()} ${unit}`;
-    totals.set(key, { name, unit, quantity: roundQuantity((totals.get(key)?.quantity ?? 0) + quantity) });
+    const { quantity: before, cost } = totals.get(key) ?? { quantity: 0, cost: 0 };
+    totals.set(key, { name, unit, quantity: roundQuantity(before + quantity), cost: cost === null || unit_cost === null ? null : roundMoney(cost + quantity * unit_cost) });
   }
   return [...totals.values()];
 };
 
 const toView = (production: Production) => {
   const { owner_id: _owner, created_by: _created, updated_by: _updated, product, ...rest } = production.toJSON() as unknown as Production;
-  return { ...rest, product_stock: product.stock, materials: sumMaterials(production.materials) };
+  return { ...rest, product_stock: product.stock, material_cost: sumUseCosts(production.materials), materials: sumMaterials(production.materials) };
 };
 
 const readOwnProduction = async (id: string, requester: JwtPayload, t: Transaction): Promise<Production> => {
@@ -71,7 +73,7 @@ export const getMaterialPlanService = async (requester: JwtPayload, query: Mater
   return sequelize.transaction(async (t) => {
     const product = await readProducible(assertUuid(query.product_id, 'product_id', 'Produk'), requester, t);
     const { max, materials } = planMaterials(await findProductBatches([product.id], t), quantity);
-    return { max, materials: materials.map(({ uses: _uses, ...material }) => material) };
+    return { max, materials: materials.map(({ uses: _uses, cost: _cost, ...material }) => material) };
   });
 };
 
@@ -126,11 +128,13 @@ const lockRunning = async (id: string, requester: JwtPayload, t: Transaction): P
 /** Hanya hasil yang jadi yang masuk stok produk; bahan untuk yang gagal tetap terpakai */
 export const finishProductionService = (id: string, input: FinishProductionInput | undefined, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
-    const { product_id, quantity } = await lockRunning(id, requester, t);
+    const production = await lockRunning(id, requester, t);
+    const { product_id, quantity } = production;
     const result = parseResult(input, quantity);
+    const cost = await applyProductionCost(production, result.result_quantity, t);
     await adjustProductStocks(new Map([[product_id, result.result_quantity]]), requester.email, t);
     const finished = { finished_at: new Date(), finished_by: await signerName(requester, t) };
-    await updateProduction(id, { status: 'done', ...result, ...finished, updated_by: requester.email }, t);
+    await updateProduction(id, { status: 'done', ...result, ...cost, ...finished, updated_by: requester.email }, t);
     return toView(await readOwnProduction(id, requester, t));
   });
 

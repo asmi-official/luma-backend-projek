@@ -9,6 +9,7 @@ export interface InventoryAttributes {
   unit_id: string;         // satuan stock & remaining_stock, menunjuk flex_params UNIT
   stock: number;           // jumlah yang dibeli
   remaining_stock: number; // sisa dari stock
+  unit_cost: number | null;  // harga beli per 1 satuan stoknya, null = belum diisi
   notes?: string | null;
   user_id: string;
   owner_id: string;
@@ -23,7 +24,7 @@ export interface InventoryAttributes {
 export interface InventoryCreationAttributes
   extends Optional<
     InventoryAttributes,
-    'id' | 'notes' | 'deleted_at' | 'deleted_by'
+    'id' | 'unit_cost' | 'notes' | 'deleted_at' | 'deleted_by'
   > {}
 
 class Inventory
@@ -36,6 +37,7 @@ class Inventory
   declare unit_id: string;
   declare remaining_stock: number;
   declare stock: number;
+  declare unit_cost: number | null;
   declare notes: string | null;
   declare user_id: string;
   declare owner_id: string;
@@ -116,6 +118,15 @@ Inventory.init(
         notNull: { msg: 'Jumlah stok wajib diisi' },
         isDecimal: { msg: 'Jumlah stok harus berupa angka' },
         min: { args: [0], msg: 'Jumlah stok tidak boleh negatif' },
+      },
+    },
+    unit_cost: {
+      type: DataTypes.DECIMAL(20, 6),
+      allowNull: true,
+      // DECIMAL dibaca dari postgres sebagai string
+      get() {
+        const value = this.getDataValue('unit_cost');
+        return value === null || value === undefined ? null : Number(value);
       },
     },
     notes: {

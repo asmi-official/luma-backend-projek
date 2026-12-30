@@ -11,6 +11,8 @@ export interface MaterialUseAttributes {
   name: string;
   unit: string;
   quantity: number;
+  /** Harga per satuannya saat dipakai. null = belum diisi */
+  unit_cost: number | null;
   production_id: string | null;
   transaction_id: string | null;
   delivery_order_id: string | null;
@@ -21,7 +23,7 @@ export interface MaterialUseAttributes {
 
 export type MaterialUseCreationAttributes = Optional<
   MaterialUseAttributes,
-  'id' | 'production_id' | 'transaction_id' | 'delivery_order_id' | 'returned_at'
+  'id' | 'unit_cost' | 'production_id' | 'transaction_id' | 'delivery_order_id' | 'returned_at'
 >;
 
 class MaterialUse extends Model<MaterialUseAttributes, MaterialUseCreationAttributes> implements MaterialUseAttributes {
@@ -30,6 +32,7 @@ class MaterialUse extends Model<MaterialUseAttributes, MaterialUseCreationAttrib
   declare name: string;
   declare unit: string;
   declare quantity: number;
+  declare unit_cost: number | null;
   declare production_id: string | null;
   declare transaction_id: string | null;
   declare delivery_order_id: string | null;
@@ -50,6 +53,14 @@ MaterialUse.init(
       allowNull: false,
       get() {
         return Number(this.getDataValue('quantity'));
+      },
+    },
+    unit_cost: {
+      type: DataTypes.DECIMAL(20, 6),
+      allowNull: true,
+      get() {
+        const value = this.getDataValue('unit_cost');
+        return value === null || value === undefined ? null : Number(value);
       },
     },
     production_id: { type: DataTypes.UUID, allowNull: true },

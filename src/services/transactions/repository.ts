@@ -196,5 +196,16 @@ export const returnProductStock = async (transaction_id: string, updated_by: str
   );
 };
 
+/** Modal sesungguhnya dari bahan yang terpakai, hanya untuk produk yang modalnya otomatis */
+export const updateItemCosts = async (transaction_id: string, costs: Map<string, number>, t: Transaction): Promise<void> => {
+  if (costs.size === 0) return;
+  await sequelize.query(
+    `UPDATE transaction_items i SET cost_price = c.cost
+     FROM unnest(ARRAY[:ids]::uuid[], ARRAY[:costs]::numeric[]) AS c (id, cost)
+     WHERE i.transaction_id = :transaction_id AND i.product_id = c.id`,
+    { replacements: { transaction_id, ids: [...costs.keys()], costs: [...costs.values()] }, type: QueryTypes.UPDATE, transaction: t }
+  );
+};
+
 export const findMadeItems = async (transaction_id: string, t: Transaction) =>
   TransactionItem.findAll({ where: { transaction_id, made_to_order: true }, order: [['product_name', 'ASC']], transaction: t });

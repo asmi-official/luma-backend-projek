@@ -20,6 +20,11 @@ export interface ProductionAttributes {
   quantity: number;
   result_quantity: number | null;
   failure_note: string | null;
+  // modal per hasil yang jadi; null = belum selesai, atau ada bahan yang belum punya harga
+  unit_cost: number | null;
+  // stok dan modal produknya tepat sebelum hasilnya masuk; null = modal produknya diketik sendiri
+  stock_before: number | null;
+  cost_before: number | null;
   worker_name: string;
   // nama saat itu, supaya dokumennya tetap terbaca walau akunnya berubah atau dihapus
   started_by: string;
@@ -36,7 +41,7 @@ export interface ProductionAttributes {
 
 export type ProductionCreationAttributes = Optional<
   ProductionAttributes,
-  'status' | 'result_quantity' | 'failure_note' | 'finished_at' | 'finished_by' | 'cancelled_at' | 'cancelled_by' | 'cancel_reason'
+  'status' | 'unit_cost' | 'stock_before' | 'cost_before' | 'result_quantity' | 'failure_note' | 'finished_at' | 'finished_by' | 'cancelled_at' | 'cancelled_by' | 'cancel_reason'
 >;
 
 class Production extends Model<ProductionAttributes, ProductionCreationAttributes> implements ProductionAttributes {
@@ -49,6 +54,9 @@ class Production extends Model<ProductionAttributes, ProductionCreationAttribute
   declare quantity: number;
   declare result_quantity: number | null;
   declare failure_note: string | null;
+  declare unit_cost: number | null;
+  declare stock_before: number | null;
+  declare cost_before: number | null;
   declare worker_name: string;
   declare started_by: string;
   declare finished_at: Date | null;
@@ -74,6 +82,16 @@ class Production extends Model<ProductionAttributes, ProductionCreationAttribute
   }
 }
 
+// DECIMAL dibaca dari postgres sebagai string
+const moneyColumn = (name: 'unit_cost' | 'cost_before') => ({
+  type: DataTypes.DECIMAL(14, 2),
+  allowNull: true,
+  get(this: Production) {
+    const value = this.getDataValue(name);
+    return value === null || value === undefined ? null : Number(value);
+  },
+});
+
 Production.init(
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
@@ -85,6 +103,9 @@ Production.init(
     quantity: { type: DataTypes.INTEGER, allowNull: false },
     result_quantity: { type: DataTypes.INTEGER, allowNull: true },
     failure_note: { type: DataTypes.STRING(200), allowNull: true },
+    unit_cost: moneyColumn('unit_cost'),
+    stock_before: { type: DataTypes.INTEGER, allowNull: true },
+    cost_before: moneyColumn('cost_before'),
     worker_name: { type: DataTypes.STRING(100), allowNull: false },
     started_by: { type: DataTypes.STRING, allowNull: false },
     finished_at: { type: DataTypes.DATE, allowNull: true },

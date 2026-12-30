@@ -1,6 +1,8 @@
 import type { Transaction } from 'sequelize';
 import { countMakeable, findMissingMaterials, planMaterials } from '../inventory/materials';
 import { findProductBatches } from '../inventory/repository';
+import { readCostDetail } from './costing';
+import { roundMoney } from '../../utils/quantity';
 import type Product from './model';
 import { findProductStocks } from './repository';
 
@@ -31,8 +33,13 @@ export const readAvailableStocks = async (ids: string[], t: Transaction): Promis
   return (id) => stocks.get(id) ?? NO_STOCK;
 };
 
-/** Bahan untuk satu produk dengan sisanya, dan berapa yang bisa dibuat sekarang */
+/** Bahan untuk satu produk dengan sisa dan biayanya, dan berapa yang bisa dibuat sekarang */
 export const readRecipe = async (product_id: string, t: Transaction) => {
-  const { max, materials } = planMaterials(await findProductBatches([product_id], t), 1);
-  return { max, materials: materials.map(({ name, unit, needed, stock }) => ({ name, unit, needed, stock })) };
+  const batches = await findProductBatches([product_id], t);
+  const { max, materials } = planMaterials(batches, 1);
+  return {
+    max,
+    ...(await readCostDetail(batches, product_id, t)),
+    materials: materials.map(({ name, unit, needed, stock, cost }) => ({ name, unit, needed, stock, cost: cost === null ? null : roundMoney(cost) })),
+  };
 };

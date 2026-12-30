@@ -1,8 +1,9 @@
 import type { Transaction } from 'sequelize';
 import { lockMaterials, recordMaterialUses, returnMaterials } from '../material-uses/service';
+import { toAutoCosts } from '../products/costing';
 import type { SoldProduct } from '../notifications/events';
 import type SalesTransaction from './model';
-import { findMadeItems, reduceProductStock, returnProductStock } from './repository';
+import { findMadeItems, reduceProductStock, returnProductStock, updateItemCosts } from './repository';
 
 export type ReducedProduct = SoldProduct & { is_short: boolean };
 
@@ -10,7 +11,9 @@ export type ReducedProduct = SoldProduct & { is_short: boolean };
 const useMaterials = async ({ id, owner_id }: SalesTransaction, email: string, t: Transaction): Promise<ReducedProduct[]> => {
   const items = await findMadeItems(id, t);
   if (items.length === 0) return [];
-  const plans = await lockMaterials(new Map(items.map(({ product_id, quantity }) => [product_id, quantity])), t);
+  const quantities = new Map(items.map(({ product_id, quantity }) => [product_id, quantity]));
+  const plans = await lockMaterials(quantities, t);
+  await updateItemCosts(id, await toAutoCosts(plans, quantities, t), t);
   await recordMaterialUses(plans.values(), { transaction_id: id }, { owner_id, email }, t);
   return items.map(({ product_id, product_name, quantity }) => {
     const { max } = plans.get(product_id)!;

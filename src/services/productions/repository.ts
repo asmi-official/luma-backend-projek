@@ -7,7 +7,7 @@ import Production, { type ProductionAttributes, type ProductionCreationAttribute
 
 // produk dan cabang yang sudah dihapus tetap tampil di produksi lama
 const includeRelations = [
-  { model: MaterialUse, as: 'materials', attributes: ['production_id', 'name', 'unit', 'quantity'], separate: true, order: [['name', 'ASC']] as OrderItem[] },
+  { model: MaterialUse, as: 'materials', attributes: ['production_id', 'name', 'unit', 'quantity', 'unit_cost'], separate: true, order: [['name', 'ASC']] as OrderItem[] },
   { model: Product, as: 'product', attributes: ['id', 'stock'], paranoid: false },
   { model: Company, as: 'company', attributes: ['id', 'company_name'], paranoid: false },
 ];

@@ -8,9 +8,11 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
   products: [
     'GET /products: daftar produk. Query: page, limit (maks. 100), search, filter',
     'GET /products/:id',
-    'GET /products/:id/materials: bahan untuk satu produk, sisanya di Inventory, dan berapa yang bisa dibuat (max)',
+    'GET /products/:id/materials: bahan untuk satu produk, sisanya di Inventory, biayanya, dan berapa yang bisa dibuat (max)',
     'GET /products/:id/sales-analytics: penjualan 30 hari terakhir satu produk',
-    'POST /products: company_id?, name, category, category_id, unit, cost_price, sell_price, stock, made_to_order? (true = dibuat saat dipesan: bahannya yang terpotong, stock diabaikan), description?, active?, bulk_price? (harga partai), min_order?, lead_time_days? (cabang Supply Chain atau Keduanya)',
+    'POST /products: company_id?, name, category, category_id, unit, cost_price, auto_cost? (true = modal dihitung dari harga bahan), extra_cost? (biaya lain per produk), sell_price, stock, made_to_order? (true = dibuat saat dipesan: bahannya yang terpotong, stock diabaikan), description?, active?, bulk_price? (harga partai), min_order?, lead_time_days? (cabang Supply Chain atau Keduanya)',
+    'GET /products/auto-costs?company_id=: produk lama yang modalnya sudah bisa dihitung dari bahan',
+    'POST /products/auto-costs: company_id, product_ids[]',
     'POST /products/copy: from_company_id, company_ids[], product_ids[]?, update_existing?, update_price?',
     'PUT /products/:id: hanya isian yang berubah',
     'DELETE /products/:id',
@@ -45,7 +47,7 @@ export const API_ENDPOINTS: Record<ApiModuleKey, string[]> = {
   inventory: [
     'GET /inventories/batches: stok bahan yang masuk',
     'GET /inventories/batches/:id',
-    'POST /inventories/batches: company_id, name, unit_id, stock, notes?, items: [{ product_id, quantity, unit_id }]',
+    'POST /inventories/batches: company_id, name, unit_id, stock, total_cost? (total di nota), notes?, items: [{ product_id, quantity, unit_id }]',
     'PUT /inventories/batches/:id: isian yang berubah; items yang dikirim mengganti semuanya',
     'DELETE /inventories/batches/:id',
   ],

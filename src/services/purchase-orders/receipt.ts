@@ -37,10 +37,11 @@ const stockArrival = async (order: PurchaseOrder, { lines, notes }: Arrival, req
   const kept = order.items.flatMap((item) => {
     const line = lines.get(item.id);
     const quantity = line ? roundQuantity(line.quantity + line.bonus_quantity) : 0;
-    return quantity > 0 ? [{ item, quantity }] : [];
+    // bonusnya gratis, jadi harga yang dibayar dibagi semua yang masuk stok
+    return quantity > 0 ? [{ item, quantity, unit_cost: roundQuantity((item.price * line!.quantity) / quantity) }] : [];
   });
   const batchIds = await receiveStock(
-    kept.map(({ item: { name, unit_id, products }, quantity }) => ({ name, unit_id, products, quantity })),
+    kept.map(({ item: { name, unit_id, products }, ...arrived }) => ({ name, unit_id, products, ...arrived })),
     { company_id, owner_id, user_id: requester.user_id, email: requester.email, notes },
     t
   );

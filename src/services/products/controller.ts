@@ -8,6 +8,7 @@ import {
   updateProductService,
   deleteProductService,
 } from './service';
+import { applyAutoCostsService, getCostSuggestionsService } from './auto-costs';
 import { startProductCopyService } from './copy';
 import { sendStartedCopy } from '../copy-jobs/controller';
 import { getProductSalesAnalyticsService } from './sales-analytics';
@@ -121,6 +122,22 @@ export const getProductRecipe = async (req: Request, res: Response): Promise<voi
   try {
     const recipe = await sequelize.transaction((t) => getProductRecipeService(req.params['id'] as string, req.user!, t));
     sendSuccess(res, recipe, 'Berhasil mengambil bahan produk');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const getCostSuggestions = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await getCostSuggestionsService(req.user!, req.query['company_id']), 'Berhasil menghitung modal produk');
+  } catch (err) {
+    handleError(err, res);
+  }
+};
+
+export const applyAutoCosts = async (req: Request, res: Response): Promise<void> => {
+  try {
+    sendSuccess(res, await applyAutoCostsService(req.body ?? {}, req.user!), 'Modal produk sekarang dihitung otomatis');
   } catch (err) {
     handleError(err, res);
   }
