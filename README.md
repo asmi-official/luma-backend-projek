@@ -603,6 +603,7 @@ Aturan:
 |--------|-----|------|-----------|
 | GET | `/:company_id` | Tanpa login | Nama, alamat, jam buka, produk aktif, dan `payment_methods` satu cabang. Dibuka dari QR code di menu Cabang |
 
+- `promo` = `{ name, discount_type, discount_value, end_date, start_time, end_time }` untuk label di menu; `null` kalau promonya tidak membuat produknya lebih murah
 - `price` sudah dikurangi promo yang sedang berjalan, dihitung sama dengan Kasir; belum termasuk pajak (`branch.tax_rate`)
 - Terbuka untuk siapa pun yang punya link-nya: harga modal, jumlah stok (hanya `is_available`), dan data pemilik tidak pernah dikirim
 
@@ -626,8 +627,10 @@ Aturan:
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/:id` | Tanpa login | Nama usaha, cabang berjenis `Supply Chain` atau `Keduanya`, dan produk aktif yang punya `bulk_price` di cabang itu. `id` = company Pusat |
+| POST | `/:id/promos` | Tanpa login | Menghitung promo untuk isi keranjang `{ items: [{ product_id, quantity, packs, pack_size }] }`, satu baris per cabang: `name`, `benefit`, `discount`, `free`, `missing` (kurang berapa lagi), `is_limited` (sisa limitnya kurang), `has_others`. Tidak menyimpan apa pun |
 
 - 404 kalau tidak ada cabang yang menerima pesanan partai
+- `products[].promo` = label promo Sales Order (`trade-promos`) yang berlaku untuk semua customer dan limitnya masih ada. Promo untuk customer tertentu tidak ditampilkan; admin memasangnya lewat Sales Order. Nama supplier tidak pernah dikirim
 - `branches[].sells_direct` = cabang itu juga punya menu eceran di `/customer-menus/:company_id`
 - Harga modal, jumlah stok, dan data pemilik tidak pernah dikirim
 
@@ -643,6 +646,7 @@ Untuk semua akun yang login. Pembeli baru mendaftar lewat `/users/register` deng
 
 - `quantity` = satuan lepas dan `packs` = satuan besar (`pack_size` = isi yang dilihat pemesan, 409 kalau sudah berubah). Keduanya boleh diisi sekaligus dan menjadi dua baris SO. Semua `quantity` dan `price` di balasan SO, DO, PO, dan Return tetap per satuan kecil; `pack_unit` dan `pack_size` menandai baris yang dibeli per satuan besar
 - Harga dan minimal order dibaca dari server; 409 kalau `total` berbeda atau jumlahnya kurang dari `min_order`
+- Promonya dipasang otomatis: satu promo per SO, yang paling hemat, dan `total` sudah dikurangi potongannya. Limitnya terpakai sejak pesanan dikirim dan kembali kalau ditolak; supplier baru melihatnya sesudah pesanan diterima
 - Maksimal 5 kali pesan per menit per akun (429)
 
 ### Supplier — `/api/suppliers`

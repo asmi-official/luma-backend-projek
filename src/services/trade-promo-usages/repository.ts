@@ -7,6 +7,8 @@ import TradePromoUsage, { type TradePromoUsageCreationAttributes } from './model
 
 export const createUsage = async (usage: TradePromoUsageCreationAttributes, t: Transaction) => TradePromoUsage.create(usage, { transaction: t });
 
+export const createUsages = async (usages: TradePromoUsageCreationAttributes[], t: Transaction) => TradePromoUsage.bulkCreate(usages, { transaction: t });
+
 const ORDER = {
   model: SalesOrder,
   as: 'sales_order',

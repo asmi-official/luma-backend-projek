@@ -11,6 +11,7 @@ import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { notifySalesOrders } from '../notifications/events';
 import { findShop } from '../shops/service';
+import { applyShopPromos } from '../trade-promos/shop';
 import { applyOrderPromo } from '../trade-promos/use';
 import { OWNER_ROLE } from '../users/model';
 import { readOrderLines, sumLines, type OrderLine } from './lines';
@@ -57,10 +58,11 @@ export const createShopOrders = async (input: CreateSalesOrderInput | undefined,
   return sequelize.transaction(async (t) => {
     const { owner_id, branches } = await findShop(shop_id, t);
     const branch_ids = branches.map(({ id }) => id);
-    const lines = await readOrderLines(amounts, branch_ids, t);
+    const { lines, save } = await applyShopPromos(branch_ids, owner_id, await readOrderLines(amounts, branch_ids, t), t);
     assertSameTotal(lines, input?.total);
     const author = { created_by: requester.email, updated_by: requester.email };
     const orders = await saveOrders({ ...buyer, ...author, buyer_id: requester.user_id, owner_id }, branch_ids, lines, t);
+    await save(orders);
     await notifySalesOrders(orders, t);
     return orders.map(({ id }) => id);
   });

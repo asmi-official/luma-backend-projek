@@ -2260,6 +2260,69 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     return { ...usaha, pcs, supplier_id, hariIni, isian, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo };
   };
 
+  it('promo di toko online: label, potongan otomatis di keranjang, dan pemakaiannya ikut tercatat di SO', async () => {
+    const { owner, pusat, rose, PHONE, promo, link, setujuPromo, pesanPromo, bacaPromo } = await setupPromo('PromoToko');
+    const surat = await promo();
+    const etalase = async () => (await link(`/shops/${pusat}`)).body.data.products.find((row: any) => row.id === rose).promo;
+    const keranjang = async (quantity: number) => (await link(`/shops/${pusat}/promos`, { items: [{ product_id: rose, quantity }] })).body.data;
+    // belum disetujui supplier
+    assert.deepEqual([await etalase(), await keranjang(20)], [null, []]);
+    await setujuPromo(surat.id);
+    const label = await etalase();
+    assert.deepEqual([label.name, label.label, label.min_quantity], ['Promo Rose', 'Diskon 5%', 10]);
+    const [kurang] = await keranjang(4);
+    assert.deepEqual([kurang.missing, kurang.discount], [6, 0]);
+    const [dapat] = await keranjang(20);
+    assert.deepEqual([dapat.missing, dapat.discount, dapat.is_limited, dapat.company_id], [0, 10000, false, pusat]);
+    assert.equal(/Wangi Abadi/.test(JSON.stringify([label, dapat])), false);
+
+    const pembeliBaru = async () => {
+      const phone = `08${crypto.randomInt(1e9, 9e9)}`;
+      const res = await post('/api/users/register', { full_name: 'Rina', email: `rina-${phone}@luma.test`, phone, password: 'rahasia123', role: 'Pembeli', agree: true });
+      const pembeli = api(((await res.json()) as any).data.access_token);
+      return (quantity: number, total: number) =>
+        pembeli('POST', '/buyer-orders', { shop_id: pusat, buyer_name: 'Toko Harum', contact_name: 'Rina', contact_phone: PHONE, address: 'Jl. Contoh 10', items: [{ product_id: rose, quantity }], total });
+    };
+    const [pesan, pesanLain] = [await pembeliBaru(), await pembeliBaru()];
+    assert.equal((await pesan(20, 200000)).status, 409);
+    const dibuat = await pesan(20, 190000);
+    assert.equal(dibuat.status, 201, JSON.stringify(dibuat.body));
+    const [so] = dibuat.body.data;
+    assert.deepEqual([Number(so.total), so.status, /Wangi Abadi|covered/.test(JSON.stringify(so))], [190000, 'waiting', false]);
+
+    // admin melihat promonya sebelum menerima; supplier baru melihat pesanannya sesudah diterima
+    const dilihatAdmin = (await owner('GET', `/sales-orders/${so.id}`)).body.data;
+    assert.deepEqual([dilihatAdmin.promo.promo_no, dilihatAdmin.promo.covered_amount], [surat.promo_no, 10000]);
+    const laporan = async () => (await link(`/supplier-promos/${surat.id}`)).body.data.usages.length;
+    assert.deepEqual([(await bacaPromo(surat.id)).used.rest, (await bacaPromo(surat.id)).usages[0].claim.state, await laporan()], [10000, 'waiting', 0]);
+    // sisa limit 10.000, sedangkan 5% dari 400.000 adalah 20.000
+    const [sebatas] = await keranjang(40);
+    assert.deepEqual([sebatas.discount, sebatas.is_limited], [10000, true]);
+    assert.equal((await owner('POST', `/sales-orders/${so.id}/reject`, { reason: 'Stok habis' })).status, 200);
+    assert.equal((await bacaPromo(surat.id)).used.rest, 20000);
+    const lagi = (await pesan(20, 190000)).body.data[0];
+    assert.equal((await owner('POST', `/sales-orders/${lagi.id}/confirm`, { payment_term: 'full' })).body.data.total, '190000.00');
+    assert.equal(await laporan(), 1);
+
+    // dua pembeli bersamaan: sisa limitnya hanya cukup untuk satu
+    const bersamaan = await Promise.all([pesan(20, 190000), pesanLain(20, 190000)]);
+    assert.deepEqual(bersamaan.map(({ status }) => status).sort(), [201, 409]);
+    assert.deepEqual([await etalase(), await keranjang(20)], [null, []]);
+    assert.equal((await pesanLain(20, 200000)).status, 201);
+
+    // satu pesanan satu promo, yang paling hemat; yang khusus customer tertentu hanya lewat admin
+    const sendiri = { funded_by: 'self', supplier_id: undefined, claim_until: undefined, budget: undefined };
+    await promo({ ...sendiri, name: 'Potongan Kecil', form: 'amount', value: 100 });
+    const gratis = { name: 'Bonus Rose', form: 'goods', buy_quantity: 10, free_quantity: 1, free_product_id: rose, value: undefined, min_quantity: undefined };
+    await promo({ ...sendiri, ...gratis });
+    const khusus = await promo({ ...sendiri, name: 'Khusus', value: 50, customers: [{ name: 'Toko Harum', phone: PHONE }] });
+    const [bonus] = await keranjang(20);
+    assert.deepEqual([bonus.name, bonus.free.quantity, bonus.discount, bonus.has_others], ['Bonus Rose', 2, 0, true]);
+    const denganBonus = (await pesanLain(20, 200000)).body.data[0];
+    assert.deepEqual(denganBonus.items.map((row: any) => [row.is_bonus, row.quantity]).sort(), [[false, 20], [true, 2]]);
+    assert.equal((await pesanPromo(khusus.id, 20, 100000)).status, 201);
+  });
+
   it('promo supplier: disetujui dulu, dipotong di SO sebatas limitnya, lalu diklaim dengan memotong tagihan', async () => {
     const { owner, pusat, rose, PHONE, pcs, supplier_id, hariIni, isian, promo, link, setujuPromo, pesanPromo, selesaikan, bacaPromo, kirimFile, tagihan, cek } = await setupPromo('PromoUang');
     const salah = async (lain: object) => (await owner('POST', '/trade-promos', { ...isian, ...lain })).body.errors[0].field;
@@ -4134,8 +4197,8 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     assert.equal(body.data.branch.tax_rate, 10);
     const base = { category: 'Makanan', description: null, photo_url: null };
     assert.deepEqual(body.data.products, [
-      { ...base, id: teh, name: 'Es Teh', normal_price: 5000, price: 5000, is_available: false },
-      { ...base, id: nasi, name: 'Nasi Goreng', normal_price: 20000, price: 16000, is_available: true },
+      { ...base, id: teh, name: 'Es Teh', normal_price: 5000, price: 5000, promo: null, is_available: false },
+      { ...base, id: nasi, name: 'Nasi Goreng', normal_price: 20000, price: 16000, promo: { name: 'Hemat', discount_type: 'percentage', discount_value: 20, end_date: '2099-01-01', start_time: null, end_time: null }, is_available: true },
     ]);
 
     assert.deepEqual((await buka(await cabang('Kosong'))).body.data.products, []);

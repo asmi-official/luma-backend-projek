@@ -3,7 +3,7 @@ import { renderOfficialDocument, writeTime, type Mark, type OfficialDocument, ty
 import { rupiah } from '../../utils/pdf';
 import { formatQuantity } from '../../utils/quantity';
 import { writeDay } from '../../utils/pdf';
-import type { UsageView } from '../trade-promo-usages/claim';
+import { isReportable, type UsageView } from '../trade-promo-usages/claim';
 import { lastProposal } from './agreement';
 import { describeTerms } from './describe';
 import type TradePromo from './model';
@@ -77,7 +77,7 @@ export const usageTable = ({ form, products, free_product }: Pick<TradePromo, 'f
 };
 
 export const renderPromoReport = (promo: TradePromo, usages: UsageView[]): Promise<Buffer> => {
-  const rows = usages.filter(({ claim }) => claim.state !== 'cancelled');
+  const rows = usages.filter(isReportable);
   const isGoods = promo.form === 'goods';
   const spent = rows.reduce((sum, row) => sum + (isGoods ? row.covered_quantity : row.covered_amount), 0);
   const write = (value: number) => (isGoods ? `${formatQuantity(value)} ${promo.free_product!.unit}` : rupiah(value));

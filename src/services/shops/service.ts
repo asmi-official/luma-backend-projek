@@ -5,6 +5,10 @@ import { isUuid } from '../../utils/quantity';
 import { findBulkSellers } from '../company/business-type';
 import { findAllCompanies, findCompanyById } from '../company/repository';
 import { findBulkProducts } from '../products/repository';
+import { readOrderLines } from '../sales-orders/lines';
+import type { OrderItemInput } from '../sales-orders/types';
+import { parseOrderItems } from '../sales-orders/validation';
+import { describeCartPromos, findShopPromos, labelProducts } from '../trade-promos/shop';
 
 /** Toko online satu usaha: id-nya id company Pusat, dan isinya semua cabang yang menerima pesanan partai */
 export const findShop = async (id: string, t: Transaction) => {
@@ -22,8 +26,10 @@ export const findShop = async (id: string, t: Transaction) => {
  */
 export const getShopService = (id: string) =>
   sequelize.transaction(async (t) => {
-    const { shop, branches } = await findShop(id, t);
-    const products = await findBulkProducts(branches.map((branch) => branch.id), undefined, t);
+    const { shop, owner_id, branches } = await findShop(id, t);
+    const branch_ids = branches.map((branch) => branch.id);
+    const products = await findBulkProducts(branch_ids, undefined, t);
+    const promoOf = labelProducts(await findShopPromos(branch_ids, owner_id, t));
     return {
       id: shop.id,
       name: shop.company_name,
@@ -42,6 +48,18 @@ export const getShopService = (id: string) =>
         pack: product.pack_unit && product.pack_price ? { unit: product.pack_unit, size: product.pack_size!, price: Number(product.pack_price) } : null,
         min_order: product.min_order ?? 1,
         lead_time_days: product.lead_time_days,
+        promo: promoOf.get(product.id) ?? null,
       })),
     };
   });
+
+/** Potongan atau barang gratis untuk isi keranjang, per cabang */
+export const getCartPromosService = (id: string, input: { items?: OrderItemInput[] } | undefined) => {
+  const amounts = parseOrderItems(input?.items);
+  return sequelize.transaction(async (t) => {
+    const { owner_id, branches } = await findShop(id, t);
+    const branch_ids = branches.map((branch) => branch.id);
+    const lines = await readOrderLines(amounts, branch_ids, t);
+    return describeCartPromos(await findShopPromos(branch_ids, owner_id, t), lines);
+  });
+};

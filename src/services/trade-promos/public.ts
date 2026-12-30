@@ -4,7 +4,7 @@ import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
 import { notifyTradePromo } from '../notifications/events';
 import { requireText } from '../sales-orders/validation';
-import { withClaims } from '../trade-promo-usages/claim';
+import { isReportable, withClaims } from '../trade-promo-usages/claim';
 import { findUsages } from '../trade-promo-usages/repository';
 import { assertNotFlooding, assertSameVersion, lastProposal, pendingChange, versionOf, withChangeRequest } from './agreement';
 import { describeBenefit, describeTerms, periodOf } from './describe';
@@ -26,7 +26,7 @@ const readPromo = async (id: string, t?: Transaction): Promise<TradePromo> => {
 export const getPublicPromoService = async (id: string) => {
   const promo = await readPromo(id);
   const usages = promo.approved_at ? await withClaims(promo, await findUsages({ trade_promo_id: promo.id })) : [];
-  const used = usages.filter(({ claim }) => claim.state !== 'cancelled');
+  const used = usages.filter(isReportable);
   const spent = used.reduce((sum, row) => sum + (promo.form === 'goods' ? row.covered_quantity : row.covered_amount), 0);
   const { promo_no, name, status, form, budget, products, free_product, approved_at, approved_by, stopped_at, stop_reason, supplier_name, supplier_contact, company } = promo;
   return {
