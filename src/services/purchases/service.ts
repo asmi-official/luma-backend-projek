@@ -14,6 +14,7 @@ import {
 import { assertBranchAccess, branchCondition, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { generateSerialNumber } from '../naming-series/service';
 import { findCompanyById } from '../company/repository';
+import { hasActiveClaim } from '../debit-notes/repository';
 import { findProductsByIds } from '../products/repository';
 import { assertOwnDocuments, deleteDocumentService, saveAttachment } from '../documents/service';
 import { NotFoundError, BadRequestError, ConflictError } from '../../utils/app-error';
@@ -357,6 +358,8 @@ export const deletePurchaseService = async (
   if (purchase.purchase_order_id) throw new ConflictError('Pengeluaran ini tercatat dari Purchase Order, jadi tidak bisa dihapus');
   if (purchase.debit_note_id) throw new ConflictError('Uang ini tercatat dari Debit Note, jadi tidak bisa dihapus');
   if (purchase.delivery_order_id) throw new ConflictError('Pengeluaran ini ongkir dari Delivery Order, jadi tidak bisa dihapus');
+
+  if (await hasActiveClaim(id, t)) throw new ConflictError('Pengeluaran ini sudah ditagih ke supplier lewat Debit Note, jadi tidak bisa dihapus');
 
   // bukti belanja ikut dihapus supaya filenya tidak tertinggal di disk
   if (purchase.attachment_id) {

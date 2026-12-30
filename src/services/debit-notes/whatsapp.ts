@@ -10,17 +10,18 @@ import { writeDate } from '../trade-promos/describe';
 import { remainingAmount, remainingQuantity } from './bill';
 import { noteFileName, renderDebitNote } from './document';
 import type DebitNote from './model';
+import { describeBasis, describeClaim, subjectOf } from './subject';
 import { findDebitNote, updateDebitNote } from './repository';
 
 export const buildNoteDocument = async (note: DebitNote) => ({
   name: noteFileName(note),
-  content: await renderDebitNote(note, await withClaims(note.promo, await findUsages({ debit_note_id: note.id }))),
+  content: await renderDebitNote(note, note.promo ? await withClaims(note.promo, await findUsages({ debit_note_id: note.id })) : []),
 });
 
 const describeRemaining = (note: DebitNote): string => {
   const [amount, quantity] = [remainingAmount(note), remainingQuantity(note)];
   // sesudah sebagian dibayar uang, sisanya belum tentu pas untuk barang utuh
-  return quantity !== null && quantity * note.unit_value! === amount ? `${formatQuantity(quantity)} ${note.promo.free_product!.unit}` : rupiah(amount);
+  return quantity !== null && quantity * note.unit_value! === amount ? `${formatQuantity(quantity)} ${note.promo!.free_product!.unit}` : rupiah(amount);
 };
 
 const lastRejection = ({ payments }: DebitNote): string | null => {
@@ -36,17 +37,17 @@ const describeOpen = (note: DebitNote): string => {
 };
 
 const buildCaption = (note: DebitNote): string => {
-  const { id, supplier_contact, company, promo, note_no, status } = note;
+  const { id, type, supplier_contact, company, note_no, status } = note;
   const greeting = `Halo ${supplier_contact}, `;
   const seller = `*${company.company_name}*`;
   const link = supplierClaimUrl(id);
-  if (status === 'paid') return `${greeting}terima kasih. Debit note *${note_no}* untuk klaim ${promo.name} dari ${seller} sudah *LUNAS*. Ini dokumennya untuk Anda simpan.`;
+  if (status === 'paid') return `${greeting}terima kasih. Debit note *${note_no}* untuk ${subjectOf(note).name} dari ${seller} sudah *LUNAS*. Ini dokumennya untuk Anda simpan.`;
   if (status === 'cancelled') return `${greeting}debit note *${note_no}* dari ${seller} dibatalkan: ${note.cancel_reason}. Tidak ada yang perlu diganti.`;
   if (status === 'open') {
-    const methods = promo.form === 'goods' ? 'Ganti Barang, Transfer, atau Potong Tagihan' : 'Transfer atau Potong Tagihan';
+    const methods = type === 'bonus' ? 'Ganti Barang, Transfer, atau Potong Tagihan' : 'Transfer atau Potong Tagihan';
     return `${greeting}${describeOpen(note)}\n\nPilih cara menggantinya (${methods}) dan kirim buktinya di sini: ${link}`;
   }
-  return `${greeting}ini klaim promo *${promo.name}* dari ${seller}, *${describeRemaining(note)}*. Promonya Anda setujui di ${promo.promo_no}.\n\nCek bukti pemakaiannya, lalu tekan Saya Setuju atau Minta Diubah di sini: ${link}`;
+  return `${greeting}ini ${describeClaim(note)} dari ${seller}, *${describeRemaining(note)}*. ${describeBasis(note)}\n\nCek rinciannya, lalu tekan Saya Setuju atau Minta Diubah di sini: ${link}`;
 };
 
 const send = async (id: string): Promise<void> => {

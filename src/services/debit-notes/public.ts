@@ -2,6 +2,7 @@ import type { Transaction } from 'sequelize';
 import sequelize from '../../databases';
 import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
 import { parseEvidence } from '../../utils/file-signature';
+import { shownPrice } from '../../utils/pack';
 import { rupiah } from '../../utils/pdf';
 import { formatQuantity, isUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
@@ -19,6 +20,7 @@ import type DebitNote from './model';
 import { buildProof } from './proof';
 import { findDebitNote, lockDebitNote, updateDebitNote } from './repository';
 import { canRestock } from './restock';
+import { agreementsOf, subjectOf } from './subject';
 import type { RepaymentInput } from './types';
 import { parseMethod, parseRepaid, parseReplaced, parseSentOn } from './validation';
 import { buildNoteDocument, sendNoteDocument } from './whatsapp';
@@ -44,6 +46,12 @@ const readOptions = async (note: DebitNote, t: Transaction) => {
   };
 };
 
+const toPriceItem = ({ order_item, quantity, billed_price, agreed_price, amount }: DebitNote['items'][number]) => {
+  const { name, unit, pack_unit, pack_size } = order_item;
+  const pack = { quantity, pack_size };
+  return { name, unit, pack_unit, pack_size, quantity, billed_price: shownPrice({ ...pack, price: billed_price }), agreed_price: shownPrice({ ...pack, price: agreed_price }), amount };
+};
+
 const toPayment = ({ id, method, status, amount, quantity, accepted_amount, accepted_quantity, sent_on, sent_by, proof_url, purchase_order, reject_reason, decided_at }: DebitNote['payments'][number]) => ({
   id, method, status, amount, quantity, accepted_amount, accepted_quantity, sent_on, sent_by, proof_url, po_no: purchase_order?.po_no ?? null, reject_reason, decided_at,
 });
@@ -53,7 +61,7 @@ export const getPublicNoteService = (id: string) =>
   sequelize.transaction(async (t) => {
     const note = await readNote(id, t);
     const { promo, company, status, note_no, amount, quantity, unit_value, supplier_name, supplier_contact, approved_at, approved_by, pay_by, paid_at, cancelled_at, cancel_reason, issued_by } = note;
-    const usages = await withClaims(promo, await findUsages({ debit_note_id: id }, t), t);
+    const usages = promo ? await withClaims(promo, await findUsages({ debit_note_id: id }, t), t) : [];
     return {
       id,
       version: versionOf(note),
@@ -62,13 +70,21 @@ export const getPublicNoteService = (id: string) =>
       amount,
       quantity,
       unit_value,
-      unit: promo.free_product?.unit ?? promo.products[0]!.unit,
-      bought_unit: promo.products[0]!.unit,
-      goods_name: promo.free_product?.name ?? null,
+      unit: promo && (promo.free_product?.unit ?? promo.products[0]!.unit),
+      bought_unit: promo?.products[0]!.unit ?? null,
+      goods_name: promo?.free_product?.name ?? null,
       created_at: note.created_at,
       seller: { name: company.company_name, issued_by },
       supplier: { name: supplier_name, contact: supplier_contact },
-      promo: { id: promo.id, promo_no: promo.promo_no, name: promo.name, approved_at: promo.approved_at, approved_by: promo.approved_by },
+      type: note.type,
+      subject: subjectOf(note),
+      promo: promo && { id: promo.id, promo_no: promo.promo_no, name: promo.name, approved_at: promo.approved_at, approved_by: promo.approved_by },
+      agreements: agreementsOf(note),
+      items: note.items.map(toPriceItem),
+      expense: note.expense && { spent_on: note.expense.purchase_date, amount: Number(note.expense.total_amount), max_amount: note.agreement?.max_amount ?? null },
+      description: note.description,
+      proof_url: note.proof_url,
+      purchase_order_id: note.purchase_order_id,
       change_request: pendingChange(note)?.text ?? null,
       approved_at,
       approved_by,
@@ -98,7 +114,7 @@ const answer = async (id: string, version: unknown, save: (note: DebitNote, t: T
   assertNotFlooding(`debit-note:${id}`);
   await sequelize.transaction(async (t) => {
     const note = await lockNote(id, t);
-    if (note.status !== 'proposed') throw new ConflictError(note.approved_at ? 'Klaim ini sudah disetujui' : 'Klaim ini sedang diubah atau sudah dibatalkan. Tunggu kabar berikutnya');
+    if (note.status !== 'proposed') throw new ConflictError(note.approved_at ? 'Debit note ini sudah disetujui' : 'Debit note ini sedang diubah atau sudah dibatalkan. Tunggu kabar berikutnya');
     assertSameVersion(note, version);
     await save(note, t);
   });
@@ -110,7 +126,7 @@ export const approvePublicNoteService = async (id: string, input: AgreementAnswe
   const approved_by = requireText(input.name, 'name', 'Nama Anda', 100);
   await answer(id, input.version, async (note, t) => {
     await updateDebitNote(id, { status: 'open', approved_at: new Date(), approved_by, pay_by: payBy(), updated_by: ANSWERED_BY }, t);
-    await notifyDebitNote(note, { type: 'DEBIT_NOTE_APPROVED', title: 'Klaim disetujui supplier', message: `${approved_by} dari ${note.supplier_name} menyetujui ${note.note_no}, ${rupiah(note.amount)}. Tinggal menunggu penggantiannya.` }, t);
+    await notifyDebitNote(note, { type: 'DEBIT_NOTE_APPROVED', title: 'Debit note disetujui supplier', message: `${approved_by} dari ${note.supplier_name} menyetujui ${note.note_no}, ${rupiah(note.amount)}. Tinggal menunggu penggantiannya.` }, t);
   });
   await sendNoteDocument(id);
   return getPublicNoteService(id);
@@ -122,7 +138,7 @@ export const requestNoteChangeService = async (id: string, input: AgreementAnswe
   if (note_text.length < 3) throw invalid('note', 'Tulis yang ingin diubah');
   await answer(id, input.version, async (note, t) => {
     await updateDebitNote(id, { status: 'revising', history: withChangeRequest(note.history, name, note_text), updated_by: ANSWERED_BY }, t);
-    await notifyDebitNote(note, { type: 'DEBIT_NOTE_CHANGE', title: 'Supplier minta klaim diubah', message: `${name} dari ${note.supplier_name} minta ${note.note_no} diubah: ${note_text}` }, t);
+    await notifyDebitNote(note, { type: 'DEBIT_NOTE_CHANGE', title: 'Supplier minta debit note diubah', message: `${name} dari ${note.supplier_name} minta ${note.note_no} diubah: ${note_text}` }, t);
   });
   return getPublicNoteService(id);
 };
@@ -132,8 +148,8 @@ type Repayment = Pick<DebitNotePaymentCreationAttributes, 'amount' | 'quantity' 
 
 const readRepayment = async (note: DebitNote, method: RepaymentMethod, input: RepaymentInput, t: Transaction): Promise<Repayment> => {
   if (method === 'goods') {
-    if (!(await canRestock(note, t)) || !remainingQuantity(note)) throw new ConflictError('Klaim ini tidak bisa diganti dengan barang. Pilih transfer atau potong tagihan');
-    const quantity = parseReplaced(input.quantity, remainingQuantity(note)!, note.promo.free_product!.unit);
+    if (!(await canRestock(note, t)) || !remainingQuantity(note)) throw new ConflictError('Debit note ini tidak bisa diganti dengan barang. Pilih transfer atau potong tagihan');
+    const quantity = parseReplaced(input.quantity, remainingQuantity(note)!, note.promo!.free_product!.unit);
     return { amount: quantity * note.unit_value!, quantity, purchase_order_id: null };
   }
   if (method === 'transfer') return { amount: parseRepaid(input.amount, remainingAmount(note)), quantity: null, purchase_order_id: null };
@@ -154,14 +170,14 @@ export const sendRepaymentService = async (id: string, input: RepaymentInput = {
   assertNotFlooding(`debit-note:${id}`);
   await sequelize.transaction(async (t) => {
     const note = await lockNote(id, t);
-    if (note.status !== 'open') throw new ConflictError(note.status === 'paid' ? 'Klaim ini sudah lunas' : 'Klaim ini belum disetujui atau sudah dibatalkan');
+    if (note.status !== 'open') throw new ConflictError(note.status === 'paid' ? 'Debit note ini sudah lunas' : 'Debit note ini belum disetujui atau sudah dibatalkan');
     if (waitingPayment(note)) throw new ConflictError('Kiriman sebelumnya masih dicek. Tunggu kabarnya dulu');
     const repayment = await readRepayment(note, method, input, t);
     const author = { created_by: ANSWERED_BY, updated_by: ANSWERED_BY };
     const saved = proof && (await uploadDocumentService(proof, { ...author, user_id: note.owner_id, ref_id: id, ref_type: 'FILE_DEBIT_NOTE' }, t));
     await createRepayment({ debit_note_id: id, method, ...repayment, sent_on, sent_by, proof_url: saved?.file_url ?? null, owner_id: note.owner_id }, t);
-    const size = repayment.quantity ? `${formatQuantity(repayment.quantity)} ${note.promo.free_product!.unit}` : rupiah(repayment.amount);
-    await notifyDebitNote(note, { type: 'DEBIT_NOTE_PAYMENT', title: 'Cek penggantian klaim', message: `${sent_by} dari ${note.supplier_name} ${SENT[method]} untuk ${note.note_no}, ${size}. Cek dulu, lalu tekan Setuju.` }, t);
+    const size = repayment.quantity ? `${formatQuantity(repayment.quantity)} ${note.promo!.free_product!.unit}` : rupiah(repayment.amount);
+    await notifyDebitNote(note, { type: 'DEBIT_NOTE_PAYMENT', title: 'Cek penggantian debit note', message: `${sent_by} dari ${note.supplier_name} ${SENT[method]} untuk ${note.note_no}, ${size}. Cek dulu, lalu tekan Setuju.` }, t);
   });
   return getPublicNoteService(id);
 };

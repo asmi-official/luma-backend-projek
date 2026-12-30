@@ -23,9 +23,9 @@ const parseAmount = (value: unknown, field: string): number => {
   return round2(amount);
 };
 
-const parsePrice = (value: unknown, field: string): number => {
+export const parsePrice = (value: unknown, field: string, message = 'Harga wajib diisi dalam rupiah'): number => {
   const price = Number(value);
-  if (!Number.isInteger(price) || price < 1 || price >= MAX_AMOUNT) throw invalid(field, 'Harga wajib diisi dalam rupiah');
+  if (!Number.isInteger(price) || price < 1 || price >= MAX_AMOUNT) throw invalid(field, message);
   return price;
 };
 
@@ -41,11 +41,11 @@ const parseDate = (value: unknown, field: string, label: string): string => {
 };
 
 /** Tanpa keduanya, barangnya dibeli per satuan stoknya */
-const parsePack = (item: PurchaseOrderItemInput | undefined, i: number) => {
-  const pack_unit = parseText(item?.pack_unit, `items[${i}].pack_unit`, 'Satuan besar', 50);
+export const parsePack = (item: Pick<PurchaseOrderItemInput, 'pack_unit' | 'pack_size'> | undefined, path: string) => {
+  const pack_unit = parseText(item?.pack_unit, `${path}.pack_unit`, 'Satuan besar', 50);
   if (!pack_unit) return null;
-  const pack_size = parseAmount(item?.pack_size ?? null, `items[${i}].pack_size`);
-  if (pack_size <= 1) throw invalid(`items[${i}].pack_size`, `Isi 1 ${pack_unit} harus lebih dari 1`);
+  const pack_size = parseAmount(item?.pack_size ?? null, `${path}.pack_size`);
+  if (pack_size <= 1) throw invalid(`${path}.pack_size`, `Isi 1 ${pack_unit} harus lebih dari 1`);
   return { pack_unit, pack_size };
 };
 
@@ -65,7 +65,7 @@ const parseItem = (item: PurchaseOrderItemInput | undefined, i: number) => {
   if (lineTotal({ quantity, price }) < 1) throw invalid(`items[${i}].price`, 'Subtotal minimal Rp1');
   return {
     name: requireText(item?.name, `items[${i}].name`, 'Nama bahan', 255),
-    ...toStockUnit({ quantity, price }, parsePack(item, i), `items[${i}]`),
+    ...toStockUnit({ quantity, price }, parsePack(item, `items[${i}]`), `items[${i}]`),
     unit_id: item?.unit_id ? assertUuid(item.unit_id, `items[${i}].unit_id`, 'Satuan') : null,
     products: item?.products,
   };

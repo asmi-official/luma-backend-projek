@@ -6,6 +6,7 @@ import { checkPurchaseOrder } from '../purchase-orders/check';
 import { checkPurchasePayment } from '../purchase-payments/check';
 import { checkReturnOrder } from '../return-orders/check';
 import { checkSalesOrder } from '../sales-orders/check';
+import { checkSupplierAgreement } from '../supplier-agreements/check';
 import { checkTradePromo } from '../trade-promos/check';
 import type { DocumentCheck, DocumentKind } from './types';
 
@@ -17,6 +18,7 @@ const READERS: Record<DocumentKind, (check_code: string) => Promise<DocumentChec
   rt: checkReturnOrder,
   bb: checkPurchasePayment,
   pr: checkTradePromo,
+  ks: checkSupplierAgreement,
   dn: checkDebitNote,
 };
 

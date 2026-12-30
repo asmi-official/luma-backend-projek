@@ -8,6 +8,7 @@ import { formatPacked } from '../../utils/pack';
 import { roundQuantity } from '../../utils/quantity';
 import { resolveCompanyCode } from '../access/service';
 import Company from '../company/model';
+import { findClaimedPrices } from '../debit-note-items/repository';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumbers } from '../naming-series/service';
 import { lockOwnPurchaseOrder, saveOrderFile } from '../purchase-orders/lock';
@@ -22,7 +23,7 @@ import { sendReturnDocument } from '../return-orders/whatsapp';
 import { OWNER_ROLE } from '../users/model';
 import { lockReturn } from './lock';
 import { findReturnableAmounts } from './repository';
-import { getPurchaseReturnService } from './service';
+import { getPurchaseReturnService, toCorrection } from './service';
 import type { CreatePurchaseReturnInput } from './types';
 
 type ReturnedItem = { item: PurchaseOrder['items'][number]; quantity: number };
@@ -44,7 +45,18 @@ const toGoods = (items: ReturnedItem[]) => items.map(({ item: { name, unit, pack
 const toRows = (return_order_id: string, items: ReturnedItem[], owner_id: string) =>
   items.map(({ item, quantity }) => ({ return_order_id, purchase_order_item_id: item.id, quantity, owner_id }));
 
-const toLines = (items: ReturnedItem[]) => items.map(({ item, quantity }) => ({ quantity, price: Number(item.price) }));
+/** Barang yang salah harganya sudah ditagih lewat debit note kembali dengan harga yang benar, supaya selisihnya tidak dibayar dua kali */
+const toLines = async (order: PurchaseOrder, items: ReturnedItem[], own_return_id: string | null, t: Transaction) => {
+  const claimed = await findClaimedPrices([order.id], t, own_return_id);
+  return items.flatMap(({ item, quantity }) => {
+    const price = Number(item.price);
+    const claim = claimed.get(item.id);
+    const corrected = claim ? roundQuantity(Math.max(0, quantity - claim.unclaimed)) : 0;
+    if (corrected === 0) return [{ quantity, price }];
+    if (claim!.is_waiting) throw new ConflictError(`Selisih harga ${item.name} masih ditagih lewat debit note. Tunggu jawaban supplier, atau batalkan dulu debit note-nya`);
+    return [{ quantity: corrected, price: claim!.agreed_price }, ...(quantity > corrected ? [{ quantity: roundQuantity(quantity - corrected), price }] : [])];
+  });
+};
 
 /** Rekening usaha saat return dibuat, supaya supplier tahu ke mana uangnya ditransfer */
 const readBranchAccount = async (company_id: string, t: Transaction): Promise<string | null> => {
@@ -62,7 +74,7 @@ export const createPurchaseReturnService = async (input: CreatePurchaseReturnInp
     const order = await lockOwnPurchaseOrder(input.purchase_order_id as string, requester, t);
     const returned = await pickReturnedItems(order, amounts, new Map(), t);
     const isRefund = proposal.resolution === 'refund';
-    const refund_amount = isRefund ? parseRefundAmount(toLines(returned), input.refund_amount) : null;
+    const refund_amount = isRefund ? parseRefundAmount(await toLines(order, returned, null, t), input.refund_amount) : null;
     const { owner_id, company_id } = order;
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const [return_no] = await generateSerialNumbers({ type_naming_series: 'RETURN_ORDER', owner_id, prefix: 'RT', year: new Date().getFullYear(), company_code }, 1, t);
@@ -103,10 +115,11 @@ export const getRevisableGoodsService = (id: string, requester: JwtPayload) =>
   sequelize.transaction(async (t) => {
     const { order, own } = await lockProposal(id, requester, t);
     const available = await findReturnableAmounts([order.id], t);
+    const claimed = await findClaimedPrices([order.id], t, id);
     return order.items.flatMap(({ id: item_id, name, unit, pack_unit, pack_size, price }) => {
       const quantity = own.get(item_id) ?? 0;
       const rest = roundQuantity((available.get(item_id) ?? 0) + quantity);
-      return rest > 0 ? [{ item_id, name, unit, pack_unit, pack_size, price: Number(price), rest, quantity }] : [];
+      return rest > 0 ? [{ item_id, name, unit, pack_unit, pack_size, price: Number(price), claimed: toCorrection(claimed.get(item_id)), rest, quantity }] : [];
     });
   });
 
@@ -115,8 +128,9 @@ export const revisePurchaseReturnService = async (id: string, input: ReviseRetur
   await sequelize.transaction(async (t) => {
     const { order, current, own } = await lockProposal(id, requester, t);
     const returned = await pickReturnedItems(order, amounts, own, t);
+    // dihitung sebelum barangnya diganti, karena jumlah return ini sendiri ikut dibaca
+    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(await toLines(order, returned, id, t), input.refund_amount) : null;
     await replaceReturnItems(id, toRows(id, returned, current.owner_id), t);
-    const refund_amount = current.resolution === 'refund' ? parseRefundAmount(toLines(returned), input.refund_amount) : null;
     await updateReturnOrder(
       id,
       {

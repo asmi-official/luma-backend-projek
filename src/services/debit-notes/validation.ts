@@ -3,7 +3,16 @@ import { formatQuantity } from '../../utils/quantity';
 import { rupiah } from '../../utils/pdf';
 import { wibDate } from '../../utils/time';
 import { REPAYMENT_METHODS, type RepaymentMethod } from '../debit-note-payments/model';
+import { DEBIT_NOTE_TYPES, type DebitNoteType } from './model';
 import { parseDay } from '../trade-promos/validation';
+
+/** Kosong untuk daftar tanpa filter, dan untuk form klaim promo */
+export const parseNoteType = (value: unknown): DebitNoteType | undefined => {
+  if (value === undefined || value === '') return undefined;
+  const type = DEBIT_NOTE_TYPES.find((option) => option === value);
+  if (!type) throw invalid('type', `Tipe harus salah satu dari: ${DEBIT_NOTE_TYPES.join(', ')}`);
+  return type;
+};
 
 const MAX_DAYS_AHEAD = 60;
 const DAY = 24 * 60 * 60 * 1000;

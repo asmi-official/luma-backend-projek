@@ -8,8 +8,8 @@ const router = Router();
 router.use(authenticate);
 // form Sales Order perlu tahu sisa batas hutang customer-nya
 router.get('/customers/:phone/credit', requireMenu({ write: ['Sales Order', 'Hutang Piutang'] }), getCustomerCredit);
-// form Promo & Kesepakatan memilih customer yang boleh memakainya dari sini
-router.get('/customers', requireMenu({ read: ['Hutang Piutang', 'Promo & Kesepakatan'], write: ['Hutang Piutang'] }), getCustomers);
+// form promo memilih customer yang boleh memakainya dari sini
+router.get('/customers', requireMenu({ read: ['Hutang Piutang', 'Debit & Credit Note'], write: ['Hutang Piutang'] }), getCustomers);
 
 router.use(requireMenu({ write: ['Hutang Piutang'] }));
 router.get('/receivables', getReceivables);

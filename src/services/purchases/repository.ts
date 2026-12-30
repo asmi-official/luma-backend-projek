@@ -123,3 +123,5 @@ export const deletePurchase = async (
   await Purchase.update({ deleted_by }, { where: { id }, transaction: t });
   return Purchase.destroy({ where: { id }, transaction: t });
 };
+
+export const lockPurchase = async (id: string, t: Transaction) => Purchase.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });

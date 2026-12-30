@@ -83,9 +83,12 @@ luma-backend-projek/
 │       ├── return-orders/              # Return penjualan: usulan, persetujuan customer, dokumen resmi, barang pengganti atau uang kembali
 │       ├── purchase-orders/            # Purchase Order (PO) ke supplier: terima barang ke stok, bayar, PDF
 │       ├── purchase-returns/           # Return ke supplier dari PO, memakai tabel return_orders
-│       ├── trade-promos/               # Promo & bonus partai (menu Promo & Kesepakatan): Surat Promo, persetujuan supplier, potongan di SO, laporan
+│       ├── trade-promos/               # Promo & bonus partai (menu Debit & Credit Note): Surat Promo, persetujuan supplier, potongan di SO, laporan
 │       ├── trade-promo-usages/         # SO yang memakai promo dan yang bisa diklaim
-│       ├── debit-notes/                # Klaim promo ke supplier: persetujuan, penggantian, lunas
+│       ├── supplier-agreements/        # Kesepakatan harga dan biaya dengan supplier, disetujui lewat link
+│       ├── agreements/                 # Daftar gabungan promo, bonus, harga, dan biaya (tanpa tabel sendiri)
+│       ├── debit-notes/                # Tagihan ke supplier (promo, bonus, salah harga, biaya): persetujuan, penggantian, lunas. Aturan per tipe di sources/
+│       ├── debit-note-items/           # Barang di debit note salah harga, dan pembetulan harga beli stoknya
 │       ├── debit-note-payments/        # Penggantian yang dikirim supplier: transfer, potong tagihan, atau barang
 │       ├── sales-orders/               # Sales Order (SO) dari toko online atau dibuat admin: sisi pembeli, supplier, dan tagihan publik
 │       ├── payment-terms/              # Cara bayar Lunas, DP, Tempo yang dipakai SO dan PO, dan pengingat jatuh temponya
@@ -832,7 +835,7 @@ Tanpa login, dibuka dari link di WhatsApp (`/bukti-bayar/:id` di frontend). `:id
 | POST | `/:id/not-received` | Uang belum diterima `{ name, note }`. Pembeli mendapat notifikasi; supplier masih bisa menekan sudah diterima sesudahnya |
 
 ### Promo & Bonus partai — `/api/trade-promos`
-Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh menu `Promo & Kesepakatan` (dibaca juga oleh `Debit & Credit Note`), dan karyawan hanya melihat promo cabangnya.
+Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat promo cabangnya.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
@@ -860,15 +863,32 @@ Tanpa login, dibuka dari link di WhatsApp (`/promo-supplier/:id` di frontend). H
 | POST | `/:id/change-request` | Minta diubah `{ name, note, version }` |
 | POST | `/:id/stop` | Hentikan `{ name, note }`. Pesanan yang sudah memakainya tetap bisa diklaim |
 
-### Debit Note — `/api/debit-notes`
-Klaim promo ke supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat klaim cabangnya.
+### Kesepakatan Supplier — `/api/agreements` dan `/api/supplier-agreements`
+Harga (`price`) dan biaya (`cost`) yang disepakati dengan supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat cabangnya.
 
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
-| GET | `/` | Bearer | Daftar. `stage` = `running`, `checking` (penggantiannya menunggu dicek), `history`; `company_id`, `search` |
-| POST | `/` | Bearer | Buat klaim `{ trade_promo_id, usage_ids }`. Jumlahnya dihitung server dari barang yang diterima customer dikurangi return |
+| GET | `/api/agreements` | Bearer | Daftar gabungan promo, bonus, harga, dan biaya. `type`, `stage` (`waiting`, `running`, `history`), `company_id`, `search`. `claimable` = yang sudah bisa ditagih |
+| POST | `/api/supplier-agreements` | Bearer | Buat (multipart kalau ada bukti di field `proof`, maks 5MB) `{ company_id, supplier_id, kind, starts_on, ends_on, as_draft }`, dengan `prices` `[{ name, price, unit_id, pack_unit, pack_size }]` untuk `price`, atau `name` dan `max_amount` (per PO, kosong = semua) untuk `cost` |
+| GET | `/api/supplier-agreements/materials` | Bearer | Nama barang yang pernah dibeli atau ada di stok |
+| GET, PUT | `/api/supplier-agreements/:id` | Bearer | Detail, dan ubah sebelum disetujui |
+| GET | `/api/supplier-agreements/:id/pdf` | Bearer | Suratnya dalam PDF |
+| POST | `/api/supplier-agreements/:id/send`, `/:id/stop` | Bearer | Kirim ulang ke WhatsApp supplier, atau hentikan `{ reason }` |
+| GET | `/api/purchase-orders/agreed-prices` | Bearer | Harga sepakat yang berlaku hari ini untuk satu supplier, `company_id`, `supplier_id`. `price` per satuan terkecil |
+
+Supplier membukanya tanpa login di `/api/public-supplier-agreements/:id` (`/kesepakatan-supplier/:id` di frontend): `GET`, `GET /pdf`, `POST /approve` `{ name, version }`, `POST /change-request` `{ name, note, version }`.
+
+### Debit Note — `/api/debit-notes`
+Tagihan ke supplier dengan `type` `promo`, `bonus`, `price` (harga di PO lebih mahal dari yang benar), atau `cost` (biaya yang ditanggung supplier). Butuh menu `Debit & Credit Note`, dan karyawan hanya melihat klaim cabangnya.
+
+| Method | URL | Auth | Keterangan |
+|--------|-----|------|-----------|
+| GET | `/` | Bearer | Daftar. `stage` = `waiting`, `checking` (penggantiannya menunggu dicek), `open`, `paid`, `cancelled`; `type`, `company_id`, `search` |
+| POST | `/` | Bearer | Buat (multipart kalau ada bukti di field `proof`). Promo dan bonus: `{ trade_promo_id, usage_ids }`. Harga: `{ type: price, purchase_order_id, items: [{ item_id, price }], description }`. Biaya: `{ type: cost, purchase_order_id, expense_id, supplier_agreement_id, description }`. Jumlahnya dihitung server |
+| GET | `/price-choices` | Bearer | PO yang harganya lebih mahal dari kesepakatan, atau yang cocok dengan `search` / `order_id` |
+| GET | `/cost-choices` | Bearer | PO dan Pengeluaran yang bisa ditagih, `company_id`, `supplier_agreement_id` |
 | GET | `/:id` | Bearer | Detail beserta `usages`, `payments`, `remaining`, dan `returned_orders` (SO yang di-return sesudah diklaim) |
-| PUT | `/:id` | Bearer | Ganti isinya `{ usage_ids }` sebelum disetujui; yang dikeluarkan bisa diklaim lagi |
+| PUT | `/:id` | Bearer | Ganti isinya sebelum disetujui; yang dikeluarkan bisa ditagih lagi |
 | GET | `/:id/pdf` | Bearer | Debit note dalam PDF |
 | GET | `/:id/proofs/:usageId` | Bearer | Bukti satu SO untuk supplier, tanpa harga jual |
 | POST | `/:id/send` | Bearer | Kirim ulang ke WhatsApp supplier |
@@ -878,6 +898,8 @@ Klaim promo ke supplier. Butuh menu `Debit & Credit Note`, dan karyawan hanya me
 
 - `proposed` → `open` (supplier setuju, belum lunas) → `paid`. Lunas tidak pernah terjadi sendiri: hutang, Pengeluaran, dan stok baru berubah saat penggantiannya disetujui
 - Transfer menjadi Pengeluaran bernilai negatif (`debit_note_id`), potong tagihan mengurangi hutang satu PO, dan barang menambah stok. Yang diterima boleh sebagian; sisanya diganti lagi dengan cara apa pun
+- Harga: yang dihitung hanya barang diterima, dikurangi return uang kembali dan yang sudah ditagih. Harga di luar kesepakatan wajib berbukti dan berpenjelasan. Saat lunas, harga beli stoknya dibetulkan; penjualan yang sudah tercatat tidak berubah
+- Biaya: satu Pengeluaran hanya untuk satu debit note, dan batas di kesepakatan dihitung per PO. Harga dan biaya tidak bisa diganti barang
 - Barang pengganti untuk produk `made_to_order` masuk ke bahannya, dan hanya bisa kalau bahannya satu macam
 - Worker `trade-promo` (mulai 09.00 WIB) mengingatkan batas klaim (14, 7, 1 hari), klaim yang belum diganti dan yang belum dicek, dan mengirim laporan pemakaian ke supplier tiap Senin
 
@@ -926,7 +948,7 @@ Tanpa login, dibuka dari QR di invoice, surat jalan, PO, bukti bayar PO, dan ret
 
 | Method | Path | Keterangan |
 |---|---|---|
-| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `po`, `rt`, `bb` (bukti bayar PO), `pr` (Surat Promo), `dn` (debit note); `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; nomor rekening disamarkan; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
+| GET | `/:kind/:code` | Isi dokumen yang tersimpan. `kind` = `so`, `do`, `po`, `rt`, `bb` (bukti bayar PO), `pr` (Surat Promo), `dn` (debit note), `ks` (kesepakatan harga atau biaya); `code` = `check_code`, bukan id. Tanpa id, nomor HP, alamat; nomor rekening disamarkan; surat jalan tanpa harga. Dokumen batal tetap terbuka dengan `state` = `cancelled` |
 
 Semua dokumen dua pihak memakai `utils/official-document.ts`. Dokumen baru: kolom `check_code`, fungsi `check...` di modulnya, lalu satu baris di `document-checks/service.ts`.
 

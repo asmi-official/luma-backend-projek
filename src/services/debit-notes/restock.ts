@@ -15,7 +15,7 @@ type Target = { kind: 'product' } | { kind: 'material'; batch_id: string; per_pr
  * dan itu hanya jelas kalau bahannya satu macam: parfum jadi tidak bisa kembali menjadi bibit dan botol.
  */
 const findTarget = async ({ promo, owner_id }: Pick<DebitNote, 'promo' | 'owner_id'>, t: Transaction): Promise<Target | null> => {
-  if (promo.form !== 'goods') return null;
+  if (promo?.form !== 'goods') return null;
   const [product] = await findProductsByIds([promo.free_product!.id], owner_id, t);
   if (!product) return null;
   if (!product.made_to_order) return { kind: 'product' };
@@ -31,7 +31,7 @@ export const canRestock = async (note: Pick<DebitNote, 'promo' | 'owner_id'>, t:
 export const restock = async (note: DebitNote, quantity: number, requester: JwtPayload, t: Transaction): Promise<void> => {
   const target = await findTarget(note, t);
   if (!target) throw new ConflictError('Barang ini tidak punya stok yang bisa ditambah. Minta supplier mengganti dengan uang');
-  if (target.kind === 'product') return adjustProductStocks(new Map([[note.promo.free_product!.id, quantity]]), requester.email, t);
+  if (target.kind === 'product') return adjustProductStocks(new Map([[note.promo!.free_product!.id, quantity]]), requester.email, t);
   const batch = (await findBatch({ id: target.batch_id }, t))!;
   const { name, unit_id } = batch;
   const items = batch.get('items') as InventoryItem[];
