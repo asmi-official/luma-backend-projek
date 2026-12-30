@@ -10,7 +10,7 @@ import { billedTotal, isOpenBill, remainingBill, scheduleOf, transferredAmount }
 type Seller = { company_name: string; address?: string | null; phone?: string | null };
 type InvoiceOrder = Pick<
   SalesOrder,
-  | 'so_no' | 'discount_amount' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
+  | 'so_no' | 'discount_amount' | 'balance_amount' | 'buyer_name' | 'contact_name' | 'contact_phone' | 'address' | 'customer_po_no' | 'note' | 'total' | 'created_at' | 'confirmed_at' | 'confirmed_by'
   | 'paid_at' | 'check_code' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | 'deposit_refundable' | 'approved_at' | 'approved_by'
   | keyof PaymentTerms
 > & { items: Pick<SalesOrderItem, 'product_name' | 'unit' | 'pack_unit' | 'pack_size' | 'quantity' | 'price' | 'normal_price'>[] };
@@ -55,12 +55,19 @@ const buildSignatories = (order: InvoiceOrder, company: string): [Signatory, Sig
 
 type FactOrder = Pick<InvoiceOrder, 'paid_at' | 'total' | 'transfers' | 'status' | 'written_off_at' | 'credit_amount' | 'due_date' | keyof PaymentTerms>;
 
-/** Potongan return, uang yang sudah masuk, dan sisanya, selama belum lunas */
-export const billFacts = (order: FactOrder): { label: string; value: string }[] => {
+/** Credit note yang memotong tagihan SO ini, untuk menjelaskan kenapa tagihannya turun */
+export type BilledCredit = { note_no: string; reason: string; bill_amount: number };
+
+/** Potongan return dan credit note, uang yang sudah masuk, dan sisanya, selama belum lunas */
+export const billFacts = (order: FactOrder, credits: BilledCredit[] = []): { label: string; value: string }[] => {
   const transferred = transferredAmount(order);
   const credit = Number(order.credit_amount);
+  const noted = credits.reduce((sum, { bill_amount }) => sum + bill_amount, 0);
+  const returned = credit - noted;
   return [
-    ...(credit > 0 ? [{ label: 'Potongan return', value: rupiah(credit) }, { label: 'Total sesudah return', value: rupiah(billedTotal(order)) }] : []),
+    ...(returned > 0 ? [{ label: 'Potongan return', value: rupiah(returned) }] : []),
+    ...credits.filter(({ bill_amount }) => bill_amount > 0).map(({ note_no, reason, bill_amount }) => ({ label: `Credit note ${note_no}`, value: `${rupiah(bill_amount)}, ${reason.toLowerCase()}` })),
+    ...(credit > 0 ? [{ label: noted > 0 ? 'Total sesudah potongan' : 'Total sesudah return', value: rupiah(billedTotal(order)) }] : []),
     ...(isOpenBill(order) && transferred > 0 ? [{ label: 'Sudah dibayar', value: rupiah(transferred) }, { label: 'Sisa tagihan', value: rupiah(remainingBill(order)) }] : []),
   ];
 };
@@ -74,9 +81,9 @@ const termFacts = (order: InvoiceOrder): OfficialDocument['facts'] => {
 };
 
 /** Rekening sengaja tidak dicetak: PDF yang diedit bisa mengalihkan uangnya, sedangkan link tagihan tidak */
-const buildFacts = (order: InvoiceOrder, payUrl: string | null): OfficialDocument['facts'] => [
+const buildFacts = (order: InvoiceOrder, payUrl: string | null, credits: BilledCredit[]): OfficialDocument['facts'] => [
   ...termFacts(order),
-  ...billFacts(order),
+  ...billFacts(order, credits),
   ...(!order.paid_at && payUrl
     ? [
         { label: 'Bayar di sini', value: payUrl.replace(/^https?:\/\//, ''), link: payUrl },
@@ -87,7 +94,7 @@ const buildFacts = (order: InvoiceOrder, payUrl: string | null): OfficialDocumen
 ];
 
 /** Invoice satu Sales Order. Sebelum lunas menjadi tagihan dengan link bayar; sesudah lunas menjadi buktinya */
-export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, payment: Payment, payUrl: string | null): Promise<Buffer> =>
+export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, payment: Payment, payUrl: string | null, credits: BilledCredit[] = []): Promise<Buffer> =>
   renderOfficialDocument({
     title: 'INVOICE',
     no: order.so_no,
@@ -98,7 +105,7 @@ export const renderSalesOrderInvoice = (order: InvoiceOrder, seller: Seller, pay
     items: toPricedItems(order.items),
     deductions: toDeductions(order),
     total: { label: 'Total', amount: Number(order.total) },
-    facts: buildFacts(order, payUrl),
+    facts: buildFacts(order, payUrl, credits),
     signatories: { title: 'Kedua pihak', both: buildSignatories(order, seller.company_name) },
     check_url: checkUrl('so', order.check_code),
     closing: `${seller.company_name} dan ${order.buyer_name} memegang dokumen yang sama.`,

@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { hitRateLimit } from '../../utils/rate-limit';
 import { resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { attachShares, pickWaitingShares, takeDiscount } from '../bonus-shares/order';
+import { useBalances } from '../credit-notes/order';
 import { findBulkSellers } from '../company/business-type';
 import { assertWithinCredit } from '../customer-credits/service';
 import { signerName } from '../delivery-orders/lock';
@@ -41,7 +42,7 @@ const saveOrders = async (base: OrderBase, branch_ids: string[], lines: OrderLin
   const numbers = await generateSerialNumbers(key, ordered.length, t);
 
   const orders = ordered.map((company_id, index) => {
-    const total = sumLines(lines.filter((line) => line.company_id === company_id)) - Number(base.discount_amount ?? 0);
+    const total = sumLines(lines.filter((line) => line.company_id === company_id)) - Number(base.discount_amount ?? 0) - Number(base.balance_amount ?? 0);
     return { ...base, id: randomUUID(), so_no: numbers[index]!, total, company_id };
   });
   const orderIds = new Map(orders.map((order) => [order.company_id, order.id]));
@@ -80,14 +81,17 @@ export const createAdminOrder = async (input: CreateAdminSalesOrderInput | undef
     const { lines, save } = await applyOrderPromo(input ?? {}, { owner_id, company_id: branch.id, contact_phone: buyer.contact_phone }, await readOrderLines(amounts, [branch.id], t), requester, t);
     assertSameTotal(lines, input?.total);
     const shares = await pickWaitingShares(input?.bonus_share_ids, { owner_id, company_id: branch.id, customer_phone: buyer.contact_phone }, t);
-    const { total, discount_amount } = takeDiscount(Math.round(sumLines(lines)), shares);
-    const terms = parseOrderTerms(input, total);
-    await assertWithinCredit({ owner_id, contact_phone: buyer.contact_phone }, terms, total, t);
+    const discounted = takeDiscount(Math.round(sumLines(lines)), shares);
+    const balance = await useBalances(input?.credit_note_ids, { owner_id, company_id: branch.id, customer_phone: buyer.contact_phone }, discounted.total, t);
+    const terms = parseOrderTerms(balance.isFree ? { payment_term: 'full' } : input, balance.total);
+    await assertWithinCredit({ owner_id, contact_phone: buyer.contact_phone }, terms, balance.total, t);
     const author = { created_by: requester.email, updated_by: requester.email };
-    const base = { ...buyer, ...author, ...terms, discount_amount, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
+    const money = { discount_amount: discounted.discount_amount, balance_amount: balance.balance_amount };
+    const base = { ...buyer, ...author, ...terms, ...money, buyer_id: null, owner_id, status: 'confirmed' as const, confirmed_at: new Date(), confirmed_by: await signerName(requester, t) };
     const [order] = await saveOrders(base, [branch.id], lines, t);
     await save(order!.id, t);
     await attachShares(order!.id, shares, owner_id, t);
+    await balance.save(order!.id, requester.email);
     return order!.id;
   });
 };

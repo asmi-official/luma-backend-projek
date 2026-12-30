@@ -23,16 +23,21 @@ export type DebtRow = {
   balance_due: string | null;
   has_proof: boolean;
   last_reminded_on: string | null;
+  /** Credit note yang sudah memotong tagihan SO ini, supaya terlihat kenapa sisanya segini. Kosong untuk hutang ke supplier */
+  credited: number;
+  credit_note_nos: string | null;
 };
 
 const likePattern = (search: string) => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
 const DUE_DATE = `to_char(o.due_date, 'YYYY-MM-DD')`;
 
+const CREDITED = `FROM credit_notes c WHERE c.sales_order_id = o.id AND c.approved_at IS NOT NULL AND c.bill_amount > 0`;
 const RECEIVABLES = `SELECT o.id, o.so_no AS doc_no, o.buyer_name AS party, o.contact_phone AS phone, o.company_id, o.payment_term, o.status, ${REMAINING} AS remaining,
-    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, (o.transfer_proof_url IS NOT NULL AND o.transfer_reject_reason IS NULL) AS has_proof
+    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, (o.transfer_proof_url IS NOT NULL AND o.transfer_reject_reason IS NULL) AS has_proof,
+    (SELECT COALESCE(SUM(c.bill_amount), 0) ${CREDITED}) AS credited, (SELECT string_agg(c.note_no, ', ' ORDER BY c.approved_at) ${CREDITED}) AS credit_note_nos
   FROM sales_orders o WHERE o.owner_id = :owner_id AND ${RECEIVABLE}`;
 const PAYABLES = `SELECT o.id, o.po_no AS doc_no, o.supplier_name AS party, o.supplier_phone AS phone, o.company_id, o.payment_term, o.status, ${REMAINING_PAYABLE} AS remaining,
-    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, false AS has_proof
+    o.due_date, o.last_reminded_on, o.tempo_days, o.balance_due, false AS has_proof, 0 AS credited, NULL AS credit_note_nos
   FROM purchase_orders o WHERE o.owner_id = :owner_id AND ${PAYABLE}`;
 
 const findDebts = async (source: string, { owner_id, company_ids, phone, search }: DebtScope, { page, limit, today }: Page, t: Transaction) => {
@@ -52,13 +57,13 @@ const findDebts = async (source: string, { owner_id, company_ids, phone, search 
     `${debts} SELECT COUNT(*) AS count, COALESCE(SUM(remaining), 0) AS total, COALESCE(SUM(remaining) FILTER (WHERE due_date < CAST(:today AS date)), 0) AS overdue FROM debts`,
     { replacements, type: QueryTypes.SELECT, transaction: t }
   );
-  const rows = await sequelize.query<Omit<DebtRow, 'remaining'> & { remaining: string }>(
-    `${debts} SELECT o.id, o.doc_no, o.party, o.phone, c.company_name, o.payment_term, o.status, o.remaining, ${DUE_DATE} AS due_date, o.tempo_days, o.balance_due, o.has_proof, to_char(o.last_reminded_on, 'YYYY-MM-DD') AS last_reminded_on
+  const rows = await sequelize.query<Omit<DebtRow, 'remaining' | 'credited'> & { remaining: string; credited: string }>(
+    `${debts} SELECT o.id, o.doc_no, o.party, o.phone, c.company_name, o.payment_term, o.status, o.remaining, ${DUE_DATE} AS due_date, o.tempo_days, o.balance_due, o.has_proof, to_char(o.last_reminded_on, 'YYYY-MM-DD') AS last_reminded_on, o.credited, o.credit_note_nos
      FROM debts o JOIN companies c ON c.id = o.company_id ORDER BY o.due_date NULLS LAST, o.doc_no LIMIT :limit OFFSET :offset`,
     { replacements, type: QueryTypes.SELECT, transaction: t }
   );
   return {
-    rows: rows.map((row): DebtRow => ({ ...row, remaining: Number(row.remaining) })),
+    rows: rows.map((row): DebtRow => ({ ...row, remaining: Number(row.remaining), credited: Number(row.credited) })),
     count: Number(summary!.count),
     summary: { total: Number(summary!.total), overdue: Number(summary!.overdue) },
   };

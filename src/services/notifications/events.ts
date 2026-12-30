@@ -261,3 +261,4 @@ const notifyClaimMenu = async ({ id, company_id, owner_id }: ReferenceEvent, tex
 export const notifyTradePromo = notifyClaimMenu;
 export const notifyAgreement = notifyClaimMenu;
 export const notifyDebitNote = notifyClaimMenu;
+export const notifyCreditNote = notifyClaimMenu;
