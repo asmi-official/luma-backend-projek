@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import sequelize from '../../databases';
-import { ConflictError, invalid, NotFoundError } from '../../utils/app-error';
+import { ConflictError, NotFoundError } from '../../utils/app-error';
 import type { JwtPayload } from '../../utils/jwt';
 import { assertUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
@@ -10,7 +10,6 @@ import { assertOwner } from '../customer-credits/service';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumber } from '../naming-series/service';
 import { notifyTradePromo } from '../notifications/events';
-import { findProductsByIds } from '../products/repository';
 import { parseReason } from '../sales-orders/validation';
 import { findBranchSupplier } from '../suppliers/repository';
 import { withClaims } from '../trade-promo-usages/claim';
@@ -18,8 +17,9 @@ import { findUsages } from '../trade-promo-usages/repository';
 import { OWNER_ROLE } from '../users/model';
 import { pendingChange, versionOf, withProposal } from './agreement';
 import { describeBenefit, periodOf } from './describe';
+import { readPromoGoods } from './goods';
 import type TradePromo from './model';
-import type { PromoProduct, TradePromoAttributes, TradePromoStatus } from './model';
+import type { TradePromoAttributes, TradePromoStatus } from './model';
 import { createTradePromo, findAllTradePromos, findTradePromo, lockTradePromo, searchPromos, sumUsed, updateTradePromo, type PromoUsed } from './repository';
 import type { TradePromoInput, TradePromoListQuery } from './types';
 import { parsePromoStage, parseTradePromo, type ParsedPromo } from './validation';
@@ -75,15 +75,6 @@ export const readPromoView = async (id: string, requester: JwtPayload, t: Transa
 /** Satu promo dengan semua SO yang memakainya dan mana yang bisa diklaim */
 export const getTradePromoService = (id: string, requester: JwtPayload) => sequelize.transaction((t) => readPromoView(id, requester, t));
 
-const readProducts = async ({ product_ids, free_product_id }: ParsedPromo, company_id: string, owner_id: string, t: Transaction) => {
-  const ids = [...new Set([...product_ids, ...(free_product_id ? [free_product_id] : [])])];
-  const own = (await findProductsByIds(ids, owner_id, t)).filter((product) => product.company_id === company_id);
-  const products = new Map(own.map(({ id, name, unit }): [string, PromoProduct] => [id, { id, name, unit }]));
-  if (product_ids.some((id) => !products.has(id))) throw invalid('product_ids', 'Ada barang yang tidak ada di cabang ini');
-  if (free_product_id && !products.has(free_product_id)) throw invalid('free_product_id', 'Barang gratisnya tidak ada di cabang ini');
-  return { products: product_ids.map((id) => products.get(id)!), free_product: free_product_id ? products.get(free_product_id)! : null };
-};
-
 const readSupplier = async (supplier_id: string | null, company_id: string, t: Transaction) =>
   supplier_id ? findBranchSupplier(supplier_id, company_id, t) : { supplier_id: null, supplier_name: null, supplier_contact: null, supplier_phone: null };
 
@@ -95,8 +86,8 @@ const nextStatus = ({ funded_by }: ParsedPromo, as_draft: boolean, requester: Jw
 };
 
 const buildFields = async (parsed: ParsedPromo, input: TradePromoInput, target: { company_id: string; owner_id: string; history: TradePromo['history'] }, requester: JwtPayload, t: Transaction) => {
-  const { product_ids: _ids, free_product_id: _free, ...terms } = parsed;
-  const goods = await readProducts(parsed, target.company_id, target.owner_id, t);
+  const { product_ids: _ids, free_goods: _free, ...terms } = parsed;
+  const goods = await readPromoGoods(parsed, target.company_id, target.owner_id, t);
   const status = nextStatus(parsed, input.as_draft === true, requester);
   const by = await signerName(requester, t);
   return {

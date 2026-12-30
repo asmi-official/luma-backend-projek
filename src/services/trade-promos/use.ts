@@ -6,7 +6,6 @@ import { assertUuid, formatQuantity } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { resolveBranch, resolveOwnerId } from '../access/service';
 import { assertOwner } from '../customer-credits/service';
-import { findProductsByIds } from '../products/repository';
 import { readOrderLines, sumLines, type OrderLine } from '../sales-orders/lines';
 import type { OrderItemInput } from '../sales-orders/types';
 import { parseOrderItems } from '../sales-orders/validation';
@@ -14,6 +13,7 @@ import { createUsage } from '../trade-promo-usages/repository';
 import { parsePhone } from '../transactions/validation';
 import { describeBenefit } from './describe';
 import { applyBenefit, countBought, readBenefit, type Benefit } from './discount';
+import { assertFreeGoodsExist } from './goods';
 import type TradePromo from './model';
 import { findUsablePromos, lockTradePromo, sumUsed, type PromoUsed } from './repository';
 import type { OrderPromoInput } from './types';
@@ -61,7 +61,7 @@ export const applyOrderPromo = async (input: OrderPromoInput, buyer: Buyer, line
   if (benefit.full === 0) throw new ConflictError(`Syarat ${promo.name} belum terpenuhi: ${describeRequirement(promo)}`);
   if (benefit.given === 0) throw new ConflictError(`Limit ${promo.name} sudah habis`);
   if (isTooBig(promo, lines, benefit.given)) throw new ConflictError(`Potongan ${promo.name} lebih besar dari harga barangnya`);
-  if (promo.form === 'goods' && (await findProductsByIds([promo.free_product!.id], buyer.owner_id, t)).length === 0) throw new ConflictError(`Barang gratis di ${promo.name} sudah dihapus dari Produk`);
+  await assertFreeGoodsExist(promo, t);
   return {
     lines: applyBenefit(promo, lines, benefit.given),
     save: async (sales_order_id, transaction) => {

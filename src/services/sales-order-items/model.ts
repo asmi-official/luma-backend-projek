@@ -6,7 +6,10 @@ import { readPrice } from '../../utils/pack';
 export interface SalesOrderItemAttributes {
   id: string;
   sales_order_id: string;
-  product_id: string;
+  /** Kosong hanya untuk barang gratis yang bukan produk */
+  product_id: string | null;
+  /** Barang gratis dari bahan Inventory. Kosong bersama product_id = stoknya tidak dicatat */
+  material_name?: string | null;
   product_name: string;
   unit: string;
   /** Terisi kalau dibeli per satuan besar. quantity dan price tetap per `unit` */
@@ -30,7 +33,8 @@ export type SalesOrderItemCreationAttributes = Optional<SalesOrderItemAttributes
 class SalesOrderItem extends Model<SalesOrderItemAttributes, SalesOrderItemCreationAttributes> implements SalesOrderItemAttributes {
   declare id: string;
   declare sales_order_id: string;
-  declare product_id: string;
+  declare product_id: string | null;
+  declare material_name: string | null;
   declare product_name: string;
   declare unit: string;
   declare pack_unit: string | null;
@@ -47,7 +51,8 @@ SalesOrderItem.init(
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
     sales_order_id: { type: DataTypes.UUID, allowNull: false },
-    product_id: { type: DataTypes.UUID, allowNull: false },
+    product_id: { type: DataTypes.UUID, allowNull: true },
+    material_name: { type: DataTypes.STRING(255), allowNull: true },
     product_name: { type: DataTypes.STRING(255), allowNull: false },
     unit: { type: DataTypes.STRING(100), allowNull: false },
     pack_unit: { type: DataTypes.STRING(50), allowNull: true },

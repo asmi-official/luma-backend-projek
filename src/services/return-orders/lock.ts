@@ -5,7 +5,7 @@ import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, resolveOwnerId } from '../access/service';
 import { lockOwnOrder } from '../delivery-orders/lock';
 import { uploadDocumentService } from '../documents/service';
-import { readAvailableStocks } from '../products/makeable';
+import { readGoodsStocks } from '../sales-orders/goods-stock';
 import { assertReturnStatus } from './agreement';
 import type ReturnOrder from './model';
 import type { ReturnOrderStatus } from './model';
@@ -23,10 +23,10 @@ export const readOwnReturn = async (id: string, requester: JwtPayload, t: Transa
 
 /** Untuk layar return: stok sekarang di setiap barangnya, supaya terlihat apakah penggantinya bisa dikirim */
 export const withStock = async (returns: ReturnOrder[], t: Transaction) => {
-  const stockOf = await readAvailableStocks(returns.flatMap(({ items }) => items.map(({ sales_order_item }) => sales_order_item.product_id)), t);
+  const stockOf = await readGoodsStocks(returns.map(({ company_id, items }) => ({ company_id, items: items.map(({ sales_order_item }) => sales_order_item) })), t);
   return returns.map((row) => ({
     ...(row.toJSON() as unknown as ReturnOrder),
-    items: row.items.map((item) => ({ ...item.toJSON(), ...stockOf(item.sales_order_item.product_id) })),
+    items: row.items.map((item) => ({ ...item.toJSON(), ...stockOf(item.sales_order_item) })),
   }));
 };
 

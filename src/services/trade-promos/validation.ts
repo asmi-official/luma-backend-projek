@@ -70,14 +70,23 @@ const parsePeriod = (input: TradePromoInput, funded_by: PromoFunder) => {
   return { starts_on, ends_on, claim_until };
 };
 
+type ParsedGoods = { source: 'product'; id: string } | { source: 'material'; name: string } | { source: 'other'; name: string; unit: string };
+
+const parseFreeGoods = ({ free_product_id, free_goods }: TradePromoInput): ParsedGoods => {
+  if (!free_goods) return { source: 'product', id: assertUuid(free_product_id, 'free_product_id', 'Barang gratis').toLowerCase() };
+  const source = parseOption(free_goods.source, 'free_goods.source', ['material', 'other'] as const, 'Pilih barang gratisnya');
+  const name = requireText(free_goods.name, 'free_goods.name', 'Nama barang gratis', 240);
+  return source === 'material' ? { source, name } : { source, name, unit: requireText(free_goods.unit, 'free_goods.unit', 'Satuan barang gratis', 50) };
+};
+
 const parseBonus = (input: TradePromoInput, form: PromoForm) =>
   form === 'goods'
     ? {
         buy_quantity: parseWhole(input.buy_quantity, 'buy_quantity', 'Jumlah yang dibeli', MAX_QUANTITY),
         free_quantity: parseWhole(input.free_quantity, 'free_quantity', 'Jumlah yang gratis', MAX_QUANTITY),
-        free_product_id: assertUuid(input.free_product_id, 'free_product_id', 'Barang gratis').toLowerCase(),
+        free_goods: parseFreeGoods(input),
       }
-    : { buy_quantity: null, free_quantity: null, free_product_id: null };
+    : { buy_quantity: null, free_quantity: null, free_goods: null };
 
 export const parseTradePromo = (input: TradePromoInput = {}) => {
   const funded_by = parseOption(input.funded_by, 'funded_by', ['supplier', 'self'] as const, 'Pilih siapa yang menanggung promonya');

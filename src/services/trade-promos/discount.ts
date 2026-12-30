@@ -46,6 +46,7 @@ const cutPrices = (rule: PromoRule, lines: OrderLine[], amount: number): OrderLi
 const bonusLine = ({ free_product }: PromoRule, { company_id }: OrderLine, quantity: number): OrderLine => ({
   company_id,
   product_id: free_product!.id,
+  material_name: free_product!.id === null && free_product!.source === 'material' ? free_product!.name : null,
   // namanya ikut tercetak di invoice, surat jalan, dan return, jadi gudang dan customer tahu baris ini bonusnya
   product_name: `${free_product!.name} (Bonus)`,
   unit: free_product!.unit,

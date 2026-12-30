@@ -15,6 +15,8 @@ export type PromoFunder = 'supplier' | 'self';
 /** percent dan amount memotong harga, goods memberi barang gratis */
 export type PromoForm = 'percent' | 'amount' | 'goods';
 export type PromoProduct = { id: string; name: string; unit: string };
+/** Barang gratis: produk (tanpa `source`), bahan Inventory yang disebut dengan namanya, atau barang yang stoknya tidak dicatat */
+export type FreeGoods = PromoProduct | { id: null; name: string; unit: string; source: 'material' | 'other' };
 export type PromoCustomer = { name: string; phone: string };
 export type AgreementEntry = { type: 'proposed' | 'change_requested'; at: string; by: string; text: string };
 
@@ -37,7 +39,7 @@ export interface TradePromoAttributes {
   // hanya untuk goods: setiap beli buy_quantity gratis free_quantity
   buy_quantity: number | null;
   free_quantity: number | null;
-  free_product: PromoProduct | null;
+  free_product: FreeGoods | null;
   /** Rupiah, atau jumlah barang gratis untuk goods. Kosong = tanpa batas */
   budget: string | number | null;
   starts_on: string;
@@ -81,7 +83,7 @@ class TradePromo extends Model<TradePromoAttributes, TradePromoCreationAttribute
   declare min_quantity: number;
   declare buy_quantity: number | null;
   declare free_quantity: number | null;
-  declare free_product: PromoProduct | null;
+  declare free_product: FreeGoods | null;
   declare budget: number | null;
   declare starts_on: string;
   declare ends_on: string;

@@ -14,7 +14,7 @@ import ReturnOrder, { type ReturnOrderAttributes, type ReturnOrderCreationAttrib
 const NEWEST: OrderItem[] = [['created_at', 'DESC'], ['id', 'DESC']];
 /** Isi QR tidak ikut ke layar; dibaca hanya untuk mencetak dokumennya */
 export const withoutCode = { exclude: ['check_code'] };
-const ITEM_ATTRIBUTES = ['id', 'product_id', 'product_name', 'unit', 'pack_unit', 'pack_size', 'price'];
+const ITEM_ATTRIBUTES = ['id', 'product_id', 'material_name', 'product_name', 'unit', 'pack_unit', 'pack_size', 'price'];
 
 // cabang yang sudah dihapus tetap tampil di return lama
 const includeRelations = [

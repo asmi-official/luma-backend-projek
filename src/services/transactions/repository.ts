@@ -207,5 +207,6 @@ export const updateItemCosts = async (transaction_id: string, costs: Map<string,
   );
 };
 
+/** Selalu produk: barang gratis SO tidak pernah dibuat saat dipesan */
 export const findMadeItems = async (transaction_id: string, t: Transaction) =>
-  TransactionItem.findAll({ where: { transaction_id, made_to_order: true }, order: [['product_name', 'ASC']], transaction: t });
+  (await TransactionItem.findAll({ where: { transaction_id, made_to_order: true }, order: [['product_name', 'ASC']], transaction: t })) as (TransactionItem & { product_id: string })[];

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate';
 import { requireMenu } from '../../middlewares/require-menu';
-import { allowTradePromo, createTradePromo, getTradePromo, getTradePromoLetter, getTradePromoReport, getTradePromos, resendTradePromo, reviseTradePromo, stopTradePromo } from './controller';
+import { allowTradePromo, createTradePromo, getPromoMaterials, getTradePromo, getTradePromoLetter, getTradePromoReport, getTradePromos, resendTradePromo, reviseTradePromo, stopTradePromo } from './controller';
 
 const router = Router();
 
@@ -9,6 +9,7 @@ router.use(authenticate, requireMenu({ write: ['Debit & Credit Note'] }));
 
 router.get('/', getTradePromos);
 router.post('/', createTradePromo);
+router.get('/materials', getPromoMaterials);
 router.get('/:id', getTradePromo);
 router.put('/:id', reviseTradePromo);
 router.get('/:id/letter', getTradePromoLetter);

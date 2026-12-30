@@ -10,6 +10,8 @@ export interface TradePromoInput {
   buy_quantity?: unknown;
   free_quantity?: unknown;
   free_product_id?: unknown;
+  /** Pengganti free_product_id untuk barang gratis yang bukan produk: { source: 'material', name } atau { source: 'other', name, unit } */
+  free_goods?: { source?: unknown; name?: unknown; unit?: unknown };
   budget?: unknown;
   starts_on?: unknown;
   ends_on?: unknown;

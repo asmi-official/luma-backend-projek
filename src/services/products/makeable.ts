@@ -21,7 +21,7 @@ export const withMakeable = async (products: Product[], t: Transaction): Promise
   return products;
 };
 
-type AvailableStock = { stock: number | null; made_to_order: boolean };
+export type AvailableStock = { stock: number | null; made_to_order: boolean };
 
 /** Produk yang sudah dihapus tidak punya stok lagi */
 const NO_STOCK: AvailableStock = { stock: null, made_to_order: false };
