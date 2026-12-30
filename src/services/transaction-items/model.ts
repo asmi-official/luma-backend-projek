@@ -6,7 +6,7 @@ import { readPrice } from '../../utils/pack';
 export interface TransactionItemAttributes {
   id: string;
   transaction_id: string;
-  product_id: string;
+  product_id: string | null;      // kosong = barang gratis SO yang bukan produk
   product_name: string;
   quantity: number;
   normal_price: string | number;  // harga satuan sebelum promo
@@ -25,7 +25,7 @@ class TransactionItem
 {
   declare id: string;
   declare transaction_id: string;
-  declare product_id: string;
+  declare product_id: string | null;
   declare product_name: string;
   declare quantity: number;
   declare normal_price: string;
@@ -40,7 +40,7 @@ TransactionItem.init(
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
     transaction_id: { type: DataTypes.UUID, allowNull: false },
-    product_id: { type: DataTypes.UUID, allowNull: false },
+    product_id: { type: DataTypes.UUID, allowNull: true },
     product_name: { type: DataTypes.STRING(255), allowNull: false },
     quantity: { type: DataTypes.INTEGER, allowNull: false },
     normal_price: {

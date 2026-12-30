@@ -187,6 +187,8 @@ export const adjustBatches = async (changes: Map<string, number>, updated_by: st
   );
 };
 
+const toPattern = (search = ''): string => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+
 export type KnownMaterial = {
   name: string;
   unit_id: string;
@@ -238,11 +240,67 @@ export const findKnownMaterials = async (
      ) pack ON true
      ORDER BY lower(l.name) LIMIT :limit`,
     {
-      replacements: { company_id, names: names ?? [], pattern: `%${(search ?? '').replace(/[\\%_]/g, '\\$&')}%`, limit },
+      replacements: { company_id, names: names ?? [], pattern: toPattern(search), limit },
       type: QueryTypes.SELECT,
       transaction: t,
     }
   );
   const toNumber = (value: string | null) => (value === null ? null : Number(value));
   return rows.map((row) => ({ ...row, last_price: toNumber(row.last_price), pack_size: toNumber(row.pack_size) }));
+};
+
+export type StockedMaterial = { name: string; unit: string; stock: number };
+
+/** Bahan yang stok masuknya masih ada, yang sudah habis ikut. Sisanya dijumlahkan dalam satuan belanja terbarunya */
+export const findStockedMaterials = async (
+  company_id: string,
+  { names, search, limit }: { names?: string[]; search?: string; limit: number },
+  t: Transaction
+): Promise<StockedMaterial[]> =>
+  sequelize.query<StockedMaterial>(
+    `SELECT latest.name, latest.unit, round(s.base / latest.conversion, 6)::float8 AS stock
+     FROM (
+       SELECT lower(i.name) AS key, SUM(i.remaining_stock * u.conversion) AS base
+       FROM inventories i JOIN flex_params u ON u.id = i.unit_id
+       WHERE i.company_id = :company_id AND i.deleted_at IS NULL AND ${names ? 'lower(i.name) IN (:names)' : 'i.name ILIKE :pattern'}
+       GROUP BY 1 ORDER BY 1 LIMIT :limit
+     ) s
+     JOIN LATERAL (
+       SELECT i.name, u.value_param AS unit, u.conversion FROM inventories i JOIN flex_params u ON u.id = i.unit_id
+       WHERE i.company_id = :company_id AND lower(i.name) = s.key AND i.deleted_at IS NULL ORDER BY i.created_at DESC, i.id DESC LIMIT 1
+     ) latest ON true
+     ORDER BY s.key`,
+    { replacements: { company_id, names: names ?? [], pattern: toPattern(search), limit }, type: QueryTypes.SELECT, transaction: t }
+  );
+
+/** Bahan mana saja yang masih tercatat di beberapa cabang sekaligus, `name` dalam huruf kecil */
+export const findMaterialNames = (company_ids: string[], names: string[], t: Transaction): Promise<{ company_id: string; name: string }[]> =>
+  sequelize.query<{ company_id: string; name: string }>(
+    `SELECT DISTINCT company_id, lower(name) AS name FROM inventories WHERE company_id IN (:company_ids) AND lower(name) IN (:names) AND deleted_at IS NULL`,
+    { replacements: { company_ids, names }, type: QueryTypes.SELECT, transaction: t }
+  );
+
+/** Bahan yang dikirim apa adanya. `key` = penanda pemanggilnya, dibalas sebagai product_id supaya hitungannya sama dengan bahan produk */
+export type WholeMaterial = { key: string; company_id: string; name: string; unit: string };
+
+/** Stok masuk bahan yang dikirim apa adanya, yang terlama dulu. per_product = isi 1 satuan yang dijanjikan dalam satuan stok masuknya */
+export const findWholeBatches = async (materials: WholeMaterial[], t: Transaction): Promise<MaterialBatch[]> => {
+  if (materials.length === 0) return [];
+  return sequelize.query<MaterialBatch>(
+    `SELECT i.id, w.key AS product_id, i.name, u.value_param AS unit, u.conversion::float8 AS conversion, i.remaining_stock::float8 AS remaining,
+       (wu.conversion / u.conversion)::float8 AS per_product, i.unit_cost::float8 AS unit_cost
+     FROM unnest(ARRAY[:keys]::text[], ARRAY[:companies]::uuid[], ARRAY[:names]::text[], ARRAY[:units]::text[]) AS w (key, company_id, name, unit)
+     JOIN LATERAL (
+       SELECT f.conversion FROM inventories x JOIN flex_params f ON f.id = x.unit_id
+       WHERE x.company_id = w.company_id AND lower(x.name) = lower(w.name) AND f.value_param = w.unit ORDER BY x.created_at DESC LIMIT 1
+     ) wu ON true
+     JOIN inventories i ON i.company_id = w.company_id AND lower(i.name) = lower(w.name) AND i.deleted_at IS NULL
+     JOIN flex_params u ON u.id = i.unit_id
+     ORDER BY i.created_at, i.id`,
+    {
+      replacements: { keys: materials.map(({ key }) => key), companies: materials.map((row) => row.company_id), names: materials.map(({ name }) => name), units: materials.map(({ unit }) => unit) },
+      type: QueryTypes.SELECT,
+      transaction: t,
+    }
+  );
 };

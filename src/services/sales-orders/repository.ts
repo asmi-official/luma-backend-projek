@@ -16,7 +16,7 @@ const includeRelations = [
   {
     model: SalesOrderItem,
     as: 'items',
-    attributes: ['id', 'product_id', 'product_name', 'unit', 'pack_unit', 'pack_size', 'quantity', 'price', 'normal_price', 'is_bonus', 'lead_time_days'],
+    attributes: ['id', 'product_id', 'material_name', 'product_name', 'unit', 'pack_unit', 'pack_size', 'quantity', 'price', 'normal_price', 'is_bonus', 'lead_time_days'],
     separate: true,
     order: SALES_ORDER_ITEM_ORDER,
   },

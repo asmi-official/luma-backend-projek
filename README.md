@@ -845,7 +845,8 @@ Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh me
 | Method | URL | Auth | Keterangan |
 |--------|-----|------|-----------|
 | GET | `/` | Bearer | Daftar promo. `stage` = `running`, `waiting`, `history`; `company_id`, `search` (nomor, nama, atau supplier) |
-| POST | `/` | Bearer | Terbitkan `{ company_id, name, funded_by, supplier_id, form, value, product_ids, min_quantity, buy_quantity, free_quantity, free_product_id, budget, starts_on, ends_on, claim_until, customers, as_draft }`. `funded_by` = `supplier` atau `self`; `form` = `percent`, `amount` (rupiah per satuan), atau `goods` (setiap beli `buy_quantity` gratis `free_quantity`, `value` = pengganti uang per barang gratis). `budget` dalam rupiah, atau jumlah barang untuk `goods`; kosong = tanpa batas |
+| POST | `/` | Bearer | Terbitkan `{ company_id, name, funded_by, supplier_id, form, value, product_ids, min_quantity, buy_quantity, free_quantity, free_product_id, free_goods, budget, starts_on, ends_on, claim_until, customers, as_draft }`. `funded_by` = `supplier` atau `self`; `form` = `percent`, `amount` (rupiah per satuan), atau `goods` (setiap beli `buy_quantity` gratis `free_quantity`, `value` = pengganti uang per barang gratis). `budget` dalam rupiah, atau jumlah barang untuk `goods`; kosong = tanpa batas |
+| GET | `/materials` | Bearer | Bahan di Inventory cabang `company_id` untuk dijadikan barang gratis, `search`: `[{ name, unit, stock }]` |
 | GET | `/:id` | Bearer | Detail beserta `usages`, SO yang memakainya. `usages[].claim.state` = `ready`, `claimed`, `undelivered`, `returning`, `empty`, `cancelled` |
 | PUT | `/:id` | Bearer | Ubah, hanya sebelum resmi. Supplier menyetujui lagi |
 | GET | `/:id/letter`, `/:id/report` | Bearer | Surat Promo dan laporan pemakaian dalam PDF |
@@ -854,6 +855,7 @@ Promo untuk Sales Order, terpisah dari Event & Promo yang untuk eceran. Butuh me
 | POST | `/:id/stop` | Bearer | Hentikan yang resmi, atau batalkan yang belum `{ reason }` |
 
 - `funded_by: supplier` baru bisa dipakai (`active`) sesudah supplier setuju lewat link-nya. `self` langsung aktif kalau Owner yang membuat
+- Barang gratis yang bukan produk memakai `free_goods`, bukan `free_product_id`: `{ source: material, name }` dari Inventory (stoknya terpotong saat DO terbit dan bertambah saat supplier mengganti barang), atau `{ source: other, name, unit }` yang stoknya tidak dicatat. Baris SO-nya `product_id` kosong
 - `POST /api/sales-orders/promos` `{ company_id, customer_phone, items }` membalas promo yang cocok dengan isi form, potongannya, dan sisa limitnya. `POST /api/sales-orders` menerima `trade_promo_id`, dan `over_limit: self` (hanya Owner) kalau selisih di atas limit ditanggung sendiri
 - Satu SO satu promo. `price` di SO sudah sesudah potongan dan `normal_price` sebelumnya; barang gratis menjadi baris sendiri (`is_bonus`) seharga 0. Limit terpakai saat SO terbit dan kembali kalau SO batal. SO dari toko online belum bisa memakai promo
 

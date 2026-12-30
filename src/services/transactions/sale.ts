@@ -102,7 +102,9 @@ export const prepareSale = async ({ source, method, quantities, total }: SaleInp
   return { items, data: { transaction_no: createTransactionNo(), source_id, payment_method_id: paymentMethod.id, ...totals, company_id, owner_id } };
 };
 
-export type SaleItems = Awaited<ReturnType<typeof prepareSale>>['items'];
+type PreparedItem = Awaited<ReturnType<typeof prepareSale>>['items'][number];
+/** product_id kosong = barang gratis SO yang bukan produk */
+export type SaleItems = (Omit<PreparedItem, 'product_id'> & { product_id: string | null })[];
 
 export const toAccount = ({ environment, server_key }: PaymentGateway): MidtransAccount => ({ environment, serverKey: decrypt(server_key) });
 

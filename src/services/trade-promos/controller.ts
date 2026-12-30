@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { parsePagination, sendCreated, sendPaginated, sendSuccess } from '../../utils/api-response';
 import { respond, sendPdf } from '../../utils/respond';
+import { getPromoMaterialsService } from './goods';
 import { previewOrderPromosService } from './use';
 import { allowTradePromoService, createTradePromoService, getTradePromoFileService, getTradePromoService, getTradePromosService, resendTradePromoService, reviseTradePromoService, stopTradePromoService } from './service';
 
@@ -10,6 +11,8 @@ export const getTradePromos = (req: Request, res: Response): Promise<void> => {
   const paging = parsePagination(req.query as Record<string, unknown>);
   return respond(res, () => getTradePromosService(req.user!, req.query, paging.page, paging.limit), ({ rows, count }) => sendPaginated(res, rows, count, paging, 'Berhasil mengambil data promo'));
 };
+
+export const getPromoMaterials = (req: Request, res: Response): Promise<void> => respond(res, () => getPromoMaterialsService(req.user!, req.query), (result) => sendSuccess(res, result, 'Berhasil mengambil bahan'));
 
 export const getTradePromo = (req: Request, res: Response): Promise<void> => respond(res, () => getTradePromoService(idOf(req), req.user!), (result) => sendSuccess(res, result, 'Berhasil mengambil promo'));
 

@@ -6,7 +6,6 @@ import type { JwtPayload } from '../../utils/jwt';
 import { formatPacked } from '../../utils/pack';
 import { branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { assertShippable } from '../customer-credits/hold';
-import { recordMaterialUses } from '../material-uses/service';
 import { generateSerialNumbers } from '../naming-series/service';
 import { sumUnfulfilled } from '../return-orders/repository';
 import { syncOrderSaleCosts } from '../sales-orders/cost';
@@ -17,7 +16,7 @@ import { parseReturned, saveHandovers } from './handover';
 import { assertStatus, lockOwnOrder, pickDelivery, signerName, type OrderWithItems } from './lock';
 import type DeliveryOrder from './model';
 import { createDeliveryOrder, findAllDeliveryOrders, findDeliveryOrders, sumQuantities, updateDeliveryOrder } from './repository';
-import { restockReturned, returnDeliveryMaterials, takeDeliveryStock } from './stock';
+import { recordDeliveryMaterials, restockReturned, returnDeliveryMaterials, takeDeliveryStock } from './stock';
 import type { CreateDeliveryOrderInput, DeliveryListQuery, DeliveryOutcomeInput } from './types';
 import { parseDeliveryOrder, parseDeliveryStage, type parseShipping } from './validation';
 import { buildDeliveryNote, sendDeliveryNote } from './whatsapp';
@@ -51,16 +50,16 @@ export const issueDelivery = async ({ order, quantities, shipping, return_order_
   const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
   const [do_no] = await generateSerialNumbers({ type_naming_series: 'DELIVERY_ORDER', owner_id, prefix: 'DO', year: new Date().getFullYear(), company_code }, 1, t);
   const author = { created_by: requester.email, updated_by: requester.email };
-  const { stocks, plans } = await takeDeliveryStock(order, quantities, requester.email, t);
+  const taken = await takeDeliveryStock(order, quantities, requester.email, t);
   const items = [...quantities].map(([sales_order_item_id, quantity]) => ({
     delivery_order_id: id,
     sales_order_item_id,
     quantity,
-    ...stocks.get(sales_order_item_id),
+    ...taken.stocks.get(sales_order_item_id),
     owner_id,
   }));
   await createDeliveryOrder({ id, do_no: do_no!, sales_order_id: order.id, return_order_id, ...shipping, issued_by: await signerName(requester, t), company_id, owner_id, ...author }, items, t);
-  await recordMaterialUses(plans, { delivery_order_id: id }, { owner_id, email: requester.email }, t);
+  await recordDeliveryMaterials(id, taken, { owner_id, email: requester.email }, t);
   await syncOrderSaleCosts(order.id, t);
   return id;
 };

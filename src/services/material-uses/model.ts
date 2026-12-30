@@ -16,6 +16,8 @@ export interface MaterialUseAttributes {
   production_id: string | null;
   transaction_id: string | null;
   delivery_order_id: string | null;
+  /** Dikirim apa adanya sebagai barang gratis baris SO ini. Kosong = dipakai membuat produk */
+  sales_order_item_id: string | null;
   /** Terisi kalau batal dipakai, jadi bahannya sudah kembali ke Inventory */
   returned_at: Date | null;
   owner_id: string;
@@ -23,7 +25,7 @@ export interface MaterialUseAttributes {
 
 export type MaterialUseCreationAttributes = Optional<
   MaterialUseAttributes,
-  'id' | 'unit_cost' | 'production_id' | 'transaction_id' | 'delivery_order_id' | 'returned_at'
+  'id' | 'unit_cost' | 'production_id' | 'transaction_id' | 'delivery_order_id' | 'sales_order_item_id' | 'returned_at'
 >;
 
 class MaterialUse extends Model<MaterialUseAttributes, MaterialUseCreationAttributes> implements MaterialUseAttributes {
@@ -36,6 +38,7 @@ class MaterialUse extends Model<MaterialUseAttributes, MaterialUseCreationAttrib
   declare production_id: string | null;
   declare transaction_id: string | null;
   declare delivery_order_id: string | null;
+  declare sales_order_item_id: string | null;
   declare returned_at: Date | null;
   declare owner_id: string;
   declare created_at: Date;
@@ -66,6 +69,7 @@ MaterialUse.init(
     production_id: { type: DataTypes.UUID, allowNull: true },
     transaction_id: { type: DataTypes.UUID, allowNull: true },
     delivery_order_id: { type: DataTypes.UUID, allowNull: true },
+    sales_order_item_id: { type: DataTypes.UUID, allowNull: true },
     returned_at: { type: DataTypes.DATE, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },
