@@ -25,7 +25,7 @@ export const receiptInclude = {
 
 // cabang yang sudah dihapus tetap tampil di PO lama
 const includeRelations = [
-  { model: PurchaseOrderItem, as: 'items', separate: true, order: [['name', 'ASC'], ['id', 'ASC']] as OrderItem[] },
+  { model: PurchaseOrderItem, as: 'items', separate: true, order: [['is_bonus', 'ASC'], ['name', 'ASC'], ['id', 'ASC']] as OrderItem[] },
   receiptInclude,
   {
     model: Purchase,

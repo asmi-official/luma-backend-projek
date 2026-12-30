@@ -26,7 +26,7 @@ export interface SalesOrderItemAttributes {
 }
 
 /** Satu produk bisa dua baris; yang per satuan besar di atas satuan lepasnya */
-export const SALES_ORDER_ITEM_ORDER: OrderItem[] = [['product_name', 'ASC'], ['pack_size', 'ASC'], ['id', 'ASC']];
+export const SALES_ORDER_ITEM_ORDER: OrderItem[] = [['is_bonus', 'ASC'], ['product_name', 'ASC'], ['pack_size', 'ASC'], ['id', 'ASC']];
 
 export type SalesOrderItemCreationAttributes = Optional<SalesOrderItemAttributes, 'id'>;
 
