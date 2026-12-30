@@ -5,7 +5,7 @@ import type { Migration } from '../src/databases/migrator';
  * purchase_orders.total dan sales_orders.total sudah dikurangi discount_amount.
  *
  * bonus_shares: purchase_order_item_id terisi = barang (quantity), kosong = potongan harga (amount). sales_order_id kosong = disimpan
- * untuk SO customer itu berikutnya. SO yang batal mengembalikan jatahnya tanpa menghapus barisnya.
+ * untuk SO customer itu berikutnya. reported_at = masuk ringkasan mingguan yang dikirim ke supplier. SO yang batal mengembalikan jatahnya tanpa menghapus barisnya.
  */
 export const up: Migration = async ({ context }) => {
   await context.sequelize.query(`
@@ -28,6 +28,7 @@ export const up: Migration = async ({ context }) => {
       shared_by              VARCHAR(255) NOT NULL,
       cancelled_at           TIMESTAMPTZ,
       cancelled_by           VARCHAR(255),
+      reported_at            TIMESTAMPTZ,
       owner_id               UUID NOT NULL,
       created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
       CHECK ((purchase_order_item_id IS NULL) = (quantity IS NULL)),

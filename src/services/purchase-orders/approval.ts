@@ -3,6 +3,7 @@ import sequelize from '../../databases';
 import { ConflictError, NotFoundError, TooManyRequestsError } from '../../utils/app-error';
 import { isUuid } from '../../utils/quantity';
 import { hitRateLimit } from '../../utils/rate-limit';
+import { bonusReportFileName, renderBonusReport, toBonusReport } from '../bonus-shares/report';
 import { notifySupplierAnswer } from '../notifications/events';
 import { requireText } from '../sales-orders/validation';
 import { termSchedule } from './bill';
@@ -48,7 +49,13 @@ export const getSupplierOrderService = async (id: string) => {
     supplier: { name: order.supplier_name, contact: order.supplier_contact },
     bank: { name: order.bank_name, account_no: order.bank_account_no, account_name: order.bank_account_name },
     items: order.items.map(({ id: item_id, name, unit, pack_unit, pack_size, quantity, price, is_bonus }) => ({ id: item_id, name, unit, pack_unit, pack_size, quantity, price, is_bonus })),
+    bonus_report: toBonusReport(order),
   };
+};
+
+export const getSupplierBonusReportService = async (id: string) => {
+  const order = await readOrder(id);
+  return { name: bonusReportFileName(order), content: await renderBonusReport(order) };
 };
 
 export const getSupplierOrderFileService = async (id: string) => {

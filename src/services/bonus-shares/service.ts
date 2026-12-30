@@ -8,7 +8,7 @@ import { resolveBranch, resolveOwnerId } from '../access/service';
 import { findBulkSellers } from '../company/business-type';
 import Company from '../company/model';
 import { signerName } from '../delivery-orders/lock';
-import { lockOwnPurchaseOrder } from '../purchase-orders/lock';
+import { lockOwnPurchaseOrder, readOwnPurchaseOrder } from '../purchase-orders/lock';
 import type PurchaseOrder from '../purchase-orders/model';
 import { getPurchaseOrderService } from '../purchase-orders/service';
 import SalesOrderItem from '../sales-order-items/model';
@@ -21,6 +21,7 @@ import { parsePhone } from '../transactions/validation';
 import { isActive, readBonusBalance } from './balance';
 import type BonusShare from './model';
 import { attachShares } from './order';
+import { bonusReportFileName, renderBonusReport } from './report';
 import { createShares, findWaitingShares, updateShare } from './repository';
 import type { ShareBonusInput, WaitingShareQuery } from './types';
 import { parseShare } from './validation';
@@ -142,4 +143,10 @@ export const getWaitingSharesService = (requester: JwtPayload, { company_id, cus
     const shares = await findWaitingShares({ owner_id: owner_id!, company_id: id, customer_phone: phone }, t);
     return shares.map(({ id: share_id, item, quantity, amount, purchase_order }) => ({ id: share_id, name: item?.name ?? null, unit: item?.unit ?? null, quantity, amount, po_no: purchase_order.po_no }));
   });
+};
+
+/** Sama dengan yang dibuka supplier dari link PO-nya */
+export const getBonusReportService = async (purchase_order_id: string, requester: JwtPayload) => {
+  const order = await sequelize.transaction((t) => readOwnPurchaseOrder(purchase_order_id, requester, t));
+  return { name: bonusReportFileName(order), content: await renderBonusReport(order) };
 };

@@ -2886,7 +2886,7 @@ describe('akses karyawan mengikuti role dan cabang', () => {
   };
 
   it('bonus PO dibagikan ke SO dan customer: invoice, stok saat DO, ditarik lagi, dan SO batal mengembalikan jatahnya', async () => {
-    const { owner, pusat, kirimFile, partai, pesan, transfer, tagihan, pakai, pesanPo, datang, akses } = await setupBonusSo('BagiBonus');
+    const { owner, token, pusat, kirimFile, partai, pesan, transfer, tagihan, pakai, pesanPo, datang, akses } = await setupBonusSo('BagiBonus');
     const rose = await partai('Rose', 500);
     const po = (await pesanPo([{ name: 'Botol', quantity: 400, price: 3000, ...pakai }, { name: 'Botol', quantity: 20, is_bonus: true }], { discount_amount: 100000 })).body.data;
     const bonus = po.items.findIndex((row: any) => row.is_bonus);
@@ -2977,6 +2977,26 @@ describe('akses karyawan mengikuti role dan cabang', () => {
     await query("UPDATE sales_orders SET status = 'waiting', confirmed_at = NULL WHERE id = :id", { id: pesananQr.id });
     const diterima = (await owner('POST', `/sales-orders/${pesananQr.id}/confirm`, { payment_term: 'full', bonus_share_ids: daftarJatah })).body.data;
     assert.deepEqual([diterima.status, diterima.total, diterima.bonus_shares.length, await jatah('081299998888')], ['confirmed', '70000.00', 2, []]);
+
+    // supplier melihat SO, customer, dan jumlahnya saja; yang disimpan atau batal tidak ikut
+    await bagi({ customer_name: 'Toko Kenanga', customer_phone: '081277776666', items: [{ item_id, quantity: 1 }] });
+    const link = `${URL}/api/supplier-orders/${po.id}`;
+    const dilihatSupplier = ((await (await fetch(link)).json()) as any).data;
+    assert.deepEqual(dilihatSupplier.bonus_report.map((row: any) => [row.so_no, row.customer, row.name, row.quantity ?? row.amount]).sort(), [
+      [so.so_no, so.buyer_name, null, 20000], [so.so_no, so.buyer_name, 'Botol', 5], [pesananQr.so_no, 'Toko Melati', null, 30000], [pesananQr.so_no, 'Toko Melati', 'Botol', 4],
+    ].sort());
+    assert.ok(!/0812|Kenanga|100000\.00|Mawar/.test(JSON.stringify(dilihatSupplier.bonus_report)));
+    assert.equal((await fetch(`${link}/bonus-report`)).headers.get('content-type'), 'application/pdf');
+    assert.equal((await fetch(`${URL}/api/purchase-orders/${po.id}/bonus-report`, { headers: { Authorization: `Bearer ${token}` } })).status, 200);
+    // ringkasannya dikirim tiap Senin, hanya kalau ada pembagian baru
+    const profil = (await owner('GET', '/users/profile')).body.data;
+    waDevices.set(profil.id, { is_logged_in: true, is_connected: true, jid: '628111@s.whatsapp.net' });
+    const kabari = async (tanggal: string) => {
+      await runServices(`await require('./dist/services/debit-notes/reminders').sendClaimRemindersService(new Date('${tanggal}T10:00:00+07:00'));`);
+      return waMessages.filter(({ device, key }) => device === profil.id && key.startsWith('bonus-report')).length;
+    };
+    assert.deepEqual([await kabari('2027-03-02'), await kabari('2027-03-01'), await kabari('2027-03-08')], [0, 1, 1]);
+    waDevices.delete(profil.id);
 
     // karyawan yang hanya punya menu Purchase Order tidak bisa mengubah Sales Order
     const staf = await akses(['Purchase Order']);

@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { sendSuccess } from '../../utils/api-response';
 import { handleError } from '../../utils/app-error';
-import { approveSupplierOrderService, getSupplierOrderFileService, getSupplierOrderService, requestChangeService } from './approval';
+import { approveSupplierOrderService, getSupplierBonusReportService, getSupplierOrderFileService, getSupplierOrderService, requestChangeService } from './approval';
 
 const idOf = (req: Request) => req.params['id'] as string;
 
@@ -13,14 +13,17 @@ export const getSupplierOrder = async (req: Request, res: Response): Promise<voi
   }
 };
 
-export const getSupplierOrderFile = async (req: Request, res: Response): Promise<void> => {
+const sendFile = (read: typeof getSupplierOrderFileService) => async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, content } = await getSupplierOrderFileService(idOf(req));
+    const { name, content } = await read(idOf(req));
     res.type('application/pdf').attachment(name).send(content);
   } catch (err) {
     handleError(err, res);
   }
 };
+
+export const getSupplierOrderFile = sendFile(getSupplierOrderFileService);
+export const getSupplierBonusReport = sendFile(getSupplierBonusReportService);
 
 export const approveSupplierOrder = async (req: Request, res: Response): Promise<void> => {
   try {

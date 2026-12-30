@@ -1,4 +1,4 @@
-import { type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
+import { literal, Op, type OrderItem, type Transaction, type WhereOptions } from 'sequelize';
 import PurchaseOrderItem from '../purchase-order-items/model';
 import PurchaseOrder from '../purchase-orders/model';
 import SalesOrder from '../sales-orders/model';
@@ -38,3 +38,20 @@ export const lockShares = async (ids: string[], t: Transaction) => BonusShare.fi
 /** Asal bonus dan potongan di beberapa SO, untuk layar penjual */
 export const findOrderShares = async (sales_order_ids: string[], t: Transaction) =>
   BonusShare.findAll({ where: { sales_order_id: sales_order_ids, cancelled_at: null }, include: [purchaseOrderInclude, itemInclude], order: OLDEST, transaction: t });
+
+/** PO yang bonusnya baru dibagikan ke SO. Ditandai sebelum dikirim, supaya satu pembagian tidak dikabarkan dua kali */
+export const claimUnreported = async (): Promise<string[]> => {
+  const [, rows] = await BonusShare.update(
+    { reported_at: new Date() },
+    {
+      where: {
+        [Op.and]: [
+          { reported_at: null, cancelled_at: null },
+          literal(`EXISTS (SELECT 1 FROM sales_orders o WHERE o.id = "bonus_shares"."sales_order_id" AND o.status NOT IN ('rejected', 'cancelled'))`),
+        ],
+      },
+      returning: true,
+    }
+  );
+  return [...new Set(rows.map(({ purchase_order_id }) => purchase_order_id))];
+};

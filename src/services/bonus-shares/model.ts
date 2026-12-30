@@ -21,10 +21,12 @@ export interface BonusShareAttributes {
   shared_by: string;
   cancelled_at: Date | null;
   cancelled_by: string | null;
+  /** Sudah masuk ringkasan mingguan ke supplier */
+  reported_at: Date | null;
   owner_id: string;
 }
 
-export type BonusShareCreationAttributes = Optional<BonusShareAttributes, 'id' | 'sales_order_id' | 'sales_order_item_id' | 'cancelled_at' | 'cancelled_by'>;
+export type BonusShareCreationAttributes = Optional<BonusShareAttributes, 'id' | 'sales_order_id' | 'sales_order_item_id' | 'cancelled_at' | 'cancelled_by' | 'reported_at'>;
 
 class BonusShare extends Model<BonusShareAttributes, BonusShareCreationAttributes> implements BonusShareAttributes {
   declare id: string;
@@ -39,6 +41,7 @@ class BonusShare extends Model<BonusShareAttributes, BonusShareCreationAttribute
   declare shared_by: string;
   declare cancelled_at: Date | null;
   declare cancelled_by: string | null;
+  declare reported_at: Date | null;
   declare owner_id: string;
   declare created_at: Date;
   declare purchase_order: Pick<PurchaseOrder, 'id' | 'po_no' | 'company_id'>;
@@ -73,6 +76,7 @@ BonusShare.init(
     shared_by: { type: DataTypes.STRING, allowNull: false },
     cancelled_at: { type: DataTypes.DATE, allowNull: true },
     cancelled_by: { type: DataTypes.STRING, allowNull: true },
+    reported_at: { type: DataTypes.DATE, allowNull: true },
     owner_id: { type: DataTypes.UUID, allowNull: false },
   },
   { sequelize, tableName: 'bonus_shares', underscored: true, createdAt: 'created_at', updatedAt: false }
