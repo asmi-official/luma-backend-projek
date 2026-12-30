@@ -7,6 +7,7 @@ import type { JwtPayload } from '../../utils/jwt';
 import { rupiah } from '../../utils/pdf';
 import { assertUuid } from '../../utils/quantity';
 import { assertBranchAccess, branchScope, resolveCompanyCode, resolveOwnerId } from '../access/service';
+import { assertSupplyBranch } from '../company/business-type';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumber } from '../naming-series/service';
 import { notifyCreditNote } from '../notifications/events';
@@ -92,6 +93,7 @@ export const createCreditNoteService = async (input: CreditNoteInput = {}, reque
   const needsOwner = !isOwner(requester);
   await sequelize.transaction(async (t) => {
     const { order, content, summary } = await prepareNote(input, null, null, requester, t);
+    await assertSupplyBranch(order.company_id, t);
     const company_code = await resolveCompanyCode({ user_id: order.owner_id, role: OWNER_ROLE }, t);
     const issued_by = await signerName(requester, t);
     const note_no = await generateSerialNumber('CREDIT_NOTE', order.owner_id, 'CN', new Date().getFullYear(), company_code, t);

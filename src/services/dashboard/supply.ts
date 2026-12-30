@@ -101,16 +101,20 @@ const salesTasks = ({ receivables, orders, short, deliveries }: Sales): SupplyTa
   ];
 };
 
-const purchaseTasks = ({ payables, purchases, debitNotes }: Purchases): SupplyTask[] => {
+const purchaseTasks = ({ payables, purchases }: Purchases): SupplyTask[] => {
   const late = windowOf(payables, 'late');
   const week = windowOf(payables, 'week');
   return [
     { kind: 'late_payable', count: late.count, amount: late.amount, detail: lateBy(late.oldest_due) },
     { kind: 'late_purchase', count: purchases.late, amount: null, detail: lateBy(purchases.oldest_late) },
     { kind: 'due_payable', count: week.count, amount: week.amount, detail: 'Jatuh tempo dalam 7 hari ke depan' },
-    { kind: 'check_debit_note', count: debitNotes.checking, amount: null, detail: 'Penggantian dari supplier, cek lalu terima' },
   ];
 };
+
+// Menu Debit & Credit Note hanya ada di cabang Supply Chain dan Keduanya, jadi pekerjaannya juga hanya tampil di sana
+const debitNoteTasks = ({ debitNotes }: Purchases): SupplyTask[] => [
+  { kind: 'check_debit_note', count: debitNotes.checking, amount: null, detail: 'Penggantian dari supplier, cek lalu terima' },
+];
 
 // Yang paling mendesak di atas: uang dan barang yang sudah telat, lalu yang menunggu jawaban
 const URGENCY: SupplyTaskKind[] = [
@@ -136,7 +140,7 @@ export const getSupplyDashboardService = async (query: DashboardQuery, requester
     purchases: await findPurchaseStages(scope, t),
     debitNotes: await findDebitNoteWork(scope, t),
   };
-  const tasks = [...(sales ? salesTasks(sales) : []), ...purchaseTasks(purchases)];
+  const tasks = [...(sales ? [...salesTasks(sales), ...debitNoteTasks(purchases)] : []), ...purchaseTasks(purchases)];
   return {
     tasks: pickTasks(tasks, await getAllowedMenus(requester, t)),
     payables: billsOf(purchases.payables),

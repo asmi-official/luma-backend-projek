@@ -7,6 +7,7 @@ import { assertUuid } from '../../utils/quantity';
 import { wibDate } from '../../utils/time';
 import { assertBranchAccess, branchScope, resolveBranch, resolveCompanyCode, resolveOwnerId } from '../access/service';
 import { assertOwner } from '../customer-credits/service';
+import { assertSupplyBranch } from '../company/business-type';
 import { signerName } from '../delivery-orders/lock';
 import { generateSerialNumber } from '../naming-series/service';
 import { notifyTradePromo } from '../notifications/events';
@@ -118,6 +119,7 @@ export const createTradePromoService = async (input: TradePromoInput = {}, reque
   const status = await sequelize.transaction(async (t) => {
     const owner_id = await resolveOwnerId(requester, t);
     const { id: company_id } = await resolveBranch(requester, owner_id, input.company_id, t);
+    await assertSupplyBranch(company_id, t);
     const fields = await buildFields(parsed, input, { company_id, owner_id, history: [] }, requester, t);
     const company_code = await resolveCompanyCode({ user_id: owner_id, role: OWNER_ROLE }, t);
     const promo_no = await generateSerialNumber('TRADE_PROMO', owner_id, 'PRM', new Date().getFullYear(), company_code, t);
