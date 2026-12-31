@@ -1171,6 +1171,7 @@ Semua sambungan ada di satu tabel, `mcp_connections` (dipakai bersama API integr
 |---|---|---|
 | `luma_api_endpoints` | Alamat API yang boleh dipakai, isiannya, dan izinnya (`api-keys/endpoints.ts`) | Selalu |
 | `luma_api_read` | GET satu alamat API | Selalu |
+| `luma_content_evaluation` | Evaluasi hasil postingan, sama dengan yang dipakai AI Luma sebelum membuat konten (`marketing-contents/evaluation.ts`): per cabang, platform, dan postingan/Story, postingan terukur 90 hari (umur ≥ 24 jam, maks 40) urut interaksi lalu jangkauan, perintah evaluasi AI Luma persis (`luma_prompt`), dan evaluasi terakhir yang ditulis AI Luma. Filter `company_id`, `platform` | Selalu |
 | `luma_api_write` | POST, PUT, PATCH, DELETE satu alamat API | Ada data yang boleh diubah |
 | `luma_preview_images` | Menggambar SVG buatan AI dan mengembalikan gambarnya, tanpa disimpan | Pemasaran boleh diubah |
 | `luma_post_images` | Menggambar SVG lalu menjadwalkannya sebagai postingan, slide, atau Story. Tidak memakai pembuat gambar AI. `publish_at` wajib | Pemasaran boleh diubah |
