@@ -20,7 +20,8 @@ const INVALID_PARAMS = -32602;
 const INSTRUCTIONS =
   '\n\nLuma API tools: luma_api_endpoints shows what this connection may read and change; luma_api_write appears only when the Owner allowed ' +
   'changes in Luma. Never claim something was changed or posted unless the tool confirmed it. For social media content you can design the images ' +
-  'yourself as SVG (luma_preview_images, then luma_post_images) instead of using the image AI connected to Luma. When the user sends ' +
+  'yourself as SVG (luma_preview_images, then luma_post_images) instead of using the image AI connected to Luma. To evaluate how posts ' +
+  'performed, start with luma_content_evaluation: it gives the same data and prompt as Luma\'s own evaluation. When the user sends ' +
   `${CONTENT_COMMAND}, start with luma_content_requests.`;
 
 const jsonReply = (body: unknown): LumaMcpReply => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
