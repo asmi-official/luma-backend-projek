@@ -6217,7 +6217,7 @@ describe('Luma MCP', () => {
     const res = await callMcp({ 'X-Api-Key': created.key, 'X-Luma-Context': 'palsu', 'X-Owner-Id': 'orang-lain', 'Mcp-Protocol-Version': '2025-11-25' });
     assert.equal(res.status, 200);
     // tool backend menyusul tool luma-mcp
-    assert.deepEqual(((await res.json()) as any).result.tools.map(({ name }: any) => name), ['luma_api_endpoints', 'luma_api_read']);
+    assert.deepEqual(((await res.json()) as any).result.tools.map(({ name }: any) => name), ['luma_api_endpoints', 'luma_api_read', 'luma_content_evaluation']);
     assert.deepEqual(lastMcpRequest!.body, toolsList);
     assert.equal(lastMcpRequest!.headers['x-api-key'], aiEnv.LUMA_MCP_API_KEY);
     assert.equal(lastMcpRequest!.headers['x-owner-id'], undefined);
@@ -6319,7 +6319,7 @@ describe('Luma MCP', () => {
       const call = api((await register('McpIzin')).token);
       const { id, key, modules } = (await call('POST', '/mcp-connections', { name: 'Claude' })).body.data;
       assert.deepEqual([modules.products, modules.marketing], ['read', 'read']);
-      assert.deepEqual(await toolNames(key), ['luma_api_endpoints', 'luma_api_read']);
+      assert.deepEqual(await toolNames(key), ['luma_api_endpoints', 'luma_api_read', 'luma_content_evaluation']);
 
       const kategori = { method: 'POST', path: '/flex-params', body: { type_param: 'CATEGORY_OWNER', value_param: 'Minuman' } };
       assert.equal((await tool(key, 'luma_api_write', kategori)).isError, true);
@@ -6455,6 +6455,53 @@ describe('Luma MCP', () => {
       await kerja();
       assert.equal(claudeCalls.length, sebelum);
       assert.equal((await konten(tunggu.id)).mcp_connection_id, id);
+    });
+
+    it('evaluasi konten memakai data dan perintah yang sama dengan AI Luma', async () => {
+      const call = api((await register('McpEvaluasi')).token);
+      const { id, key } = (await call('POST', '/mcp-connections', { name: 'Claude', modules: { marketing: 'write' } })).body.data;
+      assert.equal((await tool(key, 'luma_content_evaluation')).data, 'Belum ada postingan yang sudah tayang dan punya hasil (jangkauan atau interaksi) dalam 90 hari terakhir.');
+
+      const platform_id = await createMaster('SOCIAL_PLATFORMS', 'Instagram Evaluasi');
+      const akun = (await call('POST', '/marketing-social-accounts', { platform_id, publish_mode: 'manual', account_name: 'Toko' })).body.data;
+      const publish_at = new Date(Date.now() + 864e5).toISOString();
+      const posted = await tool(key, 'luma_post_images', { svgs: [SVG], placement: 'feed', account_ids: [akun.id], caption: 'Tips kasir pagi', publish_at });
+      const [konten] = posted.data.data;
+      const tayang = (rows: number) =>
+        query(
+          `INSERT INTO marketing_publications (id, social_account_id, content_id, status, scheduled_at, published_at, insights, user_id, owner_id, company_id, created_by, updated_by, created_at, updated_at)
+           SELECT gen_random_uuid(), :akun, id, 'published', now(), now() - interval '2 days', jsonb_build_object('reach', 10 * n, 'interactions', n, 'saves', n), user_id, owner_id, company_id, 'tes', 'tes', now(), now()
+             FROM marketing_contents, generate_series(1, :rows) n WHERE id = :id`,
+          { akun: akun.id, id: konten.id, rows }
+        );
+      await tayang(4);
+      const sedikit = (await tool(key, 'luma_content_evaluation')).data;
+      const [grup] = sedikit.groups;
+      assert.deepEqual([grup.platform, grup.placement, grup.measured_posts, grup.luma_prompt], ['Instagram Evaluasi', 'feed', 4, null]);
+      assert.match(grup.not_enough_data, /minimal 5/);
+
+      await tayang(2);
+      await query("UPDATE marketing_contents SET evaluation = '- Tips paling ramai, interaksi 6' WHERE id = :id", { id: konten.id });
+      const hasil = (await tool(key, 'luma_content_evaluation', { platform: 'instagram evaluasi' })).data;
+      assert.deepEqual(hasil.rules, { look_back: '90 days', min_age: '24 hours', max_posts: 40, min_posts: 5, max_compared: 5 });
+      const [cukup] = hasil.groups;
+      assert.equal(cukup.measured_posts, 6);
+      // urutannya sama dengan perbandingan AI Luma: interaksi terbanyak dulu
+      assert.deepEqual(cukup.posts.map((row: any) => row.insights.interactions), [4, 3, 2, 2, 1, 1]);
+      assert.deepEqual([cukup.posts[0].rank, cukup.posts[0].insights, cukup.posts[0].topic], [1, { reach: 40, interactions: 4, saves: 4 }, 'Tips kasir pagi']);
+      assert.match(cukup.luma_prompt.system, /^Kamu analis media sosial\. Bandingkan hasil postingan Instagram Evaluasi/);
+      assert.match(cukup.luma_prompt.system, /Paling berhasil:\n- Tanpa kategori, gambar, .*: jangkauan 40, interaksi 4, disimpan 4\. Isi: Tips kasir pagi\n/);
+      assert.equal(cukup.luma_prompt.user, 'Evaluasi hasil postingan Instagram Evaluasi sebelum membuat konten baru');
+      assert.equal(cukup.latest_luma_evaluation.text, '- Tips paling ramai, interaksi 6');
+      assert.ok(!JSON.stringify(hasil).includes('access_token'));
+
+      assert.deepEqual((await tool(key, 'luma_content_evaluation', { platform: 'Facebook' })).data, 'Belum ada postingan yang sudah tayang dan punya hasil (jangkauan atau interaksi) dalam 90 hari terakhir.');
+      assert.equal((await tool(key, 'luma_content_evaluation', { company_id: 'bukan-uuid' })).isError, true);
+      // hanya membaca: sambungan tanpa izin ubah tetap bisa, usaha lain tidak melihat apa pun
+      await call('PUT', `/mcp-connections/${id}/access`, { modules: {} });
+      assert.equal((await tool(key, 'luma_content_evaluation')).data.groups.length, 1);
+      const lain = (await api((await register('McpEvaluasiLain')).token)('POST', '/mcp-connections', { name: 'X' })).body.data;
+      assert.equal(typeof (await tool(lain.key, 'luma_content_evaluation')).data, 'string');
     });
 
     it('menawarkan perintah /agent-luma-konten hanya kepada AI yang boleh membuat konten', async () => {
